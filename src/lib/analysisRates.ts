@@ -20,6 +20,7 @@
 import type { AuditQuestion } from "./indicators";
 import { mergeNoteParts } from "./import";
 import { maskName } from "./mask";
+import { reviewedPersonTypeLabel } from "./reviewRecords";
 import { fmtYm, fmtYmd } from "./ym";
 
 export interface AnalysisAnswer {
@@ -59,6 +60,17 @@ export interface AnalysisRecord {
   personEmpNo: string;
   /** 被審人員姓名（顯示時遮罩） */
   personName: string;
+  /**
+   * 受審者類別（分開計分 2026-11-22）：護理師／家屬／清潔人員／手動新增
+   * 類別；缺值＝舊紀錄，視為護理師。
+   */
+  reviewedPersonType?: string;
+  /** 受審者類別為「其他」時手動輸入的類別文字（舊紀錄相容） */
+  reviewedPersonTypeOther?: string;
+  /**
+   * 審查項目（分開計分 2026-11-22）：該筆所選的審查項目；缺值＝未填。
+   */
+  auditItem?: string;
   /** 病人床號（v1.40.2 L2 表頭下行；指標未要求床號或舊紀錄可能缺值） */
   bedNo?: string;
   /**
@@ -111,6 +123,207 @@ export function scoredRecords<T extends { reviewable?: boolean }>(
   records: T[],
 ): T[] {
   return records.filter(isScoredRecord);
+}
+
+/* ================= 分開計分（2026-11-22） ================= */
+
+/** 該筆紀錄所屬的受審者組別：缺值＝舊紀錄，視為護理師。 */
+export function revieweeGroupOf(record: {
+  reviewedPersonType?: string;
+  reviewedPersonTypeOther?: string;
+}): string {
+  const label = reviewedPersonTypeLabel(
+    record.reviewedPersonType,
+    record.reviewedPersonTypeOther,
+  ).trim();
+  return label === "" ? "護理師" : label;
+}
+
+export interface SeparateBreakdownOptions {
+  /** 受審者分開計分開關（須先開「受審者包含護理師以外的人員」） */
+  revieweeSeparate?: boolean;
+  /** 非護理師類別清單（顯示順序；護理師永遠第一組） */
+  revieweeOptions?: string[];
+  /** 審查項目分開計分開關（須先開「審查項目」） */
+  auditItemSeparate?: boolean;
+  /** 審查項目清單（顯示順序） */
+  auditItems?: string[];
+  /** 審查項目題目名稱（列標籤用；缺值＝「審查項目」） */
+  auditItemTitle?: string;
+}
+
+function separateGroupKeys(
+  records: AnalysisRecord[],
+  opts: SeparateBreakdownOptions,
+): { key: string; label: string; match: (r: AnalysisRecord) => boolean }[] {
+  const out: {
+    key: string;
+    label: string;
+    match: (r: AnalysisRecord) => boolean;
+  }[] = [];
+  if (opts.revieweeSeparate) {
+    const listed = (opts.revieweeOptions ?? [])
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const ordered = ["護理師", ...listed.filter((x) => x !== "護理師")];
+    const seen = new Set<string>();
+    for (const group of ordered) {
+      if (seen.has(group)) continue;
+      seen.add(group);
+      out.push({
+        key: `reviewee-${group}`,
+        label: `受審者：${group}`,
+        match: (r) => revieweeGroupOf(r) === group,
+      });
+    }
+    // 紀錄裡有、清單裡沒有的類別（例如舊紀錄的「其他」），也各列一組。
+    for (const r of records) {
+      const group = revieweeGroupOf(r);
+      if (!seen.has(group)) {
+        seen.add(group);
+        out.push({
+          key: `reviewee-${group}`,
+          label: `受審者：${group}`,
+          match: (x) => revieweeGroupOf(x) === group,
+        });
+      }
+    }
+  }
+  if (opts.auditItemSeparate) {
+    const title = (opts.auditItemTitle ?? "").trim() || "審查項目";
+    const listed = (opts.auditItems ?? [])
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const seen = new Set<string>();
+    for (const item of listed) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      out.push({
+        key: `audititem-${item}`,
+        label: `${title}：${item}`,
+        match: (r) => (r.auditItem ?? "").trim() === item,
+      });
+    }
+    // 清單外的值（例如舊紀錄）也各列一組；未填者併為一組。
+    let hasEmpty = false;
+    for (const r of records) {
+      const item = (r.auditItem ?? "").trim();
+      if (item === "") {
+        hasEmpty = true;
+        continue;
+      }
+      if (!seen.has(item)) {
+        seen.add(item);
+        out.push({
+          key: `audititem-${item}`,
+          label: `${title}：${item}`,
+          match: (x) => (x.auditItem ?? "").trim() === item,
+        });
+      }
+    }
+    if (hasEmpty) {
+      out.push({
+        key: "audititem-__empty__",
+        label: `${title}：未填審查項目`,
+        match: (r) => (r.auditItem ?? "").trim() === "",
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 分開計分列（人次口徑）：每組以該組紀錄的整體 rate 判達閾值，
+ * 總列之外各組同時呈現。全部皆為「否／無病人使用」的組回不列計。
+ */
+export function separateBreakdownRowsPerson(
+  records: AnalysisRecord[],
+  threshold: number,
+  opts: SeparateBreakdownOptions,
+): ScoringBreakdownRow[] {
+  const rows: ScoringBreakdownRow[] = [];
+  for (const group of separateGroupKeys(records, opts)) {
+    const subset = records.filter(group.match);
+    const pr = passRateOf(subset, threshold);
+    rows.push({
+      key: group.key,
+      label: group.label,
+      yes: pr.pass,
+      valid: pr.total,
+      rate: pr.rate,
+      isTotal: false,
+      ...(pr.notCounted ? { notCounted: true as const } : {}),
+    });
+  }
+  return rows;
+}
+
+/**
+ * 由指標設定推出分開計分選項：任一分開計分開關開著（且父開關開著）才回
+ * 選項，否則回 undefined（結果分析只顯示總分／分組列）。
+ */
+export function separateOptsFromIndicator(ind: {
+  includeNonNurseReviewee?: boolean;
+  nonNurseRevieweeOptions?: string[];
+  revieweeSeparateScoring?: boolean;
+  useAuditItem?: boolean;
+  auditItemTitle?: string;
+  auditItemSeparateScoring?: boolean;
+  auditItems?: string[];
+}): SeparateBreakdownOptions | undefined {
+  const revieweeSeparate =
+    ind.includeNonNurseReviewee === true && ind.revieweeSeparateScoring !== false;
+  const auditItemSeparate =
+    ind.useAuditItem === true && ind.auditItemSeparateScoring === true;
+  if (!revieweeSeparate && !auditItemSeparate) return undefined;
+  return {
+    revieweeSeparate,
+    revieweeOptions: ind.nonNurseRevieweeOptions ?? [],
+    auditItemSeparate,
+    auditItems: ind.auditItems ?? [],
+    auditItemTitle: ind.auditItemTitle,
+  };
+}
+
+/** 是否為分開計分列（受審者／審查項目；總列與分組列不是）。 */
+export function isSeparateScoringRowKey(key: string): boolean {
+  return key.startsWith("reviewee-") || key.startsWith("audititem-");
+}
+export function separateBreakdownRowsUnit(
+  records: AnalysisRecord[],
+  columns: { months: { year: number; month: number }[] }[],
+  threshold: number,
+  opts: SeparateBreakdownOptions,
+): ScoringBreakdownRow[] {
+  const rows: ScoringBreakdownRow[] = [];
+  for (const group of separateGroupKeys(records, opts)) {
+    const subset = records.filter(group.match);
+    const scored = scoredRecords(subset);
+    let pass = 0;
+    let valid = 0;
+    for (const column of columns) {
+      for (const unitRecords of groupByUnit(
+        recordsInMonths(scored, column.months),
+      ).values()) {
+        const pr = passRateOf(unitRecords, threshold);
+        if (pr.total === 0) continue;
+        valid += 1;
+        if (isUnitPassing(pr.rate, threshold)) pass += 1;
+      }
+    }
+    rows.push({
+      key: group.key,
+      label: group.label,
+      yes: pass,
+      valid,
+      rate: valid > 0 ? round1((pass / valid) * 100) : null,
+      isTotal: false,
+      ...(subset.length > 0 && scored.length === 0
+        ? { notCounted: true as const }
+        : {}),
+    });
+  }
+  return rows;
 }
 
 /**
@@ -295,6 +508,7 @@ export function personScoringBreakdownRows(
   records: AnalysisRecord[],
   questions: AuditQuestion[],
   threshold: number,
+  separate?: SeparateBreakdownOptions,
 ): ScoringBreakdownRow[] {
   // 新模板 2026-11-22：總分與各分組同時各自計分、達閾值（兩者並存）；
   // 「否／無病人使用」的紀錄不計入任何一列的分母；全部皆為「否」時總列不列計。
@@ -396,6 +610,8 @@ export function personScoringBreakdownRows(
       pushRow(`historical-${key}`, `歷史題目：${entry.label}`, pass, scored.length);
     }
   }
+  // 分開計分（2026-11-22）：總列＋分組列之外，各組同時呈現。
+  if (separate) result.push(...separateBreakdownRowsPerson(records, threshold, separate));
   return result;
 }
 
@@ -416,6 +632,7 @@ export function unitScoringBreakdownRows(
   questions: AuditQuestion[],
   columns: { months: { year: number; month: number }[] }[],
   threshold: number,
+  separate?: SeparateBreakdownOptions,
 ): ScoringBreakdownRow[] {
   // 新模板 2026-11-22：總分與各分組同時各自計分；「否／無病人使用」不計入分母。
   const scored = scoredRecords(records);
@@ -486,6 +703,9 @@ export function unitScoringBreakdownRows(
       isTotal: false,
     });
   }
+  // 分開計分（2026-11-22）：總列＋分組列之外，各組同時呈現。
+  if (separate)
+    result.push(...separateBreakdownRowsUnit(records, columns, threshold, separate));
   return result;
 }
 

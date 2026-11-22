@@ -77,6 +77,21 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
             auditItems: Array.isArray(data.auditItems)
               ? data.auditItems.map(String).map((x) => x.trim()).filter(Boolean)
               : [],
+            includeNonNurseReviewee: data.includeNonNurseReviewee === true,
+            nonNurseRevieweeOptions: Array.isArray(data.nonNurseRevieweeOptions)
+              ? data.nonNurseRevieweeOptions
+                  .map(String)
+                  .map((x) => x.trim())
+                  .filter((x) => x !== "" && x !== "其他")
+              : [],
+            revieweeSeparateScoring:
+              typeof data.revieweeSeparateScoring === "boolean"
+                ? data.revieweeSeparateScoring
+                : true,
+            useAuditItem: data.useAuditItem === true,
+            auditItemTitle:
+              typeof data.auditItemTitle === "string" ? data.auditItemTitle : "",
+            auditItemSeparateScoring: data.auditItemSeparateScoring === true,
             questions: normalizeQuestions(data.questions).questions,
           });
         });
@@ -390,6 +405,14 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
                 personEmpNo: String(v.reviewedPersonEmpNo ?? ""),
                 personName: String(v.reviewedPersonName ?? ""),
                 bedNo: typeof v.bedNo === "string" ? v.bedNo : "",
+                // 分開計分（2026-11-22）：受審者類別與審查項目；缺值＝舊紀錄。
+                reviewedPersonType:
+                  typeof v.reviewedPersonType === "string" ? v.reviewedPersonType : undefined,
+                reviewedPersonTypeOther:
+                  typeof v.reviewedPersonTypeOther === "string"
+                    ? v.reviewedPersonTypeOther
+                    : undefined,
+                auditItem: typeof v.auditItem === "string" ? v.auditItem : undefined,
                 // 新模板 2026-11-22：缺值＝舊紀錄，視為可審
                 reviewable: v.reviewable !== false,
               });

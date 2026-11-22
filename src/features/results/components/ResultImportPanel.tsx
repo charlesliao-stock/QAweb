@@ -26,9 +26,11 @@ export interface ImportPreviewRow {
   personEmpNo: string;
   /** 審核項目（v1.48.0）：該列的值，無此欄為 "" */
   auditItem: string;
+  /** 受審者類別（分開計分 2026-11-22）：該列的值，無此欄為 "" */
+  reviewedPersonType: string;
   errors: string[];
   softErrors: string[];
-  /** 該列將覆寫既有同一身分紀錄（指標＋單位＋年＋月＋受審人職編＋審核項目） */
+  /** 該列將覆寫既有同一身分紀錄（指標＋單位＋年＋月＋受審人職編＋審核項目＋受審者類別） */
   willOverwrite: boolean;
   /** 軟錯誤列是否仍要匯入（預設不勾） */
   forceImport: boolean;
@@ -45,6 +47,9 @@ export interface ImportPreviewRow {
  * 改為身分鍵（指標＋單位＋年＋月＋受審人職編），重複即覆寫。
  * v1.48.0：指標有設審核項目時，範本與檔案多一欄「審核項目」（床號之後、
  * 第 7 欄），必填且須為清單內的值；去重身分鍵納入審核項目。
+ * 分開計分（2026-11-22）：指標開非護理師時，範本與檔案在床號之後多一
+ * 欄「受審者類別」（審核項目欄在其後），必填且須為「護理師」或清單內的
+ * 類別；匯入寫入 reviewedPersonType，去重身分鍵納入受審者類別。
  */
 export function ResultImportPanel({
   indicators,
@@ -134,7 +139,18 @@ export function ResultImportPanel({
     [indicators, selGroup],
   );
   const indicatorHint = indicatorsLoaded
-    ? importIndicatorEmptyHint(indicators, selGroup)
+    ? importIndicatorEmptyHint(
+        indicators,
+        selGroup,
+        // 分開計分（2026-11-22）：範圍內有未啟用且審核表題目為空的指標
+        // 時，下拉為空的提示明確寫「審核表未建立完成」。
+        indicators.some(
+          (i) =>
+            i.status !== "啟用" &&
+            (!selGroup || i.groupId === selGroup) &&
+            i.questions.length === 0,
+        ),
+      )
     : null;
   const selInd = indicators.find((i) => i.id === selIndicatorId) ?? null;
 
@@ -212,6 +228,8 @@ export function ResultImportPanel({
         selInd.code,
         selInd.questions.map((q) => q.itemText),
         selInd.auditItems,
+        // 分開計分（2026-11-22）：受審者類別欄只在開非護理師時加。
+        selInd.includeNonNurseReviewee ? selInd.nonNurseRevieweeOptions : [],
       ),
       "審查結果",
       `${selInd.code}_審查結果範本`,
@@ -230,11 +248,15 @@ export function ResultImportPanel({
     setBusy(true);
     try {
       const sheet = await readSheetFile(file);
-      const { headerErrors, hasAuditItemColumn, data } = parseResultSheet(
+      const { headerErrors, hasAuditItemColumn, hasRevieweeColumn, data } = parseResultSheet(
         sheet,
         {
           questionTitles: selInd.questions.map((q) => q.itemText),
           auditItems: selInd.auditItems,
+          // 分開計分（2026-11-22）：受審者類別欄只在開非護理師時認列。
+          revieweeOptions: selInd.includeNonNurseReviewee
+            ? selInd.nonNurseRevieweeOptions
+            : [],
         },
       );
       if (headerErrors.length > 0) {
@@ -254,6 +276,11 @@ export function ResultImportPanel({
         staffLoaded,
         auditItems: selInd.auditItems,
         hasAuditItemColumn,
+        // 分開計分（2026-11-22）：受審者類別欄只在開非護理師時必填。
+        revieweeOptions: selInd.includeNonNurseReviewee
+          ? selInd.nonNurseRevieweeOptions
+          : [],
+        hasRevieweeColumn,
         staffList,
       });
       if (fileErrors.length > 0) {
@@ -264,7 +291,8 @@ export function ResultImportPanel({
       // v1.88.46：姓名無法反查的列彙整為待處理清單（其餘列照常預覽／匯入）
       setPendingList(rows.flatMap((r) => r.pending ?? []));
       // 覆寫預查：身分鍵（指標＋單位＋年＋月＋受審人職編＋審核項目，
-      // v1.48.0 納入審核項目；空值時與 v1.47.0 相同）已存在即覆寫；
+      // v1.48.0 納入審核項目；分開計分 2026-11-22 納入受審者類別；
+      // 空值時與 v1.47.0 相同）已存在即覆寫；
       // 同一檔案內重複身分者，後者亦覆寫前者。
       const db = getFirebaseDb();
       const seenIds = new Set<string>();
@@ -279,6 +307,7 @@ export function ResultImportPanel({
               month: r.values.month,
               personEmpNo: r.values.personEmpNo,
               auditItem: r.values.auditItem,
+              reviewedPersonType: r.values.reviewedPersonType,
             });
             if (seenIds.has(docId)) {
               willOverwrite = true;
@@ -299,6 +328,7 @@ export function ResultImportPanel({
             reviewerId: r.reviewerId,
             personEmpNo: r.personEmpNo,
             auditItem: r.auditItem,
+            reviewedPersonType: r.reviewedPersonType,
             errors: r.errors,
             softErrors: r.softErrors,
             willOverwrite,
@@ -396,6 +426,7 @@ export function ResultImportPanel({
             month: v.month,
             personEmpNo: v.personEmpNo,
             auditItem: v.auditItem,
+            reviewedPersonType: v.reviewedPersonType,
           }),
         );
         batch.set(ref, {
@@ -418,6 +449,11 @@ export function ResultImportPanel({
           bedNo: v.bedNo,
           // v1.48.0：審核項目有值才寫、無值不寫欄位（維持 auditItem? 選填語義）
           ...(v.auditItem ? { auditItem: v.auditItem } : {}),
+          // 分開計分（2026-11-22）：受審者類別有值才寫、無值不寫欄位
+          // （維持 reviewedPersonType? 選填語義；舊紀錄缺值＝護理師）。
+          ...(v.reviewedPersonType
+            ? { reviewedPersonType: v.reviewedPersonType }
+            : {}),
           answers,
           totalScore,
           maxScore,
@@ -469,7 +505,7 @@ export function ResultImportPanel({
     <section className="panel">
       <SectionTitle
         title="匯入品管審查結果"
-        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。同一指標、單位、月份、受審人員、審核項目重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。"
+        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
       />
       <div className="form-stack results-import-filters">
         <FormSelect label="組別" value={selGroup}
@@ -606,6 +642,7 @@ export function ResultImportPanel({
                   <th>審查員</th>
                   <th>受審人員</th>
                   <th>審核項目</th>
+                  <th>受審者類別</th>
                   <th>狀態</th>
                   <th>原因</th>
                   <th>仍要匯入</th>
@@ -630,6 +667,7 @@ export function ResultImportPanel({
                       <td>{staffLabel(r.reviewerId, staffMap.get(r.reviewerId) ?? "")}</td>
                       <td>{staffLabel(r.personEmpNo, staffMap.get(r.personEmpNo) ?? "")}</td>
                       <td>{r.auditItem || "—"}</td>
+                      <td>{r.reviewedPersonType || "—"}</td>
                       <td>{status}</td>
                       <td>{reasons || "—"}</td>
                       <td>

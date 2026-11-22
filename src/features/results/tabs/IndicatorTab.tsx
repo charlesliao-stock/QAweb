@@ -118,11 +118,20 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                   {isNurseLeader ? "目前僅顯示本單位資料，無法提供全院彙總。" : "明細中的閾值快照優先於指標現行閾值。"}錯題排行依完全相同題目文字跨版本彙總，僅作排行、不代表版本等價或趨勢合併。
                 </p>
               )}
-              {indSummary.scoringRows.length > 0 && (
+              {(indSummary.scoringRows.length > 0 || indSummary.separateRowsUnavailable) && (
                 <section className="panel score-breakdown-panel" aria-label="指標計分明細">
+                  {indSummary.separateRowsUnavailable && (
+                    <p className="settings-note" role="status">
+                      分開計分列（受審者／審查項目）需原始紀錄才能計算；已封存月份目前只顯示總分與分組列，請按「載入原始紀錄」後查看。
+                    </p>
+                  )}
                   <div className="score-breakdown">
                     {indSummary.scoringRows.map((row) => {
-                      const clickable = row.rate != null;
+                      // 分開計分列（2026-11-22）：只呈現，不支援下探／曲線／選項明細。
+                      const isSeparateRow =
+                        row.key.startsWith("reviewee-") ||
+                        row.key.startsWith("audititem-");
+                      const clickable = row.rate != null && !isSeparateRow;
                       return (
                         <div
                           key={row.key}
@@ -152,7 +161,7 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                           }
                         >
                           <span>{row.isTotal ? indSel.name : row.label}</span>
-                          {!row.isTotal && (
+                          {!row.isTotal && !isSeparateRow && (
                             <span className="analysis-indicator-actions">
                               <button
                                 type="button"

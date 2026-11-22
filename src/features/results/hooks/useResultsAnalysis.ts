@@ -3,7 +3,7 @@ import { recordsForIndex } from "../../../lib/resultsMatrix";
 import { firstMonthLabel, type RowSpan } from "../../../lib/analysisSpans";
 import { unitPeriodPassRateFromCells, passRateFromCells, cellsInMonths, unitPassRateFromCells, columnThresholdFromCells, unitScoringRowsFromCells, personScoringRowsFromCells, questionSummariesFromCells } from "../../../lib/reviewSummary";
 import { columnTempNote } from "../../../lib/tempChartNote";
-import { formatPassRate, optionDetailRows, unitPeriodPassRate, passRateOf, unitPassRate, recordsInMonths, type PassRate, columnThresholdOf, unitScoringBreakdownRows, personScoringBreakdownRows, questionErrorRowsFromSummaries, questionErrorRows, collectConsolidatedRecordNotes } from "../../../lib/analysisRates";
+import { formatPassRate, optionDetailRows, unitPeriodPassRate, passRateOf, unitPassRate, recordsInMonths, type PassRate, columnThresholdOf, unitScoringBreakdownRows, personScoringBreakdownRows, questionErrorRowsFromSummaries, questionErrorRows, collectConsolidatedRecordNotes, separateOptsFromIndicator, isSeparateScoringRowKey } from "../../../lib/analysisRates";
 import type { ResultsCtx } from "./useResultsCtx";
 
 export function useResultsAnalysis(prev: ResultsCtx) {
@@ -116,7 +116,10 @@ export function useResultsAnalysis(prev: ResultsCtx) {
         ),
         chartCols: pts.map((point) => point.column),
         optionRows: [] as ReturnType<typeof optionDetailRows>,
-        scoringRows: !indSel.groupScoring
+        // 分開計分（2026-11-22）：已封存摘要的格子沒有受審者類別／審查項目
+      // 拆分，無法從格子重算；需「載入原始紀錄」後才顯示分開計分列。
+      separateRowsUnavailable: Boolean(separateOptsFromIndicator(indSel)),
+      scoringRows: !indSel.groupScoring
           ? []
           : indUnit === "unit"
             ? unitScoringRowsFromCells(cells, indSel.questions, indSpans, th)
@@ -134,6 +137,18 @@ export function useResultsAnalysis(prev: ResultsCtx) {
       (point): point is { column: RowSpan; pr: PassRate } & { pr: { rate: number } } => point.pr.rate != null,
     );
     const optionRows = optionDetailRows(indRecs, indSel.questions);
+    // 分開計分（2026-11-22）：分組計分關時也顯示（總列＋各組列）；分組計分
+    // 開時總列＋分組列＋分開計分列並存。
+    const separate = separateOptsFromIndicator(indSel);
+    const allScoringRows =
+      indUnit === "unit"
+        ? unitScoringBreakdownRows(indRecs, indSel.questions, indSpans, th, separate)
+        : personScoringBreakdownRows(indRecs, indSel.questions, th, separate);
+    const scoringRows = indSel.groupScoring
+      ? allScoringRows
+      : allScoringRows.filter(
+          (row) => row.isTotal || isSeparateScoringRowKey(row.key),
+        );
     // v1.59.0：曲線圖加審標註（與 chartSeries 同一判別：該欄紀錄對上加審任務月鍵）
     const chartNotes = pts.map((point) =>
       columnTempNote(
@@ -158,12 +173,11 @@ export function useResultsAnalysis(prev: ResultsCtx) {
       ),
       chartCols: pts.map((point) => point.column),
       optionRows,
-      // 分組計分只在指標開啟 groupScoring 時顯示（v1.44.0）。
-      scoringRows: !indSel.groupScoring
-        ? []
-        : indUnit === "unit"
-          ? unitScoringBreakdownRows(indRecs, indSel.questions, indSpans, th)
-          : personScoringBreakdownRows(indRecs, indSel.questions, th),
+      // 分組計分只在指標開啟 groupScoring 時顯示（v1.44.0）；分開計分列
+      // 不受 groupScoring 影響（見上方 scoringRows 計算）。
+      scoringRows,
+      // 逐筆路徑一定有原始紀錄，分開計分列可直接算出。
+      separateRowsUnavailable: false,
     };
   }, [indRecs, indSel, indUnit, indSpans, tempTaskKeys, hybridCells]);
 

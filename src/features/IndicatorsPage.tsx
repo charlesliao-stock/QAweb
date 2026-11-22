@@ -196,8 +196,12 @@ interface IndicatorForm {
   includeNonNurseReviewee: boolean;
   /** 非護理師受審者類別選項（手動輸入） */
   nonNurseRevieweeOptions: string[];
+  /** 受審者分開計分開關（分開計分 2026-11-22；預設開） */
+  revieweeSeparateScoring: boolean;
   /** 顯示是否可進行審查開關（新模板） */
   showReviewable: boolean;
+  /** 審查項目分開計分開關（分開計分 2026-11-22；預設關） */
+  auditItemSeparateScoring: boolean;
 }
 
 function emptyForm(): IndicatorForm {
@@ -221,7 +225,9 @@ function emptyForm(): IndicatorForm {
     auditItemTitle: "",
     includeNonNurseReviewee: false,
     nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+    revieweeSeparateScoring: true,
     showReviewable: false,
+    auditItemSeparateScoring: false,
   };
 }
 
@@ -576,7 +582,9 @@ function AuditFormEditor({
           sv.includeNonNurseReviewee && sv.nonNurseRevieweeOptions.length > 0
             ? sv.nonNurseRevieweeOptions
             : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+        revieweeSeparateScoring: sv.revieweeSeparateScoring,
         showReviewable: sv.showReviewable,
+        auditItemSeparateScoring: sv.auditItemSeparateScoring,
       };
       onChange(replaced);
       setOpenGroupMenuFor(null);
@@ -878,6 +886,22 @@ function AuditFormEditor({
               onChange({ nonNurseRevieweeOptions })
             }
           />
+          <button
+            type="button"
+            className={`mode-toggle${value.revieweeSeparateScoring ? " on" : ""}`}
+            onClick={() =>
+              onChange({
+                revieweeSeparateScoring: !value.revieweeSeparateScoring,
+              })
+            }
+            aria-pressed={value.revieweeSeparateScoring}
+          >
+            <span>受審者分開計分</span>
+            <span className="toggle-track" />
+          </button>
+          <p className="settings-note">
+            開啟後結果分析分開呈現：護理師一組、每個非護理師類別各一組，各組各自判達閾值，總分也同時呈現。預設開。
+          </p>
         </div>
       )}
       <button
@@ -930,6 +954,22 @@ function AuditFormEditor({
               placeholder="輸入後按 Enter"
               onChange={(auditItems) => onChange({ auditItems })}
             />
+            <button
+              type="button"
+              className={`mode-toggle${value.auditItemSeparateScoring ? " on" : ""}`}
+              onClick={() =>
+                onChange({
+                  auditItemSeparateScoring: !value.auditItemSeparateScoring,
+                })
+              }
+              aria-pressed={value.auditItemSeparateScoring}
+            >
+              <span>審查項目分開計分</span>
+              <span className="toggle-track" />
+            </button>
+            <p className="settings-note">
+              開啟後結果分析分開呈現：每個審查項目各一組，各組各自判達閾值，總分也同時呈現。預設關。
+            </p>
           </>
         )}
       </div>
@@ -1345,7 +1385,9 @@ export function IndicatorsPage({
         auditItemTitle: audit.auditItemTitle,
         includeNonNurseReviewee: audit.includeNonNurseReviewee,
         nonNurseRevieweeOptions: audit.nonNurseRevieweeOptions,
+        revieweeSeparateScoring: audit.revieweeSeparateScoring,
         showReviewable: audit.showReviewable,
+        auditItemSeparateScoring: audit.auditItemSeparateScoring,
       });
       // v1.22：記下載入時是否已符合啟用條件，供儲存後「新符合」提示判定
       setWasEnableEligible(
@@ -1673,7 +1715,9 @@ export function IndicatorsPage({
             auditItemTitle: form.auditItemTitle,
             includeNonNurseReviewee: form.includeNonNurseReviewee,
             nonNurseRevieweeOptions: form.nonNurseRevieweeOptions,
+            revieweeSeparateScoring: form.revieweeSeparateScoring,
             showReviewable: form.showReviewable,
+            auditItemSeparateScoring: form.auditItemSeparateScoring,
           },
         }),
         indicatorExportFileName(groupName, form.code.trim(), form.name.trim()),
@@ -1799,7 +1843,9 @@ export function IndicatorsPage({
         auditItemTitle: savedAuditItemTitle,
         includeNonNurseReviewee: form.includeNonNurseReviewee,
         nonNurseRevieweeOptions: savedNonNurseOptions,
+        revieweeSeparateScoring: form.revieweeSeparateScoring,
         showReviewable: form.showReviewable,
+        auditItemSeparateScoring: form.auditItemSeparateScoring,
         auditFormVersion: AUDIT_FORM_VERSION,
         updatedAt: serverTimestamp(),
         updatedBy: user.staffId,
@@ -1841,7 +1887,9 @@ export function IndicatorsPage({
           auditItemTitle: savedAuditItemTitle,
           includeNonNurseReviewee: form.includeNonNurseReviewee,
           nonNurseRevieweeOptions: savedNonNurseOptions,
+          revieweeSeparateScoring: form.revieweeSeparateScoring,
           showReviewable: form.showReviewable,
+          auditItemSeparateScoring: form.auditItemSeparateScoring,
           auditFormVersion: AUDIT_FORM_VERSION,
           effectiveDate: new Date().toISOString().slice(0, 10),
           note: "初版",
@@ -1886,7 +1934,9 @@ export function IndicatorsPage({
             auditItemTitle: savedAuditItemTitle,
             includeNonNurseReviewee: form.includeNonNurseReviewee,
             nonNurseRevieweeOptions: savedNonNurseOptions,
+            revieweeSeparateScoring: form.revieweeSeparateScoring,
             showReviewable: form.showReviewable,
+            auditItemSeparateScoring: form.auditItemSeparateScoring,
             auditFormVersion: AUDIT_FORM_VERSION,
             effectiveDate: new Date().toISOString().slice(0, 10),
             note: "審查資料鎖定後修訂",
@@ -2718,7 +2768,9 @@ export function IndicatorsPage({
                   auditItemTitle: form.auditItemTitle,
                   includeNonNurseReviewee: form.includeNonNurseReviewee,
                   nonNurseRevieweeOptions: form.nonNurseRevieweeOptions,
+                  revieweeSeparateScoring: form.revieweeSeparateScoring,
                   showReviewable: form.showReviewable,
+                  auditItemSeparateScoring: form.auditItemSeparateScoring,
                 }}
                 onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
               />
@@ -3137,7 +3189,9 @@ function BatchAddDialog({
               sv.nonNurseRevieweeOptions.length > 0
                 ? sv.nonNurseRevieweeOptions
                 : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+            revieweeSeparateScoring: sv.revieweeSeparateScoring,
             showReviewable: sv.showReviewable,
+            auditItemSeparateScoring: sv.auditItemSeparateScoring,
           };
           const row = emptyBatchRow();
           row.groupId = bv.groupId;
@@ -3881,7 +3935,9 @@ function BatchAddDialog({
           nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
             .map((item) => item.trim())
             .filter(Boolean),
+          revieweeSeparateScoring: row.audit.revieweeSeparateScoring,
           showReviewable: row.audit.showReviewable,
+          auditItemSeparateScoring: row.audit.auditItemSeparateScoring,
           auditFormVersion: AUDIT_FORM_VERSION,
           updatedAt: serverTimestamp(),
           updatedBy: user.staffId,
@@ -3904,7 +3960,9 @@ function BatchAddDialog({
               auditItemTitle: updatedFields.auditItemTitle,
               includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
               nonNurseRevieweeOptions: updatedFields.nonNurseRevieweeOptions,
+              revieweeSeparateScoring: row.audit.revieweeSeparateScoring,
               showReviewable: row.audit.showReviewable,
+              auditItemSeparateScoring: row.audit.auditItemSeparateScoring,
               auditFormVersion: AUDIT_FORM_VERSION,
               effectiveDate: new Date().toISOString().slice(0, 10),
               note: "匯入取代",
@@ -3946,7 +4004,9 @@ function BatchAddDialog({
         nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
           .map((item) => item.trim())
           .filter(Boolean),
+        revieweeSeparateScoring: row.audit.revieweeSeparateScoring,
         showReviewable: row.audit.showReviewable,
+        auditItemSeparateScoring: row.audit.auditItemSeparateScoring,
         auditFormVersion: AUDIT_FORM_VERSION,
         version: "v1.0",
         hasReviewData: false,
@@ -3973,7 +4033,9 @@ function BatchAddDialog({
         nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
           .map((item) => item.trim())
           .filter(Boolean),
+        revieweeSeparateScoring: row.audit.revieweeSeparateScoring,
         showReviewable: row.audit.showReviewable,
+        auditItemSeparateScoring: row.audit.auditItemSeparateScoring,
         auditFormVersion: AUDIT_FORM_VERSION,
         effectiveDate: new Date().toISOString().slice(0, 10),
         note: "初版",

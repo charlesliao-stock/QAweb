@@ -70,6 +70,16 @@ export function recordDocToAnalysis(
     personEmpNo: String(v.reviewedPersonEmpNo ?? ""),
     personName: String(v.reviewedPersonName ?? ""),
     bedNo: typeof v.bedNo === "string" ? v.bedNo : "",
+    // 分開計分（2026-11-22）：受審者類別與審查項目；缺值＝舊紀錄。
+    reviewedPersonType:
+      typeof v.reviewedPersonType === "string" ? v.reviewedPersonType : undefined,
+    reviewedPersonTypeOther:
+      typeof v.reviewedPersonTypeOther === "string"
+        ? v.reviewedPersonTypeOther
+        : undefined,
+    auditItem: typeof v.auditItem === "string" ? v.auditItem : undefined,
+    // 是否可進行審查：缺值＝舊紀錄，視為可審（與查詢頁逐筆建構同口徑）。
+    reviewable: v.reviewable !== false,
     // v1.88.13：實際審查日（YYYY-MM-DD）；匯入紀錄 source="import"
     // 的 reviewDate 為匯入當天、不可靠，分析頁顯示時一律為 "—"。
     reviewDate:

@@ -15,6 +15,18 @@ export interface IndicatorOpt {
   groupScoring: boolean;
   /** 指標設定的審核項目清單（v1.48.0）：非空時匯入範本多一欄「審核項目」 */
   auditItems: string[];
+  /** 受審者含非護理師開關（分開計分 2026-11-22） */
+  includeNonNurseReviewee: boolean;
+  /** 非護理師受審者類別清單（分開計分顯示順序） */
+  nonNurseRevieweeOptions: string[];
+  /** 受審者分開計分開關（預設開；須先開受審者含非護理師） */
+  revieweeSeparateScoring: boolean;
+  /** 審查項目開關（分開計分 2026-11-22） */
+  useAuditItem: boolean;
+  /** 審查項目題目名稱（分開計分列標籤用） */
+  auditItemTitle: string;
+  /** 審查項目分開計分開關（預設關；須先開審查項目） */
+  auditItemSeparateScoring: boolean;
   questions: AuditQuestion[];
 }
 

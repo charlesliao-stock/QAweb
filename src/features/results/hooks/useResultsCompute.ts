@@ -6,7 +6,7 @@ import { type ScheduleSpanGroup, scheduleIntervalsInRange, groupSchedulesForRows
 import { scheduleDocId } from "../../../lib/scheduling";
 import type { IndicatorOpt, UnitMode, MatrixRow, CellValue } from "../model/types";
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
-import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow } from "../../../lib/analysisRates";
+import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow, separateOptsFromIndicator, isSeparateScoringRowKey } from "../../../lib/analysisRates";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { scheduledIndicatorIdsForUnit } from "../model/defaults";
 import { recordDocToAnalysis } from "../../../lib/summaryStore";
@@ -729,7 +729,9 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     mode: UnitMode,
   ): { key: string; label: string; cells: Record<string, PassRate> }[] {
     // v1.44.0：指標未啟用分組計分時不顯示任何分組／逐題明細列。
-    if (!indicator.groupScoring) return [];
+    // 分開計分（2026-11-22）：分組計分關時，分開計分列仍顯示（總列除外）。
+    const separate = separateOptsFromIndicator(indicator);
+    if (!indicator.groupScoring && !separate) return [];
     const details = new Map<string, {
       label: string;
       cells: Record<string, PassRate>;
@@ -739,14 +741,16 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
       const periodRecords = hcs
         ? []
         : recordsForIndex(recordIndex, indicator.id, column.months, unitId);
+      // 已封存格子沒有受審者類別／審查項目拆分，分開計分列只在逐筆路徑出現。
       const rows = hcs
         ? mode === "unit"
           ? unitScoringRowsFromCells(hcs, indicator.questions, [column], indicator.threshold)
           : personScoringRowsFromCells(hcs, indicator.questions)
         : mode === "unit"
-        ? unitScoringBreakdownRows(periodRecords, indicator.questions, [column], indicator.threshold)
-        : personScoringBreakdownRows(periodRecords, indicator.questions, indicator.threshold);
+        ? unitScoringBreakdownRows(periodRecords, indicator.questions, [column], indicator.threshold, separate)
+        : personScoringBreakdownRows(periodRecords, indicator.questions, indicator.threshold, separate);
       for (const row of rows.slice(1)) {
+        if (!indicator.groupScoring && !isSeparateScoringRowKey(row.key)) continue;
         const current = details.get(row.key) ?? { label: row.label, cells: {} };
         current.cells[column.key] = {
           pass: row.yes,
