@@ -27,6 +27,18 @@ function loadXlsx(): Promise<typeof import("xlsx")> {
 
 /** 讀取匯入檔為字串陣列（第一列為標題列） */
 export async function readSheetFile(file: File): Promise<string[][]> {
+  const sheets = await readWorkbookFile(file);
+  const first = [...sheets.values()][0];
+  return first ?? [];
+}
+
+/**
+ * 讀取匯入檔全部工作表（依工作表名稱取表；CSV 只有一個工作表，名稱為 ""）。
+ * 多工作表範本（批次新增 4 表、單一審核表匯入 3 表）用此函式，勿只讀第一表。
+ */
+export async function readWorkbookFile(
+  file: File,
+): Promise<Map<string, string[][]>> {
   if (/\.xlsx?$/i.test(file.name)) {
     let XLSX: Awaited<ReturnType<typeof loadXlsx>>;
     try {
@@ -38,16 +50,20 @@ export async function readSheetFile(file: File): Promise<string[][]> {
     }
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: "array" });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    if (!ws) return [];
-    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-      header: 1,
-      defval: "",
-    });
-    return normalizeSheetRows(aoa);
+    const out = new Map<string, string[][]>();
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name];
+      if (!ws) continue;
+      const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+        header: 1,
+        defval: "",
+      });
+      out.set(name, normalizeSheetRows(aoa));
+    }
+    return out;
   }
   const text = await file.text();
-  return parseCSV(text);
+  return new Map([["", parseCSV(text)]]);
 }
 
 /** 下載 CSV（UTF-8 BOM，Excel 可直接開啟） */
@@ -61,6 +77,51 @@ export function downloadCsvFile(rows: string[][], filename: string) {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * 多工作表 workbook 轉 xlsx bytes（打包 zip 用；下載單檔請用 downloadWorkbook）。
+ */
+export async function buildWorkbookBytes(
+  sheets: { name: string; rows: string[][] }[],
+): Promise<Uint8Array> {
+  const XLSX = await loadXlsx();
+  const wb = XLSX.utils.book_new();
+  for (const sheet of sheets) {
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet(sheet.rows),
+      sheet.name,
+    );
+  }
+  const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+  return out instanceof Uint8Array ? out : new Uint8Array(out as ArrayBuffer);
+}
+
+/**
+ * 下載多工作表 .xlsx（失敗時退回第一個工作表的 CSV）。
+ * 回傳實際下載的格式：xlsx 元件載入失敗時回傳 "csv"，呼叫端應提示使用者。
+ */
+export async function downloadWorkbook(
+  sheets: { name: string; rows: string[][] }[],
+  baseName: string,
+): Promise<"xlsx" | "csv"> {
+  try {
+    const XLSX = await loadXlsx();
+    const wb = XLSX.utils.book_new();
+    for (const sheet of sheets) {
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.aoa_to_sheet(sheet.rows),
+        sheet.name,
+      );
+    }
+    XLSX.writeFile(wb, `${baseName}.xlsx`);
+    return "xlsx";
+  } catch {
+    if (sheets.length > 0) downloadCsvFile(sheets[0].rows, `${baseName}.csv`);
+    return "csv";
+  }
 }
 
 /**

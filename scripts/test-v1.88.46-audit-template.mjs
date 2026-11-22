@@ -90,20 +90,19 @@ function eq(name, actual, expected) {
   assert(`${name}（預期 ${JSON.stringify(expected)}，實際 ${JSON.stringify(actual)}）`, actual === expected);
 }
 
-// ---------- 1. 預設值：5 個開關全部關 ----------
+// ---------- 1. 預設值：開關全部關 ----------
 {
   const v = L.emptyAuditFormValue();
   eq("預設 useQuestionGroups 關", v.useQuestionGroups, false);
   eq("預設 groupScoring 關", v.groupScoring, false);
   eq("預設 requireBedNo 關", v.requireBedNo, false);
-  eq("預設 requireReviewee 關", v.requireReviewee, false);
   eq("預設 useAuditItem 關", v.useAuditItem, false);
   eq("預設 includeNonNurseReviewee 關", v.includeNonNurseReviewee, false);
   eq("預設 showReviewable 關", v.showReviewable, false);
   eq(
     "預設非護理師選項",
     JSON.stringify(v.nonNurseRevieweeOptions),
-    JSON.stringify(["家屬", "清潔人員", "其他"]),
+    JSON.stringify(["家屬", "清潔人員"]),
   );
 }
 
@@ -130,7 +129,7 @@ function eq(name, actual, expected) {
   eq("舊文件重置：分組關", v.useQuestionGroups, false);
   eq("舊文件重置：分組計分關", v.groupScoring, false);
   eq("舊文件重置：床號關", v.requireBedNo, false);
-  eq("舊文件重置：受審人員關", v.requireReviewee, false);
+  eq("舊文件不再讀取 requireReviewee", "requireReviewee" in v, false);
   eq("舊文件重置：審查項目關", v.useAuditItem, false);
   eq("舊文件重置：非護理師關", v.includeNonNurseReviewee, false);
   eq("舊文件重置：是否可進行審查關", v.showReviewable, false);
@@ -139,7 +138,7 @@ function eq(name, actual, expected) {
   eq("舊文件重置：審查項目題目名稱清掉", v.auditItemTitle, "");
   eq("舊文件重置：題目回未分組", v.questions[0].groupId, null);
   eq("舊文件重置：題目文字保留", v.questions[0].itemText, "題一");
-  eq("舊文件重置：非護理師選項回預設", JSON.stringify(v.nonNurseRevieweeOptions), JSON.stringify(["家屬", "清潔人員", "其他"]));
+  eq("舊文件重置：非護理師選項回預設", JSON.stringify(v.nonNurseRevieweeOptions), JSON.stringify(["家屬", "清潔人員"]));
 }
 
 // ---------- 3. 新模板文件：照存的值走 ----------
@@ -149,12 +148,11 @@ function eq(name, actual, expected) {
     useQuestionGroups: true,
     groupScoring: true,
     requireBedNo: false,
-    requireReviewee: true,
     auditItems: ["JP", "Pigtail"],
     useAuditItem: true,
     auditItemTitle: "引流管種類",
     includeNonNurseReviewee: true,
-    nonNurseRevieweeOptions: ["家屬", "清潔人員", "其他"],
+    nonNurseRevieweeOptions: ["家屬", "清潔人員"],
     showReviewable: true,
     questionGroups: [{ id: "g1", name: "照護", order: 0 }],
     questions: [

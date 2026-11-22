@@ -80,12 +80,27 @@ import {
 import {
   auditTemplateRows,
   basicTemplateRows,
+  batchIndicatorTemplateSheets,
+  buildIndicatorExportSheets,
+  indicatorExportFileName,
+  parseAuditSettingsSheet,
   parseAuditSheet,
   parseBasicSheet,
+  parseSingleAuditQuestionsSheet,
+  parseTenStepsSheet,
+  singleAuditTemplateSheets,
   validateAuditRows,
   validateBasicRows,
+  validateImportFileName,
 } from "../lib/import";
-import { downloadTemplate, readSheetFile } from "../lib/sheetFile";
+import {
+  buildWorkbookBytes,
+  downloadTemplate,
+  downloadWorkbook,
+  readSheetFile,
+  readWorkbookFile,
+} from "../lib/sheetFile";
+import { buildZip, downloadZipFile } from "../lib/zipFile";
 import { fmtDateTime } from "../lib/ym";
 import {
   mergeImportedAuditForm,
@@ -171,8 +186,6 @@ interface IndicatorForm {
   groupScoring: boolean;
   /** 需要病人床號（v1.15.0）：審查表單顯示床號欄位且列為必填（新模板預設關） */
   requireBedNo: boolean;
-  /** 需要受審人員資料（v1.17）：審查表單顯示「職編」欄位且列為必填（新模板預設關） */
-  requireReviewee: boolean;
   /** 審查項目開關（新模板） */
   useAuditItem: boolean;
   /** 審查項目題目名稱（分類用） */
@@ -203,7 +216,6 @@ function emptyForm(): IndicatorForm {
     useQuestionGroups: false,
     groupScoring: false,
     requireBedNo: false,
-    requireReviewee: false,
     useAuditItem: false,
     auditItemTitle: "",
     includeNonNurseReviewee: false,
@@ -372,7 +384,7 @@ function OwnerMultiSelect({
 
 /**
  * 審核表編輯器（v1.18 自單筆表單抽取，單筆＋批次共用）：
- * 題目分組開關＋分組管理＋題目橫向表格＋需要病人床號／受審人員資料。
+ * 題目分組開關＋分組管理＋題目橫向表格＋需要病人床號。
  */
 function AuditFormEditor({
   value,
@@ -487,6 +499,94 @@ function AuditFormEditor({
     [value.questionGroups],
   );
 
+  /** 改分組：只顯示「改分組」三字；點了才跳下拉（openGroupMenuFor 為題目 id）。 */
+  const [openGroupMenuFor, setOpenGroupMenuFor] = useState<string | null>(null);
+  /** 單一審核表匯入（審核表頁籤）：匯入方式為取代。 */
+  const singleAuditFileRef = useRef<HTMLInputElement>(null);
+  const [singleImportMsg, setSingleImportMsg] = useState<string | null>(null);
+  const [singleImportErrors, setSingleImportErrors] = useState<string[]>([]);
+
+  async function handleImportSingleAudit(file: File) {
+    setSingleImportMsg(null);
+    setSingleImportErrors([]);
+    try {
+      const sheets = await readWorkbookFile(file);
+      const settingsRows = sheets.get("審核表設定") ?? [];
+      const questionRows = sheets.get("審查題目") ?? sheets.get("") ?? [];
+      if (questionRows.length === 0 && settingsRows.length === 0) {
+        setSingleImportErrors(["檔案內無「審核表設定」或「審查題目」工作表"]);
+        return;
+      }
+      const settings = parseAuditSettingsSheet(settingsRows);
+      const questions = parseSingleAuditQuestionsSheet(questionRows);
+      const errors = [
+        ...settings.headerErrors,
+        ...settings.errors,
+        ...questions.headerErrors,
+        ...questions.errors,
+      ];
+      if (errors.length > 0) {
+        setSingleImportErrors(errors);
+        return;
+      }
+      const optionSetOf = (raw: string) => {
+        const t = raw.trim().replace(/／/g, "/").replace(/\s+/g, "");
+        if (t === "是/否" || t === "正確/不正確") return "yes-no" as const;
+        return "yes-no-na" as const;
+      };
+      const groups: QuestionGroup[] = [];
+      const groupIdByName = new Map<string, string>();
+      const builtQuestions: AuditQuestion[] = questions.data.map((row, i) => {
+        let groupId: string | null = null;
+        let groupName = "";
+        if (row.groupName) {
+          const existing = groupIdByName.get(row.groupName);
+          if (existing) {
+            groupId = existing;
+            groupName = row.groupName;
+          } else {
+            const g = { id: newQid(), name: row.groupName, order: groups.length };
+            groups.push(g);
+            groupIdByName.set(row.groupName, g.id);
+            groupId = g.id;
+            groupName = g.name;
+          }
+        }
+        const q = emptyAuditQuestion(groupId, groupName);
+        q.itemText = row.itemText;
+        q.optionSet = optionSetOf(row.optionSetRaw);
+        q.guidance = row.guidance;
+        q.commonErrors = row.commonErrors;
+        q.order = i;
+        return q;
+      });
+      const sv = settings.value;
+      const replaced: AuditFormValue = {
+        questions: builtQuestions,
+        auditItems: sv.useAuditItem ? sv.auditItems : [],
+        questionGroups: groups,
+        useQuestionGroups: sv.useQuestionGroups || groups.length > 0,
+        groupScoring: sv.groupScoring,
+        requireBedNo: sv.requireBedNo,
+        useAuditItem: sv.useAuditItem,
+        auditItemTitle: sv.useAuditItem ? sv.auditItemTitle : "",
+        includeNonNurseReviewee: sv.includeNonNurseReviewee,
+        nonNurseRevieweeOptions:
+          sv.includeNonNurseReviewee && sv.nonNurseRevieweeOptions.length > 0
+            ? sv.nonNurseRevieweeOptions
+            : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+        showReviewable: sv.showReviewable,
+      };
+      onChange(replaced);
+      setOpenGroupMenuFor(null);
+      setSingleImportMsg(
+        `審核表匯入完成（取代）：${builtQuestions.length} 題、${groups.length} 個分組；按「儲存修改」才真正寫入。`,
+      );
+    } catch (error) {
+      setSingleImportErrors([`讀取檔案失敗：${toErrorMessage(error)}`]);
+    }
+  }
+
   /**
    * 審核表題目橫向表格（新模板 2026-11-22）：
    * 欄位＝題目／選項／審核指引／常見錯誤／操作；分組不再放左邊欄位，
@@ -570,23 +670,55 @@ function AuditFormEditor({
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     {value.useQuestionGroups && (
-                      <span className="select-wrap" style={{ marginRight: 4 }}>
-                        <select
-                          value={q.groupId ?? ""}
+                      <span style={{ marginRight: 4, position: "relative" }}>
+                        <button
+                          type="button"
+                          className="text-button"
                           aria-label="改分組"
-                          title="改分組"
-                          onChange={(e) =>
-                            moveQuestionToGroup(q.id, e.target.value || null)
+                          title={
+                            sortedQuestionGroups.length === 0
+                              ? "尚未建立分組"
+                              : "改分組"
+                          }
+                          disabled={sortedQuestionGroups.length === 0}
+                          onClick={() =>
+                            setOpenGroupMenuFor((prev) =>
+                              prev === q.id ? null : q.id,
+                            )
                           }
                         >
-                          <option value="">改分組：未分組</option>
-                          {sortedQuestionGroups.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              改分組：{g.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown size={15} />
+                          改分組
+                        </button>
+                        {openGroupMenuFor === q.id &&
+                          sortedQuestionGroups.length > 0 && (
+                            <span
+                              className="select-wrap"
+                              style={{ marginLeft: 4 }}
+                            >
+                              <select
+                                value={q.groupId ?? ""}
+                                aria-label="改分組"
+                                title="改分組"
+                                autoFocus
+                                onBlur={() => setOpenGroupMenuFor(null)}
+                                onChange={(e) => {
+                                  moveQuestionToGroup(
+                                    q.id,
+                                    e.target.value || null,
+                                  );
+                                  setOpenGroupMenuFor(null);
+                                }}
+                              >
+                                <option value="">未分組</option>
+                                {sortedQuestionGroups.map((g) => (
+                                  <option key={g.id} value={g.id}>
+                                    {g.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown size={15} />
+                            </span>
+                          )}
                       </span>
                     )}
                     <button
@@ -624,6 +756,57 @@ function AuditFormEditor({
 
   return (
     <>
+      <div className="batch-toolbar" style={{ marginBottom: 8 }}>
+        <button
+          type="button"
+          className="button button-outline button-sm"
+          onClick={() => singleAuditFileRef.current?.click()}
+        >
+          <Upload size={14} /> 匯入審核表
+        </button>
+        <button
+          type="button"
+          className="button button-outline button-sm"
+          onClick={() => {
+            void downloadWorkbook(
+              singleAuditTemplateSheets(),
+              "審核表匯入範本",
+            ).then((fmt) => {
+              if (fmt === "csv")
+                setSingleImportMsg("Excel 元件載入失敗，已改下載 CSV 範本");
+            });
+          }}
+        >
+          <Download size={14} /> 下載匯入範本
+        </button>
+        <span className="muted-text">匯入方式為取代：整份審核表換成檔案內容</span>
+        <input
+          ref={singleAuditFileRef}
+          type="file"
+          accept=".xlsx,.xls,.csv"
+          style={{ display: "none" }}
+          aria-label="匯入審核表檔案"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void handleImportSingleAudit(f);
+          }}
+        />
+      </div>
+      {singleImportMsg && (
+        <p className="settings-note" role="status">
+          {singleImportMsg}
+        </p>
+      )}
+      {singleImportErrors.length > 0 && (
+        <div style={{ maxHeight: 160, overflow: "auto", marginBottom: 8 }}>
+          {singleImportErrors.map((msg, i) => (
+            <div key={i} className="field-error">
+              {msg}
+            </div>
+          ))}
+        </div>
+      )}
       <SectionTitle
         title="審核表題目"
         note="每題含指標項目、選項與審核指引（審查員填寫時的判斷依據）"
@@ -664,19 +847,6 @@ function AuditFormEditor({
           需要病人床號
           <span className="muted-text">
             （勾選後，審查表單會顯示「病人床號」欄位並列為必填）
-          </span>
-        </span>
-      </label>
-      <label className="check-row" style={{ marginTop: 8 }}>
-        <input
-          type="checkbox"
-          checked={value.requireReviewee}
-          onChange={(e) => onChange({ requireReviewee: e.target.checked })}
-        />
-        <span>
-          需要受審人員資料
-          <span className="muted-text">
-            （勾選後，審查表單會顯示「職編」欄位並列為必填）
           </span>
         </span>
       </label>
@@ -1168,8 +1338,6 @@ export function IndicatorsPage({
         useQuestionGroups: audit.useQuestionGroups,
         groupScoring: audit.groupScoring,
         requireBedNo: audit.requireBedNo,
-        // v1.17：舊資料缺值視為 false（不主動回寫，下次存檔才寫入）
-        requireReviewee: audit.requireReviewee,
         useAuditItem: audit.useAuditItem,
         auditItemTitle: audit.auditItemTitle,
         includeNonNurseReviewee: audit.includeNonNurseReviewee,
@@ -1394,6 +1562,48 @@ export function IndicatorsPage({
     return { message: "", tab: null };
   }
 
+  /** 單筆匯出：下載該指標的 4 表 Excel，檔名「組別_編號_指標名稱.xlsx」；修改後可再匯入（取代）。 */
+  async function handleExportSingle() {
+    if (!form.code.trim() || !form.name.trim()) {
+      showFormError("請先填寫指標編號與指標名稱再匯出");
+      return;
+    }
+    const groupName = groupMap.get(form.groupId) ?? form.groupId;
+    try {
+      const fmt = await downloadWorkbook(
+        buildIndicatorExportSheets({
+          groupName,
+          code: form.code.trim(),
+          name: form.name.trim(),
+          threshold: form.basicThreshold,
+          owners: form.owners,
+          tenSteps: form.steps,
+          audit: {
+            questions: form.questions,
+            auditItems: form.auditItems,
+            questionGroups: form.questionGroups,
+            useQuestionGroups: form.useQuestionGroups,
+            groupScoring: form.groupScoring,
+            requireBedNo: form.requireBedNo,
+            useAuditItem: form.useAuditItem,
+            auditItemTitle: form.auditItemTitle,
+            includeNonNurseReviewee: form.includeNonNurseReviewee,
+            nonNurseRevieweeOptions: form.nonNurseRevieweeOptions,
+            showReviewable: form.showReviewable,
+          },
+        }),
+        indicatorExportFileName(groupName, form.code.trim(), form.name.trim()),
+      );
+      if (fmt === "csv") onAction("Excel 元件載入失敗，已改下載 CSV 匯出檔");
+      else
+        onAction(
+          `已匯出 ${indicatorExportFileName(groupName, form.code.trim(), form.name.trim())}.xlsx`,
+        );
+    } catch (error) {
+      onAction(`匯出失敗：${toErrorMessage(error)}`);
+    }
+  }
+
   async function handleSave() {
     const validation = validate();
     if (validation.message) {
@@ -1498,7 +1708,6 @@ export function IndicatorsPage({
         useQuestionGroups: form.useQuestionGroups,
         groupScoring: form.groupScoring,
         requireBedNo: form.requireBedNo,
-        requireReviewee: form.requireReviewee,
         useAuditItem: form.useAuditItem,
         auditItemTitle: savedAuditItemTitle,
         includeNonNurseReviewee: form.includeNonNurseReviewee,
@@ -2418,7 +2627,6 @@ export function IndicatorsPage({
                   useQuestionGroups: form.useQuestionGroups,
                   groupScoring: form.groupScoring,
                   requireBedNo: form.requireBedNo,
-                  requireReviewee: form.requireReviewee,
                   useAuditItem: form.useAuditItem,
                   auditItemTitle: form.auditItemTitle,
                   includeNonNurseReviewee: form.includeNonNurseReviewee,
@@ -2470,6 +2678,16 @@ export function IndicatorsPage({
             >
               {saving ? "儲存中…" : isEditing ? "儲存修改" : "建立指標"}
             </button>
+            {isEditing && (
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={saving}
+                onClick={() => void handleExportSingle()}
+              >
+                <Download size={14} /> 匯出指標（Excel）
+              </button>
+            )}
             <button
               className="button button-outline"
               onClick={exitEdit}
@@ -2521,6 +2739,10 @@ interface BatchRow {
   /** 閾值（必填、>0 正整數、≤100；""＝未填） */
   threshold: number | "";
   owners: string[];
+  /** 10 steps（批次 4 表匯入時填入；留白＝emptyTenSteps，草稿建立後補填） */
+  tenSteps: TenSteps;
+  /** 既有指標（匯出後修改再匯入、或編號已存在時）：取代該指標，而非新建 */
+  existingIndicatorId?: string;
   audit: AuditFormValue;
   showAudit: boolean;
   errors: Record<string, string>;
@@ -2534,6 +2756,7 @@ function emptyBatchRow(): BatchRow {
     name: "",
     threshold: "",
     owners: [],
+    tenSteps: emptyTenSteps(),
     audit: emptyAuditFormValue(),
     showAudit: false,
     errors: {},
@@ -2547,7 +2770,28 @@ function batchRowHasContent(row: BatchRow): boolean {
       row.name.trim() ||
       row.threshold !== "" ||
       row.owners.length > 0 ||
-      row.audit.questions.length > 0,
+      row.audit.questions.length > 0 ||
+      tenStepsHasContent(row.tenSteps),
+  );
+}
+
+/** 10 steps 是否有任何內容（子指標、文字欄任一非空）。 */
+function tenStepsHasContent(steps: TenSteps): boolean {
+  return Boolean(
+    steps.step1.trim() ||
+      steps.step2.trim() ||
+      steps.step3.trim() ||
+      steps.step4.basis.trim() ||
+      steps.step4.subIndicators.length > 0 ||
+      steps.step5.thresholds.length > 0 ||
+      steps.step6.caseCount.trim() ||
+      steps.step6.auditors.trim() ||
+      steps.step6.auditDate.trim() ||
+      steps.step6.auditMethod.trim() ||
+      steps.step7.trim() ||
+      steps.step8.trim() ||
+      steps.step9.trim() ||
+      steps.step10.trim(),
   );
 }
 
@@ -2645,6 +2889,20 @@ function BatchAddDialog({
   const [importing, setImporting] = useState(false);
   const basicFileRef = useRef<HTMLInputElement>(null);
   const auditFileRef = useRef<HTMLInputElement>(null);
+  /** 批次 4 表多檔匯入：每檔一支指標 */
+  const indicatorFileRef = useRef<HTMLInputElement>(null);
+  const [importFileResults, setImportFileResults] = useState<
+    { fileName: string; ok: boolean; errors: string[] }[]
+  >([]);
+  /** 打包匯出既有指標（批次頁）：組別篩選＋關鍵字，勾選後一次匯出成 zip */
+  const [exportGroupFilter, setExportGroupFilter] = useState("");
+  const [exportKeyword, setExportKeyword] = useState("");
+  const [exportList, setExportList] = useState<
+    { id: string; groupId: string; groupName: string; code: string; name: string }[] | null
+  >(null);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [exportSelected, setExportSelected] = useState<string[]>([]);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
   /** 組別名稱（或代號）→組別 id（匯入驗證用） */
   const groupByName = useMemo(() => {
@@ -2655,6 +2913,189 @@ function BatchAddDialog({
     });
     return m;
   }, [groupMap]);
+
+  /**
+   * 批次 4 表多檔匯入：一個檔案一支指標（基本資料／10 steps／審核表設定／
+   * 審查題目）。檔名須為「組別_編號_指標名稱.xlsx」，匯入時核對檔名中的
+   * 組別、編號與基本資料工作表（指標名稱不核對）；有一項不符就擋下該檔。
+   * 只擋錯誤的檔，通過的檔照常加入批次；錯誤檔列表並說明錯誤點。
+   */
+  async function handleImportIndicatorFiles(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setImporting(true);
+    const results: { fileName: string; ok: boolean; errors: string[] }[] = [];
+    const newRows: BatchRow[] = [];
+    try {
+      for (const file of list) {
+        const errors: string[] = [];
+        try {
+          const sheets = await readWorkbookFile(file);
+          const basicRows = sheets.get("基本資料") ?? [];
+          const stepsRows = sheets.get("10 steps") ?? [];
+          const settingsRows = sheets.get("審核表設定") ?? [];
+          const questionRows = sheets.get("審查題目") ?? [];
+          if (basicRows.length === 0) {
+            errors.push("缺少「基本資料」工作表");
+            results.push({ fileName: file.name, ok: false, errors });
+            continue;
+          }
+          const basicParsed = parseBasicSheet(basicRows);
+          errors.push(...basicParsed.headerErrors);
+          if (basicParsed.data.length === 0)
+            errors.push("基本資料工作表內無資料列");
+          else if (basicParsed.data.length > 1)
+            errors.push("一個檔案只有一支指標，基本資料請只填 1 列");
+          if (errors.length > 0) {
+            results.push({ fileName: file.name, ok: false, errors });
+            continue;
+          }
+          const basic = basicParsed.data[0];
+          // 檔名核對：只核對組別與編號，指標名稱不擋
+          errors.push(
+            ...validateImportFileName(file.name, basic.groupName, basic.code),
+          );
+          const codeSet = new Set<string>([...existingCodes]);
+          rows.forEach((r) => {
+            const c = r.code.trim();
+            if (c && r.groupId) codeSet.add(indicatorDocId(r.groupId, c));
+          });
+          newRows.forEach((r) => {
+            if (r.groupId) codeSet.add(indicatorDocId(r.groupId, r.code));
+          });
+          const basicResults = validateBasicRows([basic], {
+            groupByName,
+            existingCodes: codeSet,
+            staffHas: (id) => staffMap.has(id),
+            staffLoaded,
+          });
+          // validateBasicRows 會把已存在編號判為重複；4 表匯入改以取代更新，
+          // 故只取「已存在」以外的錯誤，存在與否另行以 existingIndicatorId 標記
+          for (const r of basicResults) {
+            for (const e of r.errors) {
+              if (e.includes("已存在")) continue;
+              errors.push(`第 ${r.lineNo} 列：${e}`);
+            }
+          }
+          const stepsParsed = parseTenStepsSheet(stepsRows);
+          errors.push(...stepsParsed.headerErrors, ...stepsParsed.errors);
+          const settingsParsed = parseAuditSettingsSheet(settingsRows);
+          errors.push(...settingsParsed.headerErrors, ...settingsParsed.errors);
+          const questionsParsed =
+            parseSingleAuditQuestionsSheet(questionRows);
+          errors.push(
+            ...questionsParsed.headerErrors,
+            ...questionsParsed.errors,
+          );
+          if (errors.length > 0) {
+            results.push({ fileName: file.name, ok: false, errors });
+            continue;
+          }
+          const bv = basicResults[0]?.values;
+          if (!bv) {
+            errors.push("基本資料驗證未通過");
+            results.push({ fileName: file.name, ok: false, errors });
+            continue;
+          }
+          const docId = indicatorDocId(bv.groupId, bv.code);
+          const isUpdate = existingCodes.has(docId);
+          // 批次內重複（同一組別＋編號出現兩次）才擋
+          const dupInBatch =
+            rows.some(
+              (r) => r.groupId === bv.groupId && r.code.trim() === bv.code,
+            ) ||
+            newRows.some(
+              (r) => r.groupId === bv.groupId && r.code.trim() === bv.code,
+            );
+          if (dupInBatch) {
+            errors.push(`編號 ${bv.code} 在本次批次內重複`);
+            results.push({ fileName: file.name, ok: false, errors });
+            continue;
+          }
+          const sv = settingsParsed.value;
+          const groups: QuestionGroup[] = [];
+          const groupIdByName = new Map<string, string>();
+          const optionSetOf = (raw: string) => {
+            const t = raw.trim().replace(/／/g, "/").replace(/\s+/g, "");
+            if (t === "是/否" || t === "正確/不正確") return "yes-no" as const;
+            return "yes-no-na" as const;
+          };
+          const builtQuestions: AuditQuestion[] = questionsParsed.data.map(
+            (row, i) => {
+              let groupId: string | null = null;
+              let groupName = "";
+              if (row.groupName) {
+                const existing = groupIdByName.get(row.groupName);
+                if (existing) {
+                  groupId = existing;
+                  groupName = row.groupName;
+                } else {
+                  const g = {
+                    id: newQid(),
+                    name: row.groupName,
+                    order: groups.length,
+                  };
+                  groups.push(g);
+                  groupIdByName.set(row.groupName, g.id);
+                  groupId = g.id;
+                  groupName = g.name;
+                }
+              }
+              const q = emptyAuditQuestion(groupId, groupName);
+              q.itemText = row.itemText;
+              q.optionSet = optionSetOf(row.optionSetRaw);
+              q.guidance = row.guidance;
+              q.commonErrors = row.commonErrors;
+              q.order = i;
+              return q;
+            },
+          );
+          const audit: AuditFormValue = {
+            questions: builtQuestions,
+            auditItems: sv.useAuditItem ? sv.auditItems : [],
+            questionGroups: groups,
+            useQuestionGroups: sv.useQuestionGroups || groups.length > 0,
+            groupScoring: sv.groupScoring,
+            requireBedNo: sv.requireBedNo,
+            useAuditItem: sv.useAuditItem,
+            auditItemTitle: sv.useAuditItem ? sv.auditItemTitle : "",
+            includeNonNurseReviewee: sv.includeNonNurseReviewee,
+            nonNurseRevieweeOptions:
+              sv.includeNonNurseReviewee &&
+              sv.nonNurseRevieweeOptions.length > 0
+                ? sv.nonNurseRevieweeOptions
+                : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+            showReviewable: sv.showReviewable,
+          };
+          const row = emptyBatchRow();
+          row.groupId = bv.groupId;
+          row.code = bv.code;
+          row.name = bv.name;
+          row.threshold = bv.threshold;
+          row.owners = bv.owners;
+          row.tenSteps = stepsParsed.tenSteps;
+          row.audit = audit;
+          if (isUpdate) row.existingIndicatorId = docId;
+          newRows.push(row);
+          results.push({ fileName: file.name, ok: true, errors: [] });
+        } catch (error) {
+          results.push({
+            fileName: file.name,
+            ok: false,
+            errors: [`讀取檔案失敗：${toErrorMessage(error)}`],
+          });
+        }
+      }
+      if (newRows.length > 0) setRows((prev) => [...prev, ...newRows]);
+      setImportFileResults(results);
+      const okCount = results.filter((r) => r.ok).length;
+      const msg = `指標檔案匯入：通過 ${okCount} 檔、失敗 ${results.length - okCount} 檔`;
+      setImportSummary(msg);
+      onAction(msg);
+    } finally {
+      setImporting(false);
+    }
+  }
 
   async function handleImportBasic(file: File) {
     setImportSummary(null);
@@ -2892,6 +3333,7 @@ function BatchAddDialog({
         question.itemText = value.itemText;
         question.optionSet = value.optionSet;
         question.guidance = value.guidance;
+        question.commonErrors = value.commonErrors ?? [];
         question.order = audit.questions.length;
         audit.questions = [...audit.questions, question];
       };
@@ -2986,6 +3428,104 @@ function BatchAddDialog({
     }
   }
 
+  /** 載入可匯出的既有指標（組別／編號／名稱，供打包匯出篩選勾選）。 */
+  async function loadExportList() {
+    setExportLoading(true);
+    setExportMsg(null);
+    try {
+      const snap = await loadRefCollection("indicators");
+      const list = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const parsed = parseIndicatorDocId(d.id);
+        const groupId = typeof data.groupId === "string" ? data.groupId : (parsed?.groupId ?? "");
+        const code =
+          parsed?.code ??
+          (typeof data.code === "string" ? data.code : d.id);
+        return {
+          id: d.id,
+          groupId,
+          groupName: groupMap.get(groupId) ?? groupId,
+          code,
+          name: typeof data.name === "string" ? data.name : "",
+        };
+      });
+      list.sort((a, b) => a.code.localeCompare(b.code, "zh-Hant"));
+      setExportList(list);
+      setExportSelected([]);
+    } catch (error) {
+      onAction(`載入可匯出指標失敗：${toErrorMessage(error)}`);
+    } finally {
+      setExportLoading(false);
+    }
+  }
+
+  /** 打包匯出：只匯出勾選／篩選到的指標；無指標或未勾選時提示、不產空 zip。 */
+  async function handleExportZip() {
+    if (!exportList) {
+      onAction("請先按「載入可匯出指標」");
+      return;
+    }
+    const kw = exportKeyword.trim().toLowerCase();
+    const filtered = exportList.filter(
+      (item) =>
+        (!exportGroupFilter || item.groupId === exportGroupFilter) &&
+        (!kw ||
+          item.code.toLowerCase().includes(kw) ||
+          item.name.toLowerCase().includes(kw)),
+    );
+    const targets = filtered.filter((item) => exportSelected.includes(item.id));
+    if (targets.length === 0) {
+      onAction("請先篩選並勾選要匯出的指標，不產生空壓縮檔");
+      return;
+    }
+    setExportLoading(true);
+    setExportMsg(null);
+    try {
+      const db = getFirebaseDb();
+      const files: { name: string; data: Uint8Array }[] = [];
+      const usedNames = new Set<string>();
+      for (const target of targets) {
+        const snap = await getDoc(doc(db, "indicators", target.id));
+        if (!snap.exists()) {
+          onAction(`指標 ${target.groupName}／${target.code} 已不存在，已跳過`);
+          continue;
+        }
+        const data = snap.data() as Record<string, unknown>;
+        const audit = normalizeAuditFormValue(data);
+        const sheets = buildIndicatorExportSheets({
+          groupName: target.groupName,
+          code: target.code,
+          name: target.name,
+          threshold:
+            typeof data.basicThreshold === "number" ? data.basicThreshold : "",
+          owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
+          tenSteps: normalizeTenSteps(data.tenSteps, data.steps),
+          audit,
+        });
+        let fileName = `${indicatorExportFileName(target.groupName, target.code, target.name)}.xlsx`;
+        let n = 2;
+        while (usedNames.has(fileName)) {
+          fileName = `${indicatorExportFileName(target.groupName, target.code, target.name)}-${n}.xlsx`;
+          n++;
+        }
+        usedNames.add(fileName);
+        files.push({ name: fileName, data: await buildWorkbookBytes(sheets) });
+      }
+      if (files.length === 0) {
+        onAction("沒有可匯出的指標，不產生空壓縮檔");
+        return;
+      }
+      downloadZipFile(buildZip(files), "指標批次匯出.zip");
+      const msg = `已打包匯出 ${files.length} 支指標（zip）`;
+      setExportMsg(msg);
+      onAction(msg);
+    } catch (error) {
+      onAction(`打包匯出失敗：${toErrorMessage(error)}`);
+    } finally {
+      setExportLoading(false);
+    }
+  }
+
   function updateRow(
     key: string,
     patch: Partial<BatchRow>,
@@ -3018,7 +3558,8 @@ function BatchAddDialog({
     const dupKey = r.groupId ? indicatorDocId(r.groupId, code) : code;
     if (!code) errs.code = "請填寫編號";
     else if ((codeCounts.get(dupKey) ?? 0) > 1) errs.code = "批次內編號重複";
-    else if (existingCodes.has(dupKey)) errs.code = "編號已存在";
+    else if (existingCodes.has(dupKey) && r.existingIndicatorId !== dupKey)
+      errs.code = "編號已存在";
     if (!r.name.trim()) errs.name = "請填寫指標名稱";
     const thErr = validateBasicThreshold(r.threshold);
     if (thErr) errs.threshold = thErr;
@@ -3179,10 +3720,11 @@ function BatchAddDialog({
 
     for (const row of plan.newRows) {
       const code = row.code.trim();
-      const indicatorId = indicatorDocId(row.groupId, code);
+      const indicatorId = row.existingIndicatorId ?? indicatorDocId(row.groupId, code);
       const ref = doc(db, "indicators", indicatorId);
       const exists = await getDoc(ref);
-      if (exists.exists()) throw new Error(`指標編號 ${code} 在此組別已存在`);
+      if (exists.exists() && !row.existingIndicatorId)
+        throw new Error(`指標編號 ${code} 在此組別已存在`);
 
       const basicThreshold = typeof row.threshold === "number" ? row.threshold : 0;
       const questions = row.audit.questions.map((question, order) => ({
@@ -3204,8 +3746,103 @@ function BatchAddDialog({
           name: group.name.trim() || `分組 ${order + 1}`,
           order,
         }));
-      const steps = emptyTenSteps();
-      steps.step5.thresholds = [];
+      const steps: TenSteps = {
+        ...row.tenSteps,
+        step4: {
+          basis: row.tenSteps.step4.basis.trim(),
+          subIndicators: row.tenSteps.step4.subIndicators.map((sub) => ({
+            name: sub.name.trim(),
+            numerator: sub.numerator.trim(),
+            denominator: sub.denominator.trim(),
+          })),
+        },
+        step5: {
+          thresholds: alignThresholds(
+            row.tenSteps.step5.thresholds,
+            row.tenSteps.step4.subIndicators.length,
+          ).map((t, i) => ({
+            name:
+              row.tenSteps.step4.subIndicators[i]?.name.trim() ||
+              t.name.trim(),
+            value: typeof t.value === "number" && Number.isFinite(t.value) ? t.value : 0,
+          })),
+        },
+      };
+      // 匯出後修改再匯入：既有指標以「取代」更新，不重置狀態／版本／建立者
+      if (row.existingIndicatorId && exists.exists()) {
+        const prev = exists.data() as Record<string, unknown>;
+        const prevStatus =
+          typeof prev.status === "string" && STATUSES.includes(prev.status as never)
+            ? (prev.status as IndicatorStatus)
+            : "草稿";
+        const prevHasReview = prev.hasReviewData === true;
+        const prevVersion =
+          typeof prev.version === "string" ? prev.version : "v1.0";
+        const updatedFields = {
+          code,
+          name: row.name.trim(),
+          groupId: row.groupId,
+          owners: row.owners,
+          threshold: basicThreshold,
+          basicThreshold,
+          status: prevStatus,
+          tenSteps: steps,
+          questions,
+          auditItems: row.audit.useAuditItem
+            ? row.audit.auditItems.map((item) => item.trim()).filter(Boolean)
+            : [],
+          questionGroups,
+          useQuestionGroups: row.audit.useQuestionGroups,
+          groupScoring: row.audit.groupScoring,
+          requireBedNo: row.audit.requireBedNo,
+          useAuditItem: row.audit.useAuditItem,
+          auditItemTitle: row.audit.useAuditItem ? row.audit.auditItemTitle.trim() : "",
+          includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
+          nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
+            .map((item) => item.trim())
+            .filter(Boolean),
+          showReviewable: row.audit.showReviewable,
+          auditFormVersion: AUDIT_FORM_VERSION,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.staffId,
+        };
+        if (prevHasReview) {
+          const newVersion = nextVersion(prevVersion);
+          batch.set(
+            doc(db, "indicators", indicatorId, "versions", newVersion),
+            {
+              version: newVersion,
+              status: prevStatus,
+              threshold: basicThreshold,
+              tenSteps: steps,
+              questions,
+              auditItems: updatedFields.auditItems,
+              questionGroups,
+              useQuestionGroups: row.audit.useQuestionGroups,
+              groupScoring: row.audit.groupScoring,
+              useAuditItem: row.audit.useAuditItem,
+              auditItemTitle: updatedFields.auditItemTitle,
+              includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
+              nonNurseRevieweeOptions: updatedFields.nonNurseRevieweeOptions,
+              showReviewable: row.audit.showReviewable,
+              auditFormVersion: AUDIT_FORM_VERSION,
+              effectiveDate: new Date().toISOString().slice(0, 10),
+              note: "匯入取代",
+              createdAt: serverTimestamp(),
+              createdBy: user.staffId,
+            },
+          );
+          batch.update(ref, {
+            ...updatedFields,
+            version: newVersion,
+            hasReviewData: true,
+          });
+        } else {
+          batch.update(ref, updatedFields);
+        }
+        writeAudit("匯入取代指標", indicatorId, row.name.trim());
+        continue;
+      }
       batch.set(ref, {
         code,
         name: row.name.trim(),
@@ -3223,7 +3860,6 @@ function BatchAddDialog({
         useQuestionGroups: row.audit.useQuestionGroups,
         groupScoring: row.audit.groupScoring,
         requireBedNo: row.audit.requireBedNo,
-        requireReviewee: row.audit.requireReviewee,
         useAuditItem: row.audit.useAuditItem,
         auditItemTitle: row.audit.useAuditItem ? row.audit.auditItemTitle.trim() : "",
         includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
@@ -3351,8 +3987,11 @@ function BatchAddDialog({
     }
 
     await batch.commit();
+    const createdCount = plan.newRows.filter((r) => !r.existingIndicatorId).length;
+    const replacedCount = plan.newRows.filter((r) => r.existingIndicatorId).length;
     const summary = [
-      plan.newRows.length ? `建立 ${plan.newRows.length} 支新指標` : "",
+      createdCount ? `建立 ${createdCount} 支新指標` : "",
+      replacedCount ? `取代更新 ${replacedCount} 支既有指標` : "",
       plan.existing.length ? `更新 ${plan.existing.length} 支既有指標審核表` : "",
     ]
       .filter(Boolean)
@@ -3453,6 +4092,27 @@ function BatchAddDialog({
           >
             <Download size={14} /> 下載審核表範本
           </button>
+          <button
+            className="button button-outline button-sm"
+            onClick={() => indicatorFileRef.current?.click()}
+            disabled={importing}
+          >
+            <Upload size={14} /> 匯入指標檔案（4表，可多選）
+          </button>
+          <button
+            className="button button-outline button-sm"
+            onClick={() => {
+              void downloadWorkbook(
+                batchIndicatorTemplateSheets(),
+                "批次新增範本",
+              ).then((fmt) => {
+                if (fmt === "csv")
+                  onAction("Excel 元件載入失敗，已改下載 CSV 範本");
+              });
+            }}
+          >
+            <Download size={14} /> 下載批次新增範本
+          </button>
           <span className="muted-text">
             新指標 {rows.filter(batchRowHasContent).length} 列
           </span>
@@ -3485,6 +4145,20 @@ function BatchAddDialog({
               if (f) void handleImportAudit(f);
             }}
           />
+          <input
+            ref={indicatorFileRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            style={{ display: "none" }}
+            aria-label="匯入指標檔案（4表，可多選）"
+            onChange={(e) => {
+              const files = e.target.files;
+              e.target.value = "";
+              if (files && files.length > 0)
+                void handleImportIndicatorFiles(files);
+            }}
+          />
         </div>
         {importSummary && (
           <p className="settings-note" role="status">
@@ -3500,6 +4174,134 @@ function BatchAddDialog({
             ))}
           </div>
         )}
+        {importFileResults.length > 0 && (
+          <div style={{ maxHeight: 200, overflow: "auto", marginBottom: 8 }}>
+            <h3 style={{ margin: "4px 0" }}>指標檔案匯入結果（一個檔案一支指標）</h3>
+            {importFileResults.map((r, i) => (
+              <div key={i} className={r.ok ? "settings-note" : "field-error"}>
+                {r.ok ? `✓ ${r.fileName}：通過` : `✗ ${r.fileName}：${r.errors.join("；")}`}
+              </div>
+            ))}
+          </div>
+        )}
+        <section className="batch-existing-audit-preview">
+          <h3>打包匯出既有指標</h3>
+          <p className="muted-text">
+            依組別篩選、勾選要匯出的指標，一次打包成一個 zip 下載；每支指標一個 Excel 檔（4 個工作表），檔名為「組別_編號_指標名稱.xlsx」。未選任何指標時不產生空壓縮檔。
+          </p>
+          <div className="batch-toolbar">
+            <button
+              className="button button-outline button-sm"
+              onClick={() => void loadExportList()}
+              disabled={exportLoading}
+            >
+              {exportLoading ? "載入中…" : "載入可匯出指標"}
+            </button>
+            <div className="select-wrap">
+              <select
+                value={exportGroupFilter}
+                aria-label="匯出篩選組別"
+                onChange={(e) => setExportGroupFilter(e.target.value)}
+              >
+                <option value="">全部組別</option>
+                {[...groupMap.entries()].map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </div>
+            <input
+              className="text-input"
+              style={{ width: 180 }}
+              value={exportKeyword}
+              placeholder="搜尋編號／指標名稱"
+              aria-label="匯出搜尋編號或指標名稱"
+              onChange={(e) => setExportKeyword(e.target.value)}
+            />
+            <button
+              className="button button-outline button-sm"
+              disabled={exportLoading || !exportList}
+              onClick={() => {
+                const kw = exportKeyword.trim().toLowerCase();
+                const filtered = (exportList ?? []).filter(
+                  (item) =>
+                    (!exportGroupFilter || item.groupId === exportGroupFilter) &&
+                    (!kw ||
+                      item.code.toLowerCase().includes(kw) ||
+                      item.name.toLowerCase().includes(kw)),
+                );
+                setExportSelected(filtered.map((item) => item.id));
+              }}
+            >
+              全選篩選結果
+            </button>
+            <button
+              className="button button-primary button-sm"
+              disabled={exportLoading}
+              onClick={() => void handleExportZip()}
+            >
+              <Download size={14} /> 打包匯出所選指標（zip）
+            </button>
+            {exportMsg && (
+              <span className="settings-note" role="status">
+                {exportMsg}
+              </span>
+            )}
+          </div>
+          {exportList && (
+            <div style={{ maxHeight: 220, overflow: "auto" }}>
+              {(exportList ?? [])
+                .filter(
+                  (item) =>
+                    (!exportGroupFilter || item.groupId === exportGroupFilter) &&
+                    (!exportKeyword.trim() ||
+                      item.code
+                        .toLowerCase()
+                        .includes(exportKeyword.trim().toLowerCase()) ||
+                      item.name
+                        .toLowerCase()
+                        .includes(exportKeyword.trim().toLowerCase())),
+                )
+                .map((item) => (
+                  <label
+                    key={item.id}
+                    className="check-row"
+                    style={{ display: "flex", gap: 8, alignItems: "center" }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={exportSelected.includes(item.id)}
+                      onChange={(e) =>
+                        setExportSelected((prev) =>
+                          e.target.checked
+                            ? [...prev, item.id]
+                            : prev.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                    <span>
+                      {item.groupName}／{item.code} {item.name}
+                    </span>
+                  </label>
+                ))}
+              {exportList.filter(
+                (item) =>
+                  (!exportGroupFilter || item.groupId === exportGroupFilter) &&
+                  (!exportKeyword.trim() ||
+                    item.code
+                      .toLowerCase()
+                      .includes(exportKeyword.trim().toLowerCase()) ||
+                    item.name
+                      .toLowerCase()
+                      .includes(exportKeyword.trim().toLowerCase())),
+              ).length === 0 && (
+                <p className="muted-text">篩選後無指標。</p>
+              )}
+            </div>
+          )}
+        </section>
         {existingAuditImports.length > 0 && (
           <section className="batch-existing-audit-preview">
             <h3>既有指標審核表匯入預覽</h3>

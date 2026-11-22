@@ -18,17 +18,16 @@ export type OptionSet = "yes-no-na" | "yes-no";
 /** 審核表模板版本（2026-11-22 新模板）：2。舊文件無此欄位＝舊模板。 */
 export const AUDIT_FORM_VERSION = 2;
 
-/** 受審者含非護理師時的預設選項（「其他」選取後再手動輸入類別） */
+/** 受審者含非護理師時的預設選項（手動輸入新增；不含「其他」） */
 export const DEFAULT_NON_NURSE_REVIEWEE_OPTIONS: string[] = [
   "家屬",
   "清潔人員",
-  "其他",
 ];
 
-/** 選項集顯示名稱（審核表題目編輯用下拉） */
+/** 選項集顯示名稱（審核表題目編輯用下拉；作答仍存「是／否」） */
 export const OPTION_SET_LABELS: Record<OptionSet, string> = {
-  "yes-no": "是／否",
-  "yes-no-na": "是／否／不適用",
+  "yes-no": "正確／不正確",
+  "yes-no-na": "正確／不正確／不適用",
 };
 
 /** 選項集對應的作答選項文字（依序，即 radio 順序） */
@@ -674,14 +673,13 @@ export interface AuditFormValue {
   useQuestionGroups: boolean;
   groupScoring: boolean;
   requireBedNo: boolean;
-  requireReviewee: boolean;
   /** 審查項目開關（新模板）：開時審查第二題為「審查項目」 */
   useAuditItem: boolean;
   /** 審查項目題目名稱（例如「引流管種類」；分類用） */
   auditItemTitle: string;
   /** 受審者含非護理師開關（新模板） */
   includeNonNurseReviewee: boolean;
-  /** 非護理師受審者類別選項（手動輸入；預設家屬／清潔人員／其他） */
+  /** 非護理師受審者類別選項（手動輸入；預設家屬／清潔人員） */
   nonNurseRevieweeOptions: string[];
   /** 顯示是否可進行審查開關（新模板）：開時審核表第一題為該題 */
   showReviewable: boolean;
@@ -695,7 +693,6 @@ export function emptyAuditFormValue(): AuditFormValue {
     useQuestionGroups: false,
     groupScoring: false,
     requireBedNo: false,
-    requireReviewee: false,
     useAuditItem: false,
     auditItemTitle: "",
     includeNonNurseReviewee: false,
@@ -723,7 +720,6 @@ export function resetAuditFormValue(form: AuditFormValue): AuditFormValue {
     useQuestionGroups: false,
     groupScoring: false,
     requireBedNo: false,
-    requireReviewee: false,
     useAuditItem: false,
     auditItemTitle: "",
     includeNonNurseReviewee: false,
@@ -771,13 +767,14 @@ export function normalizeAuditFormValue(
         : normalized.useGroups,
     groupScoring: data.groupScoring === true,
     requireBedNo: data.requireBedNo === true,
-    requireReviewee: data.requireReviewee === true,
     useAuditItem: data.useAuditItem === true,
     auditItemTitle:
       typeof data.auditItemTitle === "string" ? data.auditItemTitle : "",
     includeNonNurseReviewee: data.includeNonNurseReviewee === true,
     nonNurseRevieweeOptions: Array.isArray(data.nonNurseRevieweeOptions)
-      ? data.nonNurseRevieweeOptions.map(String).filter(Boolean)
+      ? data.nonNurseRevieweeOptions
+          .map(String)
+          .filter((item) => item.trim() !== "" && item.trim() !== "其他")
       : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
     showReviewable: data.showReviewable === true,
   };
