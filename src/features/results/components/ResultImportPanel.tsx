@@ -28,6 +28,9 @@ export interface ImportPreviewRow {
   auditItem: string;
   /** 受審者類別（分開計分 2026-11-22）：該列的值，無此欄為 "" */
   reviewedPersonType: string;
+  /** 是否可進行審查（2026-11-22）：true＝「是，可審」、false＝
+   * 「否/無病人使用」；無此欄或開關關時為 null */
+  reviewable: boolean | null;
   errors: string[];
   softErrors: string[];
   /** 該列將覆寫既有同一身分紀錄（指標＋單位＋年＋月＋受審人職編＋審核項目＋受審者類別） */
@@ -50,6 +53,11 @@ export interface ImportPreviewRow {
  * 分開計分（2026-11-22）：指標開非護理師時，範本與檔案在床號之後多一
  * 欄「受審者類別」（審核項目欄在其後），必填且須為「護理師」或清單內的
  * 類別；匯入寫入 reviewedPersonType，去重身分鍵納入受審者類別。
+ * 是否可進行審查（2026-11-22）：指標開該開關時，範本與檔案在受審者
+ * 類別／審核項目欄之後、第一題之前多一欄「是否可進行審查」，必填且須
+ * 為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查
+ * 件數、不計分；匯入寫入 reviewable。去重身分鍵不納入該欄：同一指標、
+ * 同月、一人只能被審一次。
  */
 export function ResultImportPanel({
   indicators,
@@ -230,6 +238,8 @@ export function ResultImportPanel({
         selInd.auditItems,
         // 分開計分（2026-11-22）：受審者類別欄只在開非護理師時加。
         selInd.includeNonNurseReviewee ? selInd.nonNurseRevieweeOptions : [],
+        // 是否可進行審查（2026-11-22）：該欄只在開該開關時加。
+        selInd.showReviewable,
       ),
       "審查結果",
       `${selInd.code}_審查結果範本`,
@@ -248,7 +258,7 @@ export function ResultImportPanel({
     setBusy(true);
     try {
       const sheet = await readSheetFile(file);
-      const { headerErrors, hasAuditItemColumn, hasRevieweeColumn, data } = parseResultSheet(
+      const { headerErrors, hasAuditItemColumn, hasRevieweeColumn, hasReviewableColumn, data } = parseResultSheet(
         sheet,
         {
           questionTitles: selInd.questions.map((q) => q.itemText),
@@ -257,6 +267,8 @@ export function ResultImportPanel({
           revieweeOptions: selInd.includeNonNurseReviewee
             ? selInd.nonNurseRevieweeOptions
             : [],
+          // 是否可進行審查（2026-11-22）：該欄只在開該開關時認列。
+          showReviewable: selInd.showReviewable,
         },
       );
       if (headerErrors.length > 0) {
@@ -281,6 +293,9 @@ export function ResultImportPanel({
           ? selInd.nonNurseRevieweeOptions
           : [],
         hasRevieweeColumn,
+        // 是否可進行審查（2026-11-22）：該欄只在開該開關時必填。
+        showReviewable: selInd.showReviewable,
+        hasReviewableColumn,
         staffList,
       });
       if (fileErrors.length > 0) {
@@ -329,6 +344,7 @@ export function ResultImportPanel({
             personEmpNo: r.personEmpNo,
             auditItem: r.auditItem,
             reviewedPersonType: r.reviewedPersonType,
+            reviewable: r.reviewable,
             errors: r.errors,
             softErrors: r.softErrors,
             willOverwrite,
@@ -454,6 +470,11 @@ export function ResultImportPanel({
           ...(v.reviewedPersonType
             ? { reviewedPersonType: v.reviewedPersonType }
             : {}),
+          // 是否可進行審查（2026-11-22）：開關開時寫入 true／false；
+          // 開關關時不寫欄位（舊紀錄缺值＝可審）。去重身分鍵不納入該欄。
+          ...(v.reviewable !== undefined
+            ? { reviewable: v.reviewable }
+            : {}),
           answers,
           totalScore,
           maxScore,
@@ -505,7 +526,7 @@ export function ResultImportPanel({
     <section className="panel">
       <SectionTitle
         title="匯入品管審查結果"
-        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
+        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。指標開「顯示是否可進行審查」時，範本多一欄「是否可進行審查」（必填，須為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查件數、不計分）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
       />
       <div className="form-stack results-import-filters">
         <FormSelect label="組別" value={selGroup}
@@ -643,6 +664,7 @@ export function ResultImportPanel({
                   <th>受審人員</th>
                   <th>審核項目</th>
                   <th>受審者類別</th>
+                  <th>是否可進行審查</th>
                   <th>狀態</th>
                   <th>原因</th>
                   <th>仍要匯入</th>
@@ -668,6 +690,13 @@ export function ResultImportPanel({
                       <td>{staffLabel(r.personEmpNo, staffMap.get(r.personEmpNo) ?? "")}</td>
                       <td>{r.auditItem || "—"}</td>
                       <td>{r.reviewedPersonType || "—"}</td>
+                      <td>
+                        {r.reviewable === null
+                          ? "—"
+                          : r.reviewable
+                            ? "是，可審"
+                            : "否／無病人使用"}
+                      </td>
                       <td>{status}</td>
                       <td>{reasons || "—"}</td>
                       <td>

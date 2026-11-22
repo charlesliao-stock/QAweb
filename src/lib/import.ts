@@ -1168,6 +1168,10 @@ const RESULT_HEADER_MAP: Record<string, string> = {
   /** 分開計分（2026-11-22）：受審者類別欄（床號之後第 1 欄，僅指標開
    * 非護理師時出現；值為「護理師」或非護理師類別） */
   受審者類別: "revieweeType",
+  /** 是否可進行審查欄（2026-11-22）：受審者類別／審核項目欄之後、
+   * 第一題之前，僅指標開「顯示是否可進行審查」時出現；值為
+   * 「是，可審」或「否/無病人使用」 */
+  是否可進行審查: "reviewable",
 };
 
 export interface ResultImportRowInput {
@@ -1182,6 +1186,9 @@ export interface ResultImportRowInput {
   auditItem: string;
   /** 受審者類別（分開計分 2026-11-22）：床號之後第 1 欄；無此欄為 "" */
   reviewedPersonType: string;
+  /** 是否可進行審查（2026-11-22）：受審者類別／審核項目欄之後、
+   * 第一題之前；無此欄為 ""（原始文字，未正規化） */
+  reviewableRaw: string;
   /** 每題一欄（與題目順序對應；未填＝未答） */
   answers: string[];
   /** 備註（與 answers 對應；v1.43.0 已彙整至最後一題：僅最後一題可能有
@@ -1210,6 +1217,9 @@ export interface ResultImportRowResult {
   auditItem: string;
   /** 受審者類別（分開計分 2026-11-22，trim 後；無此欄為 ""） */
   reviewedPersonType: string;
+  /** 是否可進行審查（2026-11-22）：解析後 true＝「是，可審」、
+   * false＝「否/無病人使用」；無此欄或開關關時為 null */
+  reviewable: boolean | null;
   values: {
     code: string;
     unitCode: string;
@@ -1224,6 +1234,8 @@ export interface ResultImportRowResult {
     auditItem: string;
     /** 受審者類別（分開計分 2026-11-22）：指標未開非護理師時為 ""（不寫入） */
     reviewedPersonType: string;
+    /** 是否可進行審查（2026-11-22）：開關關時不寫入（舊紀錄缺值＝可審） */
+    reviewable?: boolean;
     answers: string[];
     notes: string[];
   } | null;
@@ -1577,6 +1589,25 @@ export function maskNameForPending(name: string): string {
  * 未填（空字串）回傳 null（呼叫端視為未答）；其餘回傳 null（報錯用）。
  * 前後空白（全形空白亦同）先去除再比對。
  */
+/**
+ * 是否可進行審查選項解析（2026-11-22）：只認「是，可審」「否/無病人使用」
+ * 兩種完整文字，不認簡寫「是」「否」。全形／半形斜線（／／）與全形／
+ * 半形逗號（，／,）皆認、空白忽略；其餘回傳 null（呼叫端逐列報錯）。
+ */
+export function parseReviewableValue(
+  raw: string,
+): boolean | null {
+  const t = raw
+    .replace(/　/g, " ")
+    .trim()
+    .replace(/／/g, "/")
+    .replace(/，/g, ",")
+    .replace(/\s+/g, "");
+  if (t === "是,可審") return true;
+  if (t === "否/無病人使用") return false;
+  return null;
+}
+
 export function normalizeResultAnswer(
   raw: string,
 ): "是" | "否" | "不適用" | null {
@@ -1872,14 +1903,20 @@ export function importIdentityDocId(input: {
  * 床號之後第 1 欄為「受審者類別」欄，審核項目欄在其後（第 8 欄），答案欄
  * 再後移；無此欄的舊檔案仍可解析，reviewedPersonType 視為 ""（驗證時
  * 逐列報錯）。回傳 hasRevieweeColumn 供驗證訊息（總欄數）使用。
+ * 是否可進行審查（2026-11-22）：指標開「顯示是否可進行審查」時
+ * （opts.showReviewable），受審者類別／審核項目欄之後、第一題之前多一欄
+ * 「是否可進行審查」，答案欄再後移；無此欄的舊檔案仍可解析，
+ * reviewableRaw 視為 ""（驗證時逐列報錯）。回傳 hasReviewableColumn
+ * 供驗證訊息（總欄數）使用。
  */
 export function parseResultSheet(
   rows: string[][],
-  opts?: { questionTitles?: string[]; auditItems?: string[]; revieweeOptions?: string[] },
+  opts?: { questionTitles?: string[]; auditItems?: string[]; revieweeOptions?: string[]; showReviewable?: boolean },
 ): {
   headerErrors: string[];
   hasAuditItemColumn: boolean;
   hasRevieweeColumn: boolean;
+  hasReviewableColumn: boolean;
   data: ResultImportRowInput[];
 } {
   if (rows.length === 0)
@@ -1887,6 +1924,7 @@ export function parseResultSheet(
       headerErrors: ["檔案為空，請使用範本格式"],
       hasAuditItemColumn: false,
       hasRevieweeColumn: false,
+      hasReviewableColumn: false,
       data: [],
     };
   const headerRow = rows[0];
@@ -1903,6 +1941,7 @@ export function parseResultSheet(
       ],
       hasAuditItemColumn: false,
       hasRevieweeColumn: false,
+      hasReviewableColumn: false,
       data: [],
     };
   }
@@ -1915,7 +1954,16 @@ export function parseResultSheet(
   // （第 7 欄，index 6；有受審者類別欄時為 index 7）時認列；答案欄起始位置隨之條件式。
   const hasAuditItems = (opts?.auditItems ?? []).length > 0;
   const hasAuditCol = hasAuditItems && col.auditItem === (hasRevieweeCol ? 7 : 6);
-  const answerStart = 6 + (hasRevieweeCol ? 1 : 0) + (hasAuditCol ? 1 : 0);
+  // 是否可進行審查（2026-11-22）：只在指標開該開關且標題正在範本位置
+  // （受審者類別／審核項目欄之後）時認列；答案欄起始位置再後移一位。
+  const hasReviewableCol =
+    opts?.showReviewable === true &&
+    col.reviewable === 6 + (hasRevieweeCol ? 1 : 0) + (hasAuditCol ? 1 : 0);
+  const answerStart =
+    6 +
+    (hasRevieweeCol ? 1 : 0) +
+    (hasAuditCol ? 1 : 0) +
+    (hasReviewableCol ? 1 : 0);
   // 題目欄／備註欄配對（答案欄自 answerStart 起）。
   const titles = opts?.questionTitles;
   // 單一備註欄（v1.43.0 新格式）：標題恰為「備註」，位於最後一題之後。
@@ -2016,11 +2064,12 @@ export function parseResultSheet(
       bedNo: get("bedNo"),
       auditItem: hasAuditCol ? (r[col.auditItem] ?? "").trim() : "",
       reviewedPersonType: hasRevieweeCol ? (r[col.revieweeType] ?? "").trim() : "",
+      reviewableRaw: hasReviewableCol ? (r[col.reviewable] ?? "").trim() : "",
       answers,
       notes,
     });
   }
-  return { headerErrors: [], hasAuditItemColumn: hasAuditCol, hasRevieweeColumn: hasRevieweeCol, data };
+  return { headerErrors: [], hasAuditItemColumn: hasAuditCol, hasRevieweeColumn: hasRevieweeCol, hasReviewableColumn: hasReviewableCol, data };
 }
 
 /**
@@ -2038,6 +2087,11 @@ export function parseResultSheet(
  *   分開計分（2026-11-22）：指標開非護理師時，受審者類別欄必填、且須
  *   為「護理師」或清單內的類別；指標未開非護理師時忽略此欄
  *   （values.reviewedPersonType 為 ""）。
+ *   是否可進行審查（2026-11-22）：指標開該開關時，該欄必填、且須為
+ *   「是，可審」或「否/無病人使用」（全形／半形斜線與逗號皆認，簡寫
+ *   「是」「否」不認）；選「否」時跳過「已填＝題數」檢查，題目全空
+ *   合法、計已審查件數、不計分；選「是」時維持現行必答規則。指標未開
+ *   該開關時忽略此欄（values.reviewable 不寫入，舊紀錄缺值＝可審）。
  * - 職編直填的舊行為保留：審查員職編不存在＝硬錯誤；受審人員職編
  *   不存在＝軟錯誤（可逐列勾選仍要匯入）。只有「姓名輸入」反查失敗
  *   才進待處理清單。
@@ -2060,6 +2114,12 @@ export function validateResultSheet(
     /** 檔案是否有受審者類別欄（分開計分 2026-11-22，parseResultSheet
      * 回傳；題數訊息用） */
     hasRevieweeColumn: boolean;
+    /** 該指標是否開「顯示是否可進行審查」（2026-11-22）：開時逐列
+     * 驗證是否可進行審查欄 */
+    showReviewable: boolean;
+    /** 檔案是否有是否可進行審查欄（2026-11-22，parseResultSheet
+     * 回傳；題數訊息用） */
+    hasReviewableColumn: boolean;
     /** 人員清單（v1.88.46，選填）：提供且 staffLoaded 時啟用姓名反查；
      * 未提供時沿用舊版 staffHas 職編檢查 */
     staffList?: StaffEntry[];
@@ -2093,9 +2153,13 @@ export function validateResultSheet(
   }
   const badCount = data.filter((r) => r.answers.length !== ctx.questionCount);
   if (badCount.length > 0) {
-    // 分開計分（2026-11-22）：固定欄數＝6＋受審者類別欄＋審核項目欄。
+    // 分開計分（2026-11-22）：固定欄數＝6＋受審者類別欄＋審核項目欄
+    // ＋是否可進行審查欄。
     const fixedCols =
-      6 + (ctx.hasRevieweeColumn ? 1 : 0) + (ctx.hasAuditItemColumn ? 1 : 0);
+      6 +
+      (ctx.hasRevieweeColumn ? 1 : 0) +
+      (ctx.hasAuditItemColumn ? 1 : 0) +
+      (ctx.hasReviewableColumn ? 1 : 0);
     fileErrors.push(
       `題數須為 ${ctx.questionCount} 題（總欄數-${fixedCols}；第 ${badCount
         .map((r) => r.lineNo)
@@ -2117,6 +2181,7 @@ export function validateResultSheet(
         personEmpNo: r.personEmpNo.trim(),
         auditItem: r.auditItem.trim(),
         reviewedPersonType: r.reviewedPersonType.trim(),
+        reviewable: null,
         values: null,
       })),
     };
@@ -2245,12 +2310,33 @@ export function validateResultSheet(
           `受審者類別「${reviewedPersonType}」不在指標受審者類別清單內`,
         );
     }
+    // 是否可進行審查（2026-11-22）：指標開該開關時，該欄必填、且須為
+    // 「是，可審」或「否/無病人使用」（全形／半形斜線與逗號皆認，簡寫
+    // 「是」「否」不認）；指標未開該開關時忽略此欄（reviewable 為 null，
+    // values 不寫入）。
+    const reviewableRaw = r.reviewableRaw.trim();
+    let reviewable: boolean | null = null;
+    if (ctx.showReviewable) {
+      if (!reviewableRaw) errors.push("是否可進行審查未填");
+      else {
+        reviewable = parseReviewableValue(reviewableRaw);
+        if (reviewable === null)
+          errors.push(
+            `是否可進行審查「${reviewableRaw}」須為「是，可審」或「否/無病人使用」`,
+          );
+      }
+    }
     // v1.47.0：已填答案數（不含備註欄）須等於題數；空白答案算未填，
     // 不適用須填「不適用」才算有填。非法答案已另報錯時不重複報數。
+    // 是否可進行審查（2026-11-22）：選「否」時跳過此檢查，題目全空合法。
     const filledCount = normalizedAnswers.filter(
       (a) => a !== "" && a !== null,
     ).length;
-    if (badAnswers.length === 0 && filledCount !== ctx.questionCount)
+    if (
+      badAnswers.length === 0 &&
+      reviewable !== false &&
+      filledCount !== ctx.questionCount
+    )
       errors.push(
         `已填答案 ${filledCount} 題，與題數 ${ctx.questionCount} 題不符（空白答案不計入，未作答請填「不適用」）`,
       );
@@ -2267,6 +2353,7 @@ export function validateResultSheet(
         personEmpNo,
         auditItem,
         reviewedPersonType,
+        reviewable,
         values: null,
       };
     return {
@@ -2281,6 +2368,7 @@ export function validateResultSheet(
       personEmpNo,
       auditItem,
       reviewedPersonType,
+      reviewable,
       values: {
         code: ctx.code,
         unitCode,
@@ -2292,6 +2380,7 @@ export function validateResultSheet(
         bedNo: r.bedNo.trim(),
         auditItem: auditList.length > 0 ? auditItem : "",
         reviewedPersonType: revieweeList.length > 0 ? reviewedPersonType : "",
+        ...(reviewable !== null ? { reviewable } : {}),
         answers: normalizedAnswers.map((a) => a ?? ""),
         notes: r.notes.map((n) => n.trim()),
       },
@@ -2309,6 +2398,9 @@ export function validateResultSheet(
  * 分開計分（2026-11-22）：指標開非護理師時（revieweeOptions 非空），
  * 床號之後第 1 欄多一欄「受審者類別」，範例值「護理師」；審核項目欄
  * 在其後（第 8 欄）。未開非護理師的指標範本不加此欄。
+ * 是否可進行審查（2026-11-22）：指標開該開關時（showReviewable），
+ * 受審者類別／審核項目欄之後、第一題之前多一欄「是否可進行審查」，
+ * 範例值「是，可審」。未開該開關的指標範本不加此欄。
  * v1.88.46：範例月份改完整日期 2026/10/11（審查日以此寫入）；
  * 審查員／受審人員欄名改「（職編或姓名）」。
  */
@@ -2317,16 +2409,19 @@ export function resultTemplateRows(
   questions: string[],
   auditItems?: string[],
   revieweeOptions?: string[],
+  showReviewable?: boolean,
 ): string[][] {
   const items = (auditItems ?? []).map((x) => x.trim()).filter(Boolean);
   const hasAudit = items.length > 0;
   const hasReviewee =
     (revieweeOptions ?? []).map((x) => x.trim()).filter(Boolean).length > 0;
+  const hasReviewable = showReviewable === true;
   return [
     [
       ...RESULT_FIXED_HEADERS,
       ...(hasReviewee ? ["受審者類別"] : []),
       ...(hasAudit ? ["審核項目"] : []),
+      ...(hasReviewable ? ["是否可進行審查"] : []),
       ...questions,
       "備註",
     ],
@@ -2339,6 +2434,7 @@ export function resultTemplateRows(
       "9A-01",
       ...(hasReviewee ? ["護理師"] : []),
       ...(hasAudit ? [items[0]] : []),
+      ...(hasReviewable ? ["是，可審"] : []),
       ...questions.map(() => "是"),
       "",
     ],

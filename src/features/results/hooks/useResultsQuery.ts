@@ -92,6 +92,7 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
             auditItemTitle:
               typeof data.auditItemTitle === "string" ? data.auditItemTitle : "",
             auditItemSeparateScoring: data.auditItemSeparateScoring === true,
+            showReviewable: data.showReviewable === true,
             questions: normalizeQuestions(data.questions).questions,
           });
         });

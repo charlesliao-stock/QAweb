@@ -27,6 +27,9 @@ export interface IndicatorOpt {
   auditItemTitle: string;
   /** 審查項目分開計分開關（預設關；須先開審查項目） */
   auditItemSeparateScoring: boolean;
+  /** 顯示是否可進行審查開關（2026-11-22）：開時匯入範本多一欄
+   * 「是否可進行審查」（受審者類別／審核項目欄之後、第一題之前） */
+  showReviewable: boolean;
   questions: AuditQuestion[];
 }
 
