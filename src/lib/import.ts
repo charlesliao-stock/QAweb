@@ -142,7 +142,7 @@ export function parseYesNo(raw: string): boolean | null {
 function headerKey(h: string): string {
   return h
     .trim()
-    .replace(/[\s（）()%％]/g, "")
+    .replace(/[\s（）()%％；、，;,]/g, "")
     .toLowerCase();
 }
 
@@ -177,7 +177,13 @@ function mapHeaders(
   const col: Record<string, number> = {};
   headerRow.forEach((h, i) => {
     const k = dict[headerKey(h)];
-    if (k && col[k] === undefined) col[k] = i;
+    if (k && col[k] === undefined) {
+      col[k] = i;
+      return;
+    }
+    // 欄頭帶括號說明時（如「常見錯誤（以；分隔，可留白）」），以前綴對應
+    const prefix = Object.keys(dict).find((dk) => headerKey(h).startsWith(dk));
+    if (prefix && col[dict[prefix]] === undefined) col[dict[prefix]] = i;
   });
   return { col };
 }
@@ -449,6 +455,9 @@ export function basicTemplateRows(): string[][] {
   ];
 }
 
+/** 審查題目「常見錯誤」欄標題：讓使用者知道以全形分號「；」分隔、可留白。 */
+export const COMMON_ERRORS_HEADER = "常見錯誤（以；分隔，可留白）";
+
 export const AUDIT_TEMPLATE_HEADERS = [
   "組別",
   "指標編號",
@@ -456,7 +465,7 @@ export const AUDIT_TEMPLATE_HEADERS = [
   "題目",
   "選項",
   "審查指引",
-  "常見錯誤",
+  COMMON_ERRORS_HEADER,
 ];
 
 export function auditTemplateRows(): string[][] {
@@ -469,7 +478,7 @@ export function auditTemplateRows(): string[][] {
       "接觸病人前執行手部衛生",
       "正確/不正確/不適用",
       "查核接觸病人前是否執行手部衛生",
-      "",
+      "未依七步驟執行；手部未完全乾燥",
     ],
   ];
 }
@@ -647,13 +656,20 @@ export function auditSettingsTemplateRows(): string[][] {
 /** 單一審核表匯入的題目工作表（無組別／編號欄；指標已確定）。 */
 export function singleAuditQuestionsTemplateRows(): string[][] {
   return [
-    ["分組", "題目", "選項", "審查指引", "常見錯誤"],
+    ["分組", "題目", "選項", "審查指引", COMMON_ERRORS_HEADER],
     [
       "置放前評估",
       "確認引流管固定位置正確，無扭曲、受壓",
       "正確/不正確/不適用",
       "查核引流管固定方式是否正確",
       "固定膠帶鬆脫；引流管扭曲",
+    ],
+    [
+      "日常照護",
+      "引流管保持通暢，定時擠壓引流管",
+      "正確/不正確",
+      "查核引流管是否保持通暢，依規定定時擠壓引流管。",
+      "",
     ],
   ];
 }
@@ -1019,7 +1035,7 @@ export function buildIndicatorExportSheets(input: IndicatorExportInput): {
   stepRows.push(["9", "評估活動之有效性", tenSteps.step9]);
   stepRows.push(["10", "溝通", tenSteps.step10]);
   const questionRows: string[][] = [
-    ["分組", "題目", "選項", "審查指引", "常見錯誤"],
+    ["分組", "題目", "選項", "審查指引", COMMON_ERRORS_HEADER],
     ...[...audit.questions]
       .sort((a, b) => a.order - b.order)
       .map((q) => [
@@ -1062,13 +1078,20 @@ export function batchIndicatorTemplateSheets(): {
     {
       name: "審查題目",
       rows: [
-        ["分組", "題目", "選項", "審查指引", "常見錯誤"],
+        ["分組", "題目", "選項", "審查指引", COMMON_ERRORS_HEADER],
         [
           "置放前評估",
           "確認引流管固定位置正確，無扭曲、受壓",
           "正確/不正確/不適用",
           "查核引流管固定方式是否正確",
           "固定膠帶鬆脫；引流管扭曲",
+        ],
+        [
+          "日常照護",
+          "引流管保持通暢，定時擠壓引流管",
+          "正確/不正確",
+          "查核引流管是否保持通暢，依規定定時擠壓引流管。",
+          "",
         ],
       ],
     },
@@ -1089,6 +1112,7 @@ export function singleAuditTemplateSheets(): {
         ["審查題目工作表一列就是一道題目；分組欄留白＝未分組。"],
         ["選項欄只填「正確/不正確」或「正確/不正確/不適用」。"],
         ["多個值放在同一格時，一律以全形分號「；」分隔。"],
+        ["常見錯誤欄以全形分號「；」分隔多項，可複選、不計分、可留白。"],
       ],
     },
     { name: "審核表設定", rows: auditSettingsTemplateRows() },

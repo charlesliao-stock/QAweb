@@ -26,6 +26,10 @@ import {
 import {
   parseOptionSetLabel,
   optionSetToCorrectLabel,
+  parseAuditSheet,
+  auditTemplateRows,
+  singleAuditQuestionsTemplateRows,
+  COMMON_ERRORS_HEADER,
   parseAuditSettingsSheet,
   parseSingleAuditQuestionsSheet,
   parseTenStepsSheet,
@@ -44,6 +48,10 @@ export {
   normalizeAuditFormValue,
   parseOptionSetLabel,
   optionSetToCorrectLabel,
+  parseAuditSheet,
+  auditTemplateRows,
+  singleAuditQuestionsTemplateRows,
+  COMMON_ERRORS_HEADER,
   parseAuditSettingsSheet,
   parseSingleAuditQuestionsSheet,
   parseTenStepsSheet,
@@ -195,6 +203,36 @@ function eq(name, actual, expected) {
   ]);
   eq("欄頭括號題目數", paren.data.length, 1);
   eq("欄頭括號常見錯誤數", paren.data[0].commonErrors.length, 2);
+}
+
+// ---------- 4b. 常見錯誤欄標題「常見錯誤（以；分隔，可留白）」 ----------
+{
+  eq("新標題常數", L.COMMON_ERRORS_HEADER, "常見錯誤（以；分隔，可留白）");
+  eq("舊審核表範本標題", L.auditTemplateRows()[0][6], "常見錯誤（以；分隔，可留白）");
+  eq(
+    "舊審核表範本例常見錯誤 2 項",
+    L.auditTemplateRows()[1][6].split("；").length,
+    2,
+  );
+  const tpl = L.singleAuditQuestionsTemplateRows();
+  eq("單一範本標題", tpl[0][4], "常見錯誤（以；分隔，可留白）");
+  eq("單一範本 2 道題", tpl.length, 3);
+  const parsedTpl = L.parseSingleAuditQuestionsSheet(tpl);
+  eq("單一範本解析題數", parsedTpl.data.length, 2);
+  eq("單一範本第 1 題常見錯誤 2 項", parsedTpl.data[0].commonErrors.length, 2);
+  eq("單一範本第 2 題常見錯誤可留白", parsedTpl.data[1].commonErrors.length, 0);
+  const oldHeader = L.parseSingleAuditQuestionsSheet([
+    ["分組", "題目", "選項", "審查指引", "常見錯誤"],
+    ["", "舊標題仍認得", "正確/不正確", "", "甲；乙"],
+  ]);
+  eq("舊標題「常見錯誤」仍認得", oldHeader.data.length, 1);
+  eq("舊標題常見錯誤 2 項", oldHeader.data[0].commonErrors.length, 2);
+  const legacy = L.parseAuditSheet([
+    ["組別", "指標編號", "分組", "題目", "選項", "審查指引", "常見錯誤（以；分隔，可留白）"],
+    ["病房組", "QI-001", "執行前", "接觸病人前執行手部衛生", "正確/不正確", "查核", "甲；乙"],
+  ]);
+  eq("舊版匯入新標題無標題錯誤", legacy.headerErrors.length, 0);
+  eq("舊版匯入新標題常見錯誤 2 項", legacy.data[0].commonErrors.length, 2);
 }
 
 // ---------- 5. 10 steps 解析 ----------
@@ -366,6 +404,7 @@ function eq(name, actual, expected) {
   eq("基本資料閾值", sheets[0].rows[1][3], "90");
   eq("匯出未分組留白", sheets[3].rows[2][0], "");
   eq("匯出選項正確文字（半形）", sheets[3].rows[1][2], "正確/不正確/不適用");
+  eq("匯出常見錯誤標題", sheets[3].rows[0][4], "常見錯誤（以；分隔，可留白）");
   // 匯出設定表說明欄不再是空字串（從範本帶回）
   eq(
     "匯出設定說明欄有內容",
