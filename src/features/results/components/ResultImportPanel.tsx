@@ -24,6 +24,10 @@ export interface ImportPreviewRow {
   monthRaw: string;
   reviewerId: string;
   personEmpNo: string;
+  /** 審查員／受審人員姓名（2026-11-23 寬鬆放行用）：反查成功為人員檔
+   * 姓名，姓名輸入查無／重複／不符為匯入姓名原文，職編直填為 "" */
+  reviewerName: string;
+  personName: string;
   /** 審核項目（v1.48.0）：該列的值，無此欄為 "" */
   auditItem: string;
   /** 受審者類別（分開計分 2026-11-22）：該列的值，無此欄為 "" */
@@ -349,6 +353,8 @@ export function ResultImportPanel({
             monthRaw: r.monthRaw,
             reviewerId: r.reviewerId,
             personEmpNo: r.personEmpNo,
+            reviewerName: r.reviewerName ?? "",
+            personName: r.personName ?? "",
             auditItem: r.auditItem,
             reviewedPersonType: r.reviewedPersonType,
             reviewable: r.reviewable,
@@ -385,7 +391,10 @@ export function ResultImportPanel({
           (notImportedRowCount > 0
             ? `、不匯入 ${notImportedRowCount} 列（見下方不匯入清單）`
             : "") +
-          "。請確認後按「確認匯入」寫入；軟錯誤列須逐列勾選「仍要匯入」才會寫入。",
+          "。請確認後按「確認匯入」寫入。" +
+          (previewRows.some((r) => r.softErrors.length > 0)
+            ? "軟錯誤列須逐列勾選「仍要匯入」才會寫入。"
+            : ""),
       );
     } catch (error) {
       setErrors([
@@ -467,13 +476,13 @@ export function ResultImportPanel({
           caseSeq: null,
           reviewDate: v.reviewDate || today,
           reviewerEmpNo: v.reviewerId,
-          reviewerName: v.reviewerId
-            ? (staffMap.get(v.reviewerId) ?? v.reviewerId)
-            : "",
+          reviewerName:
+            v.reviewerName ||
+            (v.reviewerId ? (staffMap.get(v.reviewerId) ?? v.reviewerId) : ""),
           reviewedPersonEmpNo: v.personEmpNo,
-          reviewedPersonName: v.personEmpNo
-            ? (staffMap.get(v.personEmpNo) ?? v.personEmpNo)
-            : "",
+          reviewedPersonName:
+            v.personName ||
+            (v.personEmpNo ? (staffMap.get(v.personEmpNo) ?? v.personEmpNo) : ""),
           bedNo: v.bedNo,
           // v1.48.0：審核項目有值才寫、無值不寫欄位（維持 auditItem? 選填語義）
           ...(v.auditItem ? { auditItem: v.auditItem } : {}),
@@ -536,7 +545,7 @@ export function ResultImportPanel({
     <section className="panel">
       <SectionTitle
         title="匯入品管審查結果"
-        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。預覽表下方另有「不匯入清單」（列號、欄位、錯誤原因），不論軟、硬錯誤，只要無法匯入就列入，軟錯誤列勾選「仍要匯入」後即自清單移除；確認匯入完成後清單即消失。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。指標開「顯示是否可進行審查」時，範本多一欄「是否可進行審查」（必填，須為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查件數、不計分）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
+        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。預覽表下方另有「不匯入清單」（列號、欄位、錯誤原因），不論軟、硬錯誤，只要無法匯入就列入，軟錯誤列勾選「仍要匯入」後即自清單移除；確認匯入完成後清單即消失。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。指標開「顯示是否可進行審查」時，範本多一欄「是否可進行審查」（必填，須為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查件數、不計分）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入）；過去資料人員可能異動，查無此人、姓名重複、姓名與職編不符皆不擋，直接寫原始值（職編直填寫職編原文，姓名填寫姓名原文到姓名欄、職編欄留空），受審人員空白亦放行。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
       />
       <div className="form-stack results-import-filters">
         <FormSelect label="組別" value={selGroup}
@@ -697,8 +706,8 @@ export function ResultImportPanel({
                       <td>{r.lineNo}</td>
                       <td>{r.unitCode || "—"}</td>
                       <td>{r.monthRaw || "—"}</td>
-                      <td>{staffLabel(r.reviewerId, staffMap.get(r.reviewerId) ?? "")}</td>
-                      <td>{staffLabel(r.personEmpNo, staffMap.get(r.personEmpNo) ?? "")}</td>
+                      <td>{staffLabel(r.reviewerId, r.reviewerName || (staffMap.get(r.reviewerId) ?? ""))}</td>
+                      <td>{staffLabel(r.personEmpNo, r.personName || (staffMap.get(r.personEmpNo) ?? ""))}</td>
                       <td>{r.auditItem || "—"}</td>
                       <td>{r.reviewedPersonType || "—"}</td>
                       <td>

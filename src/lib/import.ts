@@ -1202,10 +1202,13 @@ export interface ResultImportRowResult {
   /** 硬錯誤：該列不能匯入 */
   errors: string[];
   /** 軟錯誤（v1.47.0）：受審人職編不在人員檔、或人員檔未載入無法驗證；
-   * 由匯入者逐列決定是否仍要匯入 */
+   * 由匯入者逐列決定是否仍要匯入。2026-11-23 起結果匯入寬鬆放行：
+   * 人員查無／重複／不符皆不再產生軟錯誤，此欄位保留相容，驗證不再寫入 */
   softErrors: string[];
   /** 待處理（v1.88.46）：姓名無法反查的項目（查無／重複／姓名與職編
-   * 不符）；該列不匯入，改列入待處理清單由管理員補填後重匯 */
+   * 不符）；該列不匯入，改列入待處理清單由管理員補填後重匯。
+   * 2026-11-23 起結果匯入寬鬆放行：人員查無／重複／不符皆直接匯入
+   * 原始值，不再進待處理清單，此欄位保留相容，驗證不再寫入 */
   pending: PendingPersonItem[];
   /** 原始欄位（預覽表顯示用；values 為 null 的錯誤列亦有；姓名反查
    * 成功時代入反查出的職編） */
@@ -1213,6 +1216,10 @@ export interface ResultImportRowResult {
   monthRaw: string;
   reviewerId: string;
   personEmpNo: string;
+  /** 審查員／受審人員姓名（2026-11-23 寬鬆放行用）：反查成功時為人員
+   * 檔姓名；姓名輸入查無／重複／不符時為匯入姓名原文；職編直填時為 "" */
+  reviewerName: string;
+  personName: string;
   /** 審核項目（v1.48.0，trim 後；無此欄為 ""） */
   auditItem: string;
   /** 受審者類別（分開計分 2026-11-22，trim 後；無此欄為 ""） */
@@ -1229,6 +1236,10 @@ export interface ResultImportRowResult {
     reviewDate: string;
     reviewerId: string;
     personEmpNo: string;
+    /** 審查員／受審人員姓名（2026-11-23 寬鬆放行用）：反查成功時為人員
+     * 檔姓名；姓名輸入查無／重複／不符時為匯入姓名原文；職編直填時為 "" */
+    reviewerName: string;
+    personName: string;
     bedNo: string;
     /** 審核項目（v1.48.0）：指標無 auditItems 時為 ""（不寫入） */
     auditItem: string;
@@ -2092,9 +2103,9 @@ export function parseResultSheet(
  *   「是」「否」不認）；選「否」時跳過「已填＝題數」檢查，題目全空
  *   合法、計已審查件數、不計分；選「是」時維持現行必答規則。指標未開
  *   該開關時忽略此欄（values.reviewable 不寫入，舊紀錄缺值＝可審）。
- * - 職編直填的舊行為保留：審查員職編不存在＝硬錯誤；受審人員職編
- *   不存在＝軟錯誤（可逐列勾選仍要匯入）。只有「姓名輸入」反查失敗
- *   才進待處理清單。
+ * - 職編直填的舊行為已改（2026-11-23 結果匯入寬鬆放行）：審查員／
+ *   受審人員查無／重複／不符皆不再是錯誤，直接匯入原始值；受審人員
+ *   空白亦放行；人員檔未載入亦不再報軟錯誤。待處理清單不再收這類列。
  */
 /**
  * 不匯入清單（2026-11-22）：結果匯入時無法匯入的列，於下方另列一表，
@@ -2124,7 +2135,7 @@ export interface NotImportedListItem {
 /**
  * 由預覽列產出不匯入清單：不論軟、硬錯誤，只要該列無法匯入就列入，
  * 每則錯誤一列；軟錯誤列勾選「仍要匯入」後能匯入，即自清單移除。
- * 待處理列（姓名反查失敗）因帶硬錯誤，一併列入。
+ * 2026-11-23 起人員查無／重複／不符皆寬鬆放行，不再進待處理清單。
  */
 export function buildNotImportedList(
   rows: Array<{
@@ -2192,11 +2203,31 @@ export function validateResultSheet(
     }
     staffByName = buildStaffNameIndex(ctx.staffList!);
   }
-  /** 姓名反查失敗是否進待處理（只有姓名輸入失敗才進；職編直填失敗沿用舊行為）。 */
-  const isNameFailure = (res: PersonResolution): boolean =>
-    res.status !== "resolved" &&
-    res.status !== "blank" &&
-    !res.inputIsEmpNo;
+  /**
+   * 人員格寬鬆取值（2026-11-23 結果匯入寬鬆放行：過去資料人員可能異動，
+   * 查無／重複／不符皆不擋、不進待處理，直接寫原始值）：
+   * - 反查成功：職編＝反查出的職編，姓名＝人員檔姓名。
+   * - 查無／重複／不符：職編＝輸入的職編原文（姓名輸入時為 ""），
+   *   姓名＝輸入的姓名原文（職編直填時為 ""）。
+   * - 空白：職編、姓名皆 ""。未提供 staffList 或人員檔未載入時，
+   *   原始值整格視為職編原文寫入。
+   * 注意：姓名原文寫姓名欄、不寫職編欄；職編欄留空時，同月多個空白
+   * 受審人員會撞身分鍵互蓋；同一人用姓名、職編兩種寫法會是兩筆。
+   */
+  const lenientPerson = (raw: string): { empNo: string; name: string } => {
+    const t = raw.trim();
+    if (!t) return { empNo: "", name: "" };
+    if (canResolve) {
+      const res = resolvePersonCell(t, staffById, staffByIdLower, staffByName);
+      if (res.status === "resolved")
+        return {
+          empNo: res.empNo,
+          name: staffById.get(res.empNo)?.name ?? res.inputName,
+        };
+      return { empNo: res.inputEmpNo, name: res.inputName };
+    }
+    return { empNo: t, name: "" };
+  };
   const fileErrors: string[] = [];
   const badCode = data.filter((r) => r.code.trim() !== ctx.code);
   if (badCode.length > 0) {
@@ -2234,6 +2265,8 @@ export function validateResultSheet(
         monthRaw: r.monthRaw,
         reviewerId: r.reviewerId.trim(),
         personEmpNo: r.personEmpNo.trim(),
+        reviewerName: "",
+        personName: "",
         auditItem: r.auditItem.trim(),
         reviewedPersonType: r.reviewedPersonType.trim(),
         reviewable: null,
@@ -2253,82 +2286,16 @@ export function validateResultSheet(
       errors.push(
         `審查月份「${r.monthRaw || "（空白）"}」格式須為 YYYY-MM 或 YYYY/MM/DD（如 2026/10/11，月、日不用補 0；亦支援 YYYY.MM.DD、Excel 日期序號）`,
       );
-    // v1.88.46：審查員欄可填職編或姓名。姓名反查成功代入職編；
-    // 姓名反查失敗（查無／重複／姓名與職編不符）進待處理清單，該列不匯入。
-    // 職編直填不存在仍為硬錯誤（舊行為）；人員檔未載入時改軟錯誤。
-    const reviewerRaw = r.reviewerId.trim();
-    let reviewerId = reviewerRaw;
-    if (reviewerRaw) {
-      if (canResolve) {
-        const res = resolvePersonCell(
-          reviewerRaw,
-          staffById,
-          staffByIdLower,
-          staffByName,
-        );
-        if (res.status === "resolved") {
-          reviewerId = res.empNo;
-        } else if (isNameFailure(res)) {
-          const item: PendingPersonItem = {
-            lineNo: r.lineNo,
-            field: "reviewer",
-            rawValue: reviewerRaw,
-            reason: res.status as "not-found" | "ambiguous" | "mismatch",
-            inputName: res.inputName,
-            inputEmpNo: res.inputEmpNo,
-            candidates: res.candidates,
-          };
-          pending.push(item);
-          errors.push(pendingReasonText(item));
-        } else if (!ctx.staffHas(reviewerId)) {
-          errors.push(`審查員職編 ${reviewerId} 不存在`);
-        }
-      } else if (ctx.staffLoaded) {
-        if (!ctx.staffHas(reviewerId))
-          errors.push(`審查員職編 ${reviewerId} 不存在`);
-      } else {
-        softErrors.push("人員檔未載入，無法驗證審查員職編");
-      }
-    }
-    // v1.47.0：受審人職編空白＝硬錯誤；有填但不在人員檔＝軟錯誤
-    // （非建檔人員可由匯入者逐列決定是否仍要匯入）；人員檔未載入時同為
-    // 軟錯誤，不直接放行。
-    // v1.88.46：受審人員欄亦可填姓名，同審查員規則反查；姓名反查失敗
-    // 進待處理清單（該列不匯入）；職編直填不存在仍為軟錯誤。
-    const personRaw = r.personEmpNo.trim();
-    let personEmpNo = personRaw;
-    if (!personRaw) {
-      errors.push("受審人員職編未填");
-    } else if (canResolve) {
-      const res = resolvePersonCell(
-        personRaw,
-        staffById,
-        staffByIdLower,
-        staffByName,
-      );
-      if (res.status === "resolved") {
-        personEmpNo = res.empNo;
-      } else if (isNameFailure(res)) {
-        const item: PendingPersonItem = {
-          lineNo: r.lineNo,
-          field: "person",
-          rawValue: personRaw,
-          reason: res.status as "not-found" | "ambiguous" | "mismatch",
-          inputName: res.inputName,
-          inputEmpNo: res.inputEmpNo,
-          candidates: res.candidates,
-        };
-        pending.push(item);
-        errors.push(pendingReasonText(item));
-      } else if (!ctx.staffHas(personEmpNo)) {
-        softErrors.push(`受審人員職編 ${personEmpNo} 不在人員檔（非建檔人員）`);
-      }
-    } else if (ctx.staffLoaded) {
-      if (!ctx.staffHas(personEmpNo))
-        softErrors.push(`受審人員職編 ${personEmpNo} 不在人員檔（非建檔人員）`);
-    } else {
-      softErrors.push("人員檔未載入，無法驗證受審人員職編");
-    }
+    // 2026-11-23 寬鬆放行：審查員查無／重複／不符／人員檔未載入皆不擋，
+    // 不進待處理、不報軟錯誤，直接寫原始值；空白亦留空通過。
+    const reviewer = lenientPerson(r.reviewerId);
+    const reviewerId = reviewer.empNo;
+    const reviewerName = reviewer.name;
+    // 2026-11-23 寬鬆放行：受審人員同審查員規則；空白亦放行（職編、
+    // 姓名皆 ""，身分鍵會以空職編計，見 lenientPerson 註解）。
+    const person = lenientPerson(r.personEmpNo);
+    const personEmpNo = person.empNo;
+    const personName = person.name;
     const normalizedAnswers = r.answers.map((a) =>
       a === "" ? "" : normalizeResultAnswer(a),
     );
@@ -2406,6 +2373,8 @@ export function validateResultSheet(
         monthRaw: r.monthRaw,
         reviewerId,
         personEmpNo,
+        reviewerName,
+        personName,
         auditItem,
         reviewedPersonType,
         reviewable,
@@ -2421,6 +2390,8 @@ export function validateResultSheet(
       monthRaw: r.monthRaw,
       reviewerId,
       personEmpNo,
+      reviewerName,
+      personName,
       auditItem,
       reviewedPersonType,
       reviewable,
@@ -2432,6 +2403,8 @@ export function validateResultSheet(
         reviewDate: reviewDateString(ymd),
         reviewerId,
         personEmpNo,
+        reviewerName,
+        personName,
         bedNo: r.bedNo.trim(),
         auditItem: auditList.length > 0 ? auditItem : "",
         reviewedPersonType: revieweeList.length > 0 ? reviewedPersonType : "",

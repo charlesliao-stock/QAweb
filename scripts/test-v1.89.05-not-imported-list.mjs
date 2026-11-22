@@ -4,7 +4,8 @@
  *    對應不到的填「—」。
  * 2. 不論軟、硬錯誤，只要無法匯入就列入；軟錯誤列勾選「仍要匯入」
  *    後能匯入，即自清單移除；軟錯誤未勾選被跳過的列也列入。
- * 3. 待處理列（姓名反查失敗）帶硬錯誤，一併列入。
+ * 3. 2026-11-23 起人員查無／重複／不符寬鬆放行，不再進待處理清單，
+ *    也不進不匯入清單。
  * 4. 檔案級錯誤不顯示清單（沿用整檔中止、只跳錯誤訊息的行為）。
  * 5. 清單由預覽列即時衍生：面板在確認匯入完成後清空預覽，清單
  *    隨之消失（面板行為，本測試只驗衍生邏輯本身）。
@@ -134,12 +135,12 @@ function ctxBase() {
     staffList: STAFF,
   };
 }
-check("串接：驗證產生的硬錯誤列＋軟錯誤列＋待處理列都進清單，乾淨列不進", () => {
+check("串接：驗證產生的硬錯誤列進清單；人員查無／職編不在檔寬鬆放行（2026-11-23）不進清單，乾淨列不進", () => {
   const parsed = lib.parseResultSheet(
     [HEAD,
      ["QI-001", "ZZ", "2026/10/11", "A12345", "B67890", "9A-01", "是", "否", ""], // 單位不存在（硬）
-     ["QI-001", "9A", "2026/10/11", "A12345", "Z99999", "9A-01", "是", "否", ""], // 受審人不在檔（軟）
-     ["QI-001", "9A", "2026/10/11", "A12345", "王不存在", "9A-01", "是", "否", ""], // 姓名查無（待處理＋硬）
+     ["QI-001", "9A", "2026/10/11", "A12345", "Z99999", "9A-01", "是", "否", ""], // 受審人不在檔（寬鬆放行）
+     ["QI-001", "9A", "2026/10/11", "A12345", "王不存在", "9A-01", "是", "否", ""], // 姓名查無（寬鬆放行）
      ["QI-001", "9A", "2026/10/11", "A12345", "B67890", "9A-01", "是", "否", ""], // 乾淨
     ],
     { questionTitles: QUESTIONS },
@@ -148,17 +149,16 @@ check("串接：驗證產生的硬錯誤列＋軟錯誤列＋待處理列都進�
   const { fileErrors, rows } = lib.validateResultSheet(parsed.data, ctxBase());
   if (fileErrors.length > 0) throw new Error(`不應有檔案級錯誤：${fileErrors.join("；")}`);
   if (!rows[3].ok) throw new Error(`乾淨列應通過：${rows[3].errors.join("；")}`);
-  if (rows[2].pending.length !== 1) throw new Error("第 3 列應進待處理");
+  if (!rows[1].ok || !rows[2].ok) throw new Error(`人員查無列應放行通過：${rows[1].errors.join("；")}／${rows[2].errors.join("；")}`);
+  if (rows[2].pending.length !== 0) throw new Error("姓名查無列不應進待處理");
   const items = lib.buildNotImportedList(
     rows.map((r) => ({ lineNo: r.lineNo, errors: r.errors, softErrors: r.softErrors, forceImport: false })),
   );
   const byLine = {};
   for (const it of items) (byLine[it.lineNo] ??= []).push(it);
   const lines = Object.keys(byLine).map(Number).sort((a, b) => a - b);
-  if (!eq(lines, [rows[0].lineNo, rows[1].lineNo, rows[2].lineNo])) throw new Error(`列號不符：${lines.join("、")}`);
+  if (!eq(lines, [rows[0].lineNo])) throw new Error(`列號不符：${lines.join("、")}`);
   if (byLine[rows[0].lineNo][0].field !== "受審單位") throw new Error("第 1 列欄位應為受審單位");
-  if (byLine[rows[1].lineNo][0].field !== "受審人員") throw new Error("第 2 列欄位應為受審人員");
-  if (byLine[rows[2].lineNo][0].field !== "受審人員") throw new Error("第 3 列欄位應為受審人員");
 });
 check("串接：檔案級錯誤（指標代號不符）時驗證回傳每列皆錯，面板不產生預覽故無清單", () => {
   const parsed = lib.parseResultSheet(

@@ -202,24 +202,25 @@ check("整合：只有年月時審查日為當月 1 日（2026-11 → 2026-11-01
   if (!out[0].ok) throw new Error(`應通過：${out[0].errors}`);
   if (out[0].values.reviewDate !== "2026-11-01") throw new Error(`審查日實為 ${out[0].values.reviewDate}`);
 });
-check("整合：查無姓名進待處理、該列不匯入（審查員林小明）", () => {
+check("整合：查無姓名直接匯入原始值、不進待處理（審查員林小明，2026-11-23 寬鬆放行）", () => {
   const out = validateSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2025/8/12", "林小明", "陳大華", "9A-01", "是", "否"],
     ["QI-001", "9A", "2025/8/12", "王小明", "陳大華", "9A-02", "是", "否"],
   ]);
-  if (out[0].ok) throw new Error("查無列應不匯入");
-  if (out[0].pending.length !== 1 || out[0].pending[0].reason !== "not-found") throw new Error(`待處理實為 ${JSON.stringify(out[0].pending)}`);
-  if (out[0].pending[0].field !== "reviewer") throw new Error("欄位應為審查員");
+  if (!out[0].ok) throw new Error(`查無列應通過：${out[0].errors}`);
+  if (out[0].pending.length !== 0) throw new Error(`待處理應為空：${JSON.stringify(out[0].pending)}`);
+  if (out[0].values.reviewerId !== "" || out[0].values.reviewerName !== "林小明") throw new Error(`審查員應寫姓名原文、職編留空：${JSON.stringify(out[0].values)}`);
   if (!out[1].ok) throw new Error(`其他列應照常通過：${out[1].errors}`);
 });
-check("整合：姓名與職編不符進待處理（王小明(B67890)）", () => {
+check("整合：姓名與職編不符直接匯入原始值（王小明(B67890)）", () => {
   const out = validateSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2026-11", "王小明(B67890)", "陳大華", "9A-01", "是", "否"],
   ]);
-  if (out[0].ok) throw new Error("不符列應不匯入");
-  if (out[0].pending[0].reason !== "mismatch") throw new Error("原因應為 mismatch");
+  if (!out[0].ok) throw new Error(`不符列應通過：${out[0].errors}`);
+  if (out[0].pending.length !== 0) throw new Error("不符列不應進待處理");
+  if (out[0].values.reviewerId !== "B67890" || out[0].values.reviewerName !== "王小明") throw new Error(`應寫職編原文＋姓名原文：${JSON.stringify(out[0].values)}`);
 });
 check("整合：姓名＋職編一致通過（王小明(A12345)）", () => {
   const out = validateSheet([
@@ -238,47 +239,45 @@ check("整合：受審人員姓名反查（王小明 → A12345）", () => {
   if (!out[0].ok) throw new Error(`應通過：${out[0].errors}`);
   if (out[0].values.personEmpNo !== "A12345") throw new Error(`受審人實為 ${out[0].values.personEmpNo}`);
 });
-check("整合：受審人員姓名查無進待處理（林小明）", () => {
+check("整合：受審人員姓名查無直接匯入姓名原文（林小明）", () => {
   const out = validateSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2026-11", "A12345", "林小明", "9A-01", "是", "否"],
   ]);
-  if (out[0].ok) throw new Error("查無列應不匯入");
-  if (out[0].pending[0].field !== "person" || out[0].pending[0].reason !== "not-found")
-    throw new Error("待處理應為受審人員查無");
+  if (!out[0].ok) throw new Error(`查無列應通過：${out[0].errors}`);
+  if (out[0].pending.length !== 0) throw new Error("查無列不應進待處理");
+  if (out[0].values.personEmpNo !== "" || out[0].values.personName !== "林小明") throw new Error(`應寫姓名原文、職編留空：${JSON.stringify(out[0].values)}`);
 });
-check("整合：職編直填舊行為保留（審查員 Z99999 硬錯誤、無待處理；受審人 Z99999 軟錯誤可強制匯入）", () => {
+check("整合：職編直填舊行為已改（審查員 Z99999、受審人 Z99999 皆直接匯入、無軟錯誤、無待處理）", () => {
   const out = validateSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2026-11", "Z99999", "陳大華", "9A-01", "是", "否"],
     ["QI-001", "9A", "2026-11", "A12345", "Z99999", "9A-02", "是", "否"],
   ]);
-  if (out[0].ok) throw new Error("審查員職編不存在應為硬錯誤");
-  if (out[0].pending.length !== 0) throw new Error("職編直填失敗不應進待處理");
-  if (!out[1].ok || out[1].softErrors.length === 0) throw new Error("受審人職編不存在應為軟錯誤且可匯入");
-  if (out[1].pending.length !== 0) throw new Error("受審人職編軟錯誤不應進待處理");
+  if (!out[0].ok || out[0].values.reviewerId !== "Z99999") throw new Error(`審查員職編原文應直接匯入：${out[0].errors}`);
+  if (out[0].pending.length !== 0 || out[0].softErrors.length !== 0) throw new Error("審查員職編查無不應有待處理或軟錯誤");
+  if (!out[1].ok || out[1].values.personEmpNo !== "Z99999") throw new Error(`受審人職編原文應直接匯入：${out[1].errors}`);
+  if (out[1].pending.length !== 0 || out[1].softErrors.length !== 0) throw new Error("受審人職編查無不應有待處理或軟錯誤");
 });
-check("整合：審查員空白仍留空通過；受審人員空白仍為硬錯誤", () => {
+check("整合：審查員空白仍留空通過；受審人員空白亦放行（2026-11-23 寬鬆放行）", () => {
   const out = validateSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2026-11", "", "陳大華", "9A-01", "是", "否"],
     ["QI-001", "9A", "2026-11", "A12345", "", "9A-02", "是", "否"],
   ]);
   if (!out[0].ok || out[0].values.reviewerId !== "") throw new Error("審查員空白應通過且留空");
-  if (out[1].ok) throw new Error("受審人員空白應為硬錯誤");
+  if (!out[1].ok || out[1].values.personEmpNo !== "" || out[1].values.personName !== "") throw new Error(`受審人員空白應放行：${out[1].errors}`);
 });
-check("整合：重複姓名進待處理、候選人含單位／職稱", () => {
+check("整合：重複姓名直接匯入姓名原文、不進待處理、候選人不再列出", () => {
   const ctxDup = { ...ctxSingle, staffList: STAFF_DUP, staffHas: (id) => STAFF_DUP.some((s) => s.id === id) };
   const { data } = lib.parseResultSheet([
     HEADERS_NEW,
     ["QI-001", "9A", "2026-11", "王小明", "陳大華", "9A-01", "是", "否"],
   ]);
   const { rows } = lib.validateResultSheet(data, ctxDup);
-  if (rows[0].ok) throw new Error("重複姓名列應不匯入");
-  const p = rows[0].pending[0];
-  if (p.reason !== "ambiguous" || p.candidates.length !== 2) throw new Error("原因應為姓名重複、候選 2 人");
-  if (!eq(p.candidates.map((c) => [c.id, c.unitCode, c.title]), [["A12345", "9A", "護理師"], ["A99999", "9B", "護理師"]]))
-    throw new Error(`候選人欄位實為 ${JSON.stringify(p.candidates)}`);
+  if (!rows[0].ok) throw new Error(`重複姓名列應通過：${rows[0].errors}`);
+  if (rows[0].pending.length !== 0) throw new Error("重複姓名不應進待處理");
+  if (rows[0].values.reviewerId !== "" || rows[0].values.reviewerName !== "王小明") throw new Error(`應寫姓名原文、職編留空：${JSON.stringify(rows[0].values)}`);
   const { rows: rows2 } = lib.validateResultSheet(
     lib.parseResultSheet([
       HEADERS_NEW,
@@ -288,7 +287,7 @@ check("整合：重複姓名進待處理、候選人含單位／職稱", () => {
   );
   if (!rows2[0].ok || rows2[0].values.reviewerId !== "A99999") throw new Error("重複姓名以職編消歧應通過");
 });
-check("整合：未提供 staffList 時沿用舊版職編檢查（姓名視為職編、硬錯誤、無待處理）", () => {
+check("整合：未提供 staffList 時沿用舊版職編檢查、但查無亦放行寫原始值（無待處理、無錯誤）", () => {
   const ctxOld = { ...ctxSingle };
   delete ctxOld.staffList;
   const { data } = lib.parseResultSheet([
@@ -296,8 +295,9 @@ check("整合：未提供 staffList 時沿用舊版職編檢查（姓名視為�
     ["QI-001", "9A", "2026-11", "王小明", "陳大華", "9A-01", "是", "否"],
   ]);
   const { rows } = lib.validateResultSheet(data, ctxOld);
-  if (rows[0].ok) throw new Error("舊版檢查下姓名應視為不存在的職編");
+  if (!rows[0].ok) throw new Error(`舊版檢查下姓名亦應放行：${rows[0].errors}`);
   if (rows[0].pending.length !== 0) throw new Error("舊版檢查不應有待處理");
+  if (rows[0].values.reviewerId !== "王小明") throw new Error(`未提供人員清單時原始值整格寫職編欄：${rows[0].values.reviewerId}`);
 });
 
 // --- Q3：範本與舊表頭相容 ---
