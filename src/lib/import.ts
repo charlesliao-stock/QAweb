@@ -2096,6 +2096,61 @@ export function parseResultSheet(
  *   不存在＝軟錯誤（可逐列勾選仍要匯入）。只有「姓名輸入」反查失敗
  *   才進待處理清單。
  */
+/**
+ * 不匯入清單（2026-11-22）：結果匯入時無法匯入的列，於下方另列一表，
+ * 欄位只有列號、欄位、錯誤原因。錯誤文字對應回欄位名；對應不到的填「—」。
+ */
+export function resultErrorFieldLabel(error: string): string {
+  const e = error ?? "";
+  if (e.startsWith("受審單位")) return "受審單位";
+  if (e.startsWith("審查月份")) return "審查月份";
+  if (e.startsWith("審查員")) return "審查員";
+  if (e.startsWith("受審人員")) return "受審人員";
+  if (e.startsWith("審核項目")) return "審核項目";
+  if (e.startsWith("受審者類別")) return "受審者類別";
+  if (e.startsWith("是否可進行審查")) return "是否可進行審查";
+  if (e.startsWith("答案須為") || e.startsWith("已填答案")) return "審查題目";
+  if (e.includes("無法驗證審查員職編")) return "審查員";
+  if (e.includes("無法驗證受審人員職編")) return "受審人員";
+  return "—";
+}
+
+export interface NotImportedListItem {
+  lineNo: number;
+  field: string;
+  reason: string;
+}
+
+/**
+ * 由預覽列產出不匯入清單：不論軟、硬錯誤，只要該列無法匯入就列入，
+ * 每則錯誤一列；軟錯誤列勾選「仍要匯入」後能匯入，即自清單移除。
+ * 待處理列（姓名反查失敗）因帶硬錯誤，一併列入。
+ */
+export function buildNotImportedList(
+  rows: Array<{
+    lineNo: number;
+    errors: string[];
+    softErrors: string[];
+    forceImport: boolean;
+  }>,
+): NotImportedListItem[] {
+  const items: NotImportedListItem[] = [];
+  for (const r of rows) {
+    const willWrite =
+      r.errors.length === 0 &&
+      (r.softErrors.length === 0 || r.forceImport);
+    if (willWrite) continue;
+    for (const reason of [...r.errors, ...r.softErrors]) {
+      items.push({
+        lineNo: r.lineNo,
+        field: resultErrorFieldLabel(reason),
+        reason,
+      });
+    }
+  }
+  return items;
+}
+
 export function validateResultSheet(
   data: ResultImportRowInput[],
   ctx: {

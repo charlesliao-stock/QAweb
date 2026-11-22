@@ -1,4 +1,4 @@
-import { type ResultImportRowResult, type PendingPersonItem, type StaffEntry, pendingFieldLabel, filterImportIndicators, importIndicatorEmptyHint, resultTemplateRows, parseResultSheet, validateResultSheet, importIdentityDocId } from "../../../lib/import";
+import { type ResultImportRowResult, type PendingPersonItem, type StaffEntry, pendingFieldLabel, filterImportIndicators, importIndicatorEmptyHint, resultTemplateRows, parseResultSheet, validateResultSheet, importIdentityDocId, buildNotImportedList } from "../../../lib/import";
 import type { IndicatorOpt } from "../model/types";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { loadRefCollection } from "../../../lib/refLoad";
@@ -90,6 +90,13 @@ export function ResultImportPanel({
    * 確認匯入後仍保留（只在重選檔案／切換組別指標／手動清除時清空） */
   const [pendingList, setPendingList] = useState<PendingPersonItem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  /** 不匯入清單（2026-11-22）：由預覽列即時衍生，軟錯誤列勾選「仍要
+   * 匯入」後即自清單移除；確認匯入完成後預覽清空，清單隨之消失。 */
+  const notImportedList = useMemo(
+    () => (preview ? buildNotImportedList(preview) : []),
+    [preview],
+  );
 
   useEffect(() => {
     (async () => {
@@ -364,6 +371,9 @@ export function ResultImportPanel({
         (r) => r.values && r.errors.length === 0 && r.willOverwrite,
       ).length;
       const pendingItems = rows.flatMap((r) => r.pending ?? []);
+      const notImportedRowCount = previewRows.filter(
+        (r) => r.errors.length > 0 || r.softErrors.length > 0,
+      ).length;
       setSummary(
         `預覽：共 ${previewRows.length} 列，可匯入 ${writable} 列、錯誤 ${badCount} 列` +
           (overwriteCount > 0
@@ -371,6 +381,9 @@ export function ResultImportPanel({
             : "") +
           (pendingItems.length > 0
             ? `、待處理 ${pendingItems.length} 項（見下方待處理清單，請管理員確認後修正檔案重新匯入）`
+            : "") +
+          (notImportedRowCount > 0
+            ? `、不匯入 ${notImportedRowCount} 列（見下方不匯入清單）`
             : "") +
           "。請確認後按「確認匯入」寫入；軟錯誤列須逐列勾選「仍要匯入」才會寫入。",
       );
@@ -394,7 +407,6 @@ export function ResultImportPanel({
     );
     if (toWrite.length === 0) return;
     const skipped = preview.length - toWrite.length;
-    const hardErrorRows = preview.filter((r) => r.errors.length > 0);
     setBusy(true);
     try {
       const db = getFirebaseDb();
@@ -505,11 +517,9 @@ export function ResultImportPanel({
           ? `、待處理 ${pendingCount} 項（見下方待處理清單）`
           : "");
       setPreview(null);
-      setErrors(
-        hardErrorRows.map(
-          (r) => `第 ${r.lineNo} 列：${r.errors.join("；")}`,
-        ),
-      );
+      // 不匯入清單（2026-11-22）：這次匯入完成後就消失，不在下方留錯誤
+      // 文字；跳過筆數只留在上方摘要與稽核紀錄。
+      setErrors([]);
       setSummary(msg);
       onAction(msg);
       onDone([...new Set(toWrite.map((r) => r.values!.year))]);
@@ -526,7 +536,7 @@ export function ResultImportPanel({
     <section className="panel">
       <SectionTitle
         title="匯入品管審查結果"
-        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。指標開「顯示是否可進行審查」時，範本多一欄「是否可進行審查」（必填，須為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查件數、不計分）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
+        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。預覽表下方另有「不匯入清單」（列號、欄位、錯誤原因），不論軟、硬錯誤，只要無法匯入就列入，軟錯誤列勾選「仍要匯入」後即自清單移除；確認匯入完成後清單即消失。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。指標開非護理師時，範本多一欄「受審者類別」（必填，須為「護理師」或指標清單內的類別）。指標開「顯示是否可進行審查」時，範本多一欄「是否可進行審查」（必填，須為「是，可審」或「否/無病人使用」；選「否」時題目可全空、計已審查件數、不計分）。同一指標、單位、月份、受審人員、審核項目、受審者類別重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。下拉為空時若提示審核表未建立完成，請先到指標總覽完成審核表題目並將指標設為啟用。"
       />
       <div className="form-stack results-import-filters">
         <FormSelect label="組別" value={selGroup}
@@ -618,6 +628,7 @@ export function ResultImportPanel({
               onClick={() => {
                 setPreview(null);
                 setSummary(null);
+                setErrors([]);
               }}
             >
               取消
@@ -728,6 +739,33 @@ export function ResultImportPanel({
               </tbody>
             </table>
           </div>
+          {notImportedList.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <strong>
+                不匯入清單（{notImportedList.length} 項）：以下列因錯誤無法匯入，請修正檔案後重新匯入；軟錯誤列勾選「仍要匯入」後即自清單移除。
+              </strong>
+              <div style={{ maxHeight: 320, overflow: "auto", marginTop: 8 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>列號</th>
+                      <th>欄位</th>
+                      <th>錯誤原因</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {notImportedList.map((item, i) => (
+                      <tr key={`${item.lineNo}-${i}`}>
+                        <td>{item.lineNo}</td>
+                        <td>{item.field}</td>
+                        <td>{item.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {pendingList.length > 0 && (
