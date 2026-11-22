@@ -49,8 +49,14 @@ export interface SummaryCell {
   unitId: string;
   year: number;
   month: number;
+  /** 可計分人次（排除「否／無病人使用」的紀錄） */
   total: number;
   pass: number;
+  /**
+   * 總審查件數（含「否／無病人使用」；新模板 2026-11-22）。
+   * 缺值＝舊摘要，以 total 計。
+   */
+  reviewedTotal?: number;
   /** 該格紀錄的排程快照閾值（眾數；全無快照為 null）— 曲線圖逐月畫閾值線用 */
   threshold: number | null;
   /** 該格各快照閾值的人次（同欄多格相加後取眾數，與逐筆算法一致） */
@@ -159,6 +165,7 @@ export function buildReviewSummary(opts: {
         month: r.month,
         total: 0,
         pass: 0,
+        reviewedTotal: 0,
         threshold: null,
         thresholdVotes: [],
         indicatorVersions: [],
@@ -167,6 +174,10 @@ export function buildReviewSummary(opts: {
       };
       cells.set(ck, cell);
     }
+    // 新模板 2026-11-22：「否／無病人使用」算已審查件數（reviewedTotal），
+    // 不計入可計分人次（total）與達標人次（pass）。
+    cell.reviewedTotal = (cell.reviewedTotal ?? 0) + 1;
+    if (r.reviewable === false) continue;
     cell.total += 1;
     if (typeof r.thresholdAtSchedule === "number") {
       const tv = cell.thresholdVotes.find((x) => x.value === r.thresholdAtSchedule);
@@ -300,18 +311,38 @@ function pooledByUnit(cells: SummaryCell[]): Map<string, SummaryCell[]> {
 export function passRateFromCells(cells: SummaryCell[]): PassRate {
   const total = cells.reduce((n, c) => n + c.total, 0);
   const pass = cells.reduce((n, c) => n + c.pass, 0);
-  return { pass, total, rate: total > 0 ? round1((pass / total) * 100) : null };
+  const reviewed = cells.reduce((n, c) => n + (c.reviewedTotal ?? c.total), 0);
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(reviewed > 0 && total === 0 ? { notCounted: true as const } : {}),
+  };
 }
 
 /** 單位率（同 unitPassRate；單一期間欄） */
 export function unitPassRateFromCells(cells: SummaryCell[], threshold: number): PassRate {
   let pass = 0;
   let total = 0;
+  let reviewedOnlyUnits = 0;
   for (const cs of pooledByUnit(cells).values()) {
+    const scored = cs.reduce((n, c) => n + c.total, 0);
+    if (scored === 0) {
+      if (cs.reduce((n, c) => n + (c.reviewedTotal ?? c.total), 0) > 0)
+        reviewedOnlyUnits += 1;
+      continue;
+    }
     total += 1;
     if (isUnitPassing(passRateFromCells(cs).rate, threshold)) pass += 1;
   }
-  return { pass, total, rate: total > 0 ? round1((pass / total) * 100) : null };
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(total === 0 && reviewedOnlyUnits > 0
+      ? { notCounted: true as const }
+      : {}),
+  };
 }
 
 /** unit-period 彙總（同 unitPeriodPassRate） */
@@ -327,7 +358,13 @@ export function unitPeriodPassRateFromCells(
     pass += r.pass;
     total += r.total;
   }
-  return { pass, total, rate: total > 0 ? round1((pass / total) * 100) : null };
+  const reviewed = cells.reduce((n, c) => n + (c.reviewedTotal ?? c.total), 0);
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(reviewed > 0 && total === 0 ? { notCounted: true as const } : {}),
+  };
 }
 
 function sectionRowsOrder(
@@ -352,7 +389,7 @@ export function personScoringRowsFromCells(
   const total = passRateFromCells(cells);
   const hasGroups = questions.some((q) => Boolean(q.groupId));
   const rows: ScoringBreakdownRow[] = [
-    { key: "indicator-total", label: "", yes: total.pass, valid: total.total, rate: total.rate, isTotal: true },
+    { key: "indicator-total", label: "", yes: total.pass, valid: total.total, rate: total.rate, isTotal: true, ...(total.notCounted ? { notCounted: true as const } : {}) },
   ];
   for (const sec of sectionRowsOrder(cells, questions)) {
     let yes = 0;
@@ -381,7 +418,7 @@ export function unitScoringRowsFromCells(
 ): ScoringBreakdownRow[] {
   const total = unitPeriodPassRateFromCells(cells, columns, threshold);
   const rows: ScoringBreakdownRow[] = [
-    { key: "indicator-total", label: "", yes: total.pass, valid: total.total, rate: total.rate, isTotal: true },
+    { key: "indicator-total", label: "", yes: total.pass, valid: total.total, rate: total.rate, isTotal: true, ...(total.notCounted ? { notCounted: true as const } : {}) },
   ];
   // 單位模式只列題庫現有分組（與原函式一致：不含歷史分組）
   for (const sec of scoringSections(questions)) {

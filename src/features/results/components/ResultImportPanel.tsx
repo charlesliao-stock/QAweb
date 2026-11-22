@@ -1,4 +1,4 @@
-import { type ResultImportRowResult, filterImportIndicators, importIndicatorEmptyHint, resultTemplateRows, parseResultSheet, validateResultSheet, importIdentityDocId } from "../../../lib/import";
+import { type ResultImportRowResult, type PendingPersonItem, type StaffEntry, pendingFieldLabel, filterImportIndicators, importIndicatorEmptyHint, resultTemplateRows, parseResultSheet, validateResultSheet, importIdentityDocId } from "../../../lib/import";
 import type { IndicatorOpt } from "../model/types";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { loadRefCollection } from "../../../lib/refLoad";
@@ -10,7 +10,7 @@ import { computeOptionSetScore } from "../../../lib/reviewRecords";
 import { logAudit } from "../../../lib/audit";
 import { SectionTitle, FormSelect } from "../../../components/ui";
 import { ChevronDown, Download, Upload } from "lucide-react";
-import { staffLabel } from "../../../lib/mask";
+import { staffLabel, maskName } from "../../../lib/mask";
 
 /* ================= 品管審查結果匯入（v1.21.0 邏輯原樣搬入頁籤） ================= */
 
@@ -63,6 +63,8 @@ export function ResultImportPanel({
   const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
   const [unitCodes, setUnitCodes] = useState<Set<string>>(new Set());
   const [staffMap, setStaffMap] = useState<Map<string, string>>(new Map());
+  /** 姓名反查用人員清單（v1.88.46）：職編＋全名＋單位＋職稱 */
+  const [staffList, setStaffList] = useState<StaffEntry[]>([]);
   const [staffLoaded, setStaffLoaded] = useState(false);
   const [selGroup, setSelGroup] = useState("");
   const [selIndicatorId, setSelIndicatorId] = useState("");
@@ -71,6 +73,9 @@ export function ResultImportPanel({
   const [busy, setBusy] = useState(false);
   /** 匯入預覽（v1.47.0）：選檔後先預覽，按「確認匯入」才寫入 */
   const [preview, setPreview] = useState<ImportPreviewRow[] | null>(null);
+  /** 待處理清單（v1.88.46）：姓名無法反查的列，管理員補填後重匯；
+   * 確認匯入後仍保留（只在重選檔案／切換組別指標／手動清除時清空） */
+  const [pendingList, setPendingList] = useState<PendingPersonItem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -92,11 +97,29 @@ export function ResultImportPanel({
         );
         setUnitCodes(new Set(uSnap.docs.map((d) => d.id)));
         const sm = new Map<string, string>();
+        const sl: StaffEntry[] = [];
         sSnap.docs.forEach((d) => {
-          const name = d.data().name;
-          sm.set(d.id, typeof name === "string" ? name : d.id);
+          const data = d.data();
+          const name = data.name;
+          const nameStr = typeof name === "string" ? name : d.id;
+          sm.set(d.id, nameStr);
+          const titleRaw = data.title;
+          const titleIdRaw = data.titleId;
+          sl.push({
+            id: d.id,
+            name: nameStr,
+            unitCode:
+              typeof data.unitCode === "string" ? data.unitCode : "",
+            title:
+              typeof titleRaw === "string"
+                ? titleRaw
+                : typeof titleIdRaw === "string"
+                  ? titleIdRaw
+                  : "",
+          });
         });
         setStaffMap(sm);
+        setStaffList(sl);
         setStaffLoaded(true);
       } catch {
         setStaffLoaded(false);
@@ -121,6 +144,7 @@ export function ResultImportPanel({
     setSummary(null);
     setErrors([]);
     setPreview(null);
+    setPendingList([]);
   }
 
   function handleIndicatorChange(id: string) {
@@ -128,6 +152,56 @@ export function ResultImportPanel({
     setSummary(null);
     setErrors([]);
     setPreview(null);
+    setPendingList([]);
+  }
+
+  /** 待處理清單下載（v1.88.46）：每位候選人一列，管理員可逐列確認職編後
+   * 修正檔案重新匯入；候選姓名以遮罩顯示，職編／單位／職稱供辨認。 */
+  function downloadPendingList() {
+    if (pendingList.length === 0 || !selInd) return;
+    const rows: string[][] = [
+      ["列號", "欄位", "匯入內容", "原因", "候選職編", "候選姓名", "單位", "職稱"],
+    ];
+    for (const p of pendingList) {
+      const reason =
+        p.reason === "not-found"
+          ? "查無此人"
+          : p.reason === "ambiguous"
+            ? "姓名重複"
+            : "姓名與職編不符";
+      if (p.candidates.length === 0) {
+        rows.push([
+          String(p.lineNo),
+          pendingFieldLabel(p.field),
+          p.rawValue,
+          reason,
+          "",
+          "",
+          "",
+          "",
+        ]);
+      } else {
+        for (const c of p.candidates) {
+          rows.push([
+            String(p.lineNo),
+            pendingFieldLabel(p.field),
+            p.rawValue,
+            reason,
+            c.id,
+            maskName(c.name),
+            c.unitCode,
+            c.title,
+          ]);
+        }
+      }
+    }
+    void downloadTemplate(
+      rows,
+      "待處理清單",
+      `${selInd.code}_審查結果待處理清單`,
+    ).then((fmt) => {
+      if (fmt === "csv") onAction("Excel 元件載入失敗，已改下載 CSV 待處理清單");
+    });
   }
 
   function downloadCurrentTemplate() {
@@ -152,6 +226,7 @@ export function ResultImportPanel({
     setSummary(null);
     setErrors([]);
     setPreview(null);
+    setPendingList([]);
     setBusy(true);
     try {
       const sheet = await readSheetFile(file);
@@ -179,12 +254,15 @@ export function ResultImportPanel({
         staffLoaded,
         auditItems: selInd.auditItems,
         hasAuditItemColumn,
+        staffList,
       });
       if (fileErrors.length > 0) {
         setErrors(fileErrors);
         onAction("審查結果匯入中止：預檢不符（指標代號或題數）");
         return;
       }
+      // v1.88.46：姓名無法反查的列彙整為待處理清單（其餘列照常預覽／匯入）
+      setPendingList(rows.flatMap((r) => r.pending ?? []));
       // 覆寫預查：身分鍵（指標＋單位＋年＋月＋受審人職編＋審核項目，
       // v1.48.0 納入審核項目；空值時與 v1.47.0 相同）已存在即覆寫；
       // 同一檔案內重複身分者，後者亦覆寫前者。
@@ -239,10 +317,14 @@ export function ResultImportPanel({
       const overwriteCount = previewRows.filter(
         (r) => r.values && r.errors.length === 0 && r.willOverwrite,
       ).length;
+      const pendingItems = rows.flatMap((r) => r.pending ?? []);
       setSummary(
         `預覽：共 ${previewRows.length} 列，可匯入 ${writable} 列、錯誤 ${badCount} 列` +
           (overwriteCount > 0
             ? `、其中 ${overwriteCount} 列將覆蓋既有資料`
+            : "") +
+          (pendingItems.length > 0
+            ? `、待處理 ${pendingItems.length} 項（見下方待處理清單，請管理員確認後修正檔案重新匯入）`
             : "") +
           "。請確認後按「確認匯入」寫入；軟錯誤列須逐列勾選「仍要匯入」才會寫入。",
       );
@@ -273,6 +355,8 @@ export function ResultImportPanel({
       // v1.47.0 去重：身分鍵（指標＋單位＋年＋月＋受審人職編）決定文件 ID，
       // 同一身分再匯即覆寫，不重複建檔；每 500 筆分段提交（batch 上限）。
       // v1.48.0：身分鍵納入審核項目（空值時與 v1.47.0 相同）。
+      // v1.88.46：reviewDate 改用匯入的完整日期（values.reviewDate）；
+      // 只有年月時為當月 1 日；防禦性退回匯入當天。
       const today = new Date().toISOString().slice(0, 10);
       let batch = writeBatch(db);
       let pending = 0;
@@ -322,7 +406,7 @@ export function ResultImportPanel({
           year: v.year,
           month: v.month,
           caseSeq: null,
-          reviewDate: today,
+          reviewDate: v.reviewDate || today,
           reviewerEmpNo: v.reviewerId,
           reviewerName: v.reviewerId
             ? (staffMap.get(v.reviewerId) ?? v.reviewerId)
@@ -355,10 +439,14 @@ export function ResultImportPanel({
         targetId: selInd.id,
         detail: `${selInd.code}：匯入 ${toWrite.length} 筆（其中資料重複已覆蓋 ${overwritten} 筆）、跳過 ${skipped} 列`,
       });
+      const pendingCount = pendingList.length;
       const msg =
         `審查結果匯入：成功 ${toWrite.length} 筆` +
         (overwritten > 0 ? `（其中資料重複已覆蓋 ${overwritten} 筆）` : "") +
-        `、跳過 ${skipped} 列`;
+        `、跳過 ${skipped} 列` +
+        (pendingCount > 0
+          ? `、待處理 ${pendingCount} 項（見下方待處理清單）`
+          : "");
       setPreview(null);
       setErrors(
         hardErrorRows.map(
@@ -381,7 +469,7 @@ export function ResultImportPanel({
     <section className="panel">
       <SectionTitle
         title="匯入品管審查結果"
-        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。同一指標、單位、月份、受審人員、審核項目重複匯入以後者覆蓋前者，不會重複建檔。"
+        note="先選組別與指標（只列啟用），再選 Excel／CSV 檔匯入。預檢不符（指標代號或題數）即整檔中止；選檔後先顯示預覽／錯誤清單，按「確認匯入」才寫入。匯入的紀錄計入審核進度，不自動建立審查任務。指標有設審核項目時，範本多一欄「審核項目」（必填，須為指標清單內的值）。同一指標、單位、月份、受審人員、審核項目重複匯入以後者覆蓋前者，不會重複建檔。審查員／受審人員可填職編或姓名，姓名會反查職編（唯一才代入；查無此人、姓名重複或姓名與職編不符列入下方待處理清單，該列先不匯入）。審查月份可填完整日期（如 2026/10/11），審查日以匯入日期為準。"
       />
       <div className="form-stack results-import-filters">
         <FormSelect label="組別" value={selGroup}
@@ -567,6 +655,71 @@ export function ResultImportPanel({
                           "—"
                         )}
                       </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {pendingList.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <div
+            className="batch-toolbar"
+            style={{ marginBottom: 8, alignItems: "center" }}
+          >
+            <strong>
+              待處理清單（{pendingList.length} 項）：姓名無法反查，請管理員確認職編後修正檔案重新匯入；其餘列可先行匯入。
+            </strong>
+            <button
+              className="button button-outline button-sm"
+              onClick={downloadPendingList}
+            >
+              <Download size={14} /> 下載待處理清單（Excel）
+            </button>
+            <button
+              className="button button-outline button-sm"
+              onClick={() => setPendingList([])}
+            >
+              清除待處理清單
+            </button>
+          </div>
+          <div style={{ maxHeight: 320, overflow: "auto" }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>列</th>
+                  <th>欄位</th>
+                  <th>匯入內容</th>
+                  <th>原因</th>
+                  <th>候選人員</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingList.map((p, i) => {
+                  const reason =
+                    p.reason === "not-found"
+                      ? "查無此人"
+                      : p.reason === "ambiguous"
+                        ? "姓名重複"
+                        : "姓名與職編不符";
+                  const candidates =
+                    p.candidates.length === 0
+                      ? "—"
+                      : p.candidates
+                          .map(
+                            (c) =>
+                              `${staffLabel(c.id, c.name)}（${c.unitCode || "—"}・${c.title || "—"}）`,
+                          )
+                          .join("；");
+                  return (
+                    <tr key={`${p.lineNo}-${p.field}-${i}`}>
+                      <td>{p.lineNo}</td>
+                      <td>{pendingFieldLabel(p.field)}</td>
+                      <td>{p.rawValue || "—"}</td>
+                      <td>{reason}</td>
+                      <td>{candidates}</td>
                     </tr>
                   );
                 })}

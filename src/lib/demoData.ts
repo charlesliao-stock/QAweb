@@ -255,6 +255,7 @@ export function getDemoData(): Record<string, Record<string, unknown>> {
         questions: QI001_QUESTIONS,
         requireBedNo: false,
         requireReviewee: true,
+        auditFormVersion: 2,
       },
       "g-ward__QI-002": {
         code: "QI-002",
@@ -269,6 +270,7 @@ export function getDemoData(): Record<string, Record<string, unknown>> {
         questions: QI002_QUESTIONS,
         requireBedNo: false,
         requireReviewee: true,
+        auditFormVersion: 2,
       },
     },
     "indicators/g-ward__QI-001/versions": {

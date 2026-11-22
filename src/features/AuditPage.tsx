@@ -133,7 +133,7 @@ import {
   effectiveThreshold,
   indicatorCodeOf,
   stripInternalIdPrefix,
-  normalizeQuestions,
+  normalizeAuditFormValue,
   type AuditQuestion,
 } from "../lib/indicators";
 import type { ReviewAnswer } from "../lib/reviewRecords";
@@ -1084,8 +1084,9 @@ export function AuditPage({
         const snap = await getDoc(doc(db, "indicators", viewRow.indicatorId));
         if (cancelled || !snap.exists()) return;
         const v = snap.data() as Record<string, unknown>;
-        setViewQuestions(normalizeQuestions(v.questions).questions);
-        setViewShowGroups(v.useQuestionGroups === true);
+        const audit = normalizeAuditFormValue(v);
+        setViewQuestions(audit.questions);
+        setViewShowGroups(audit.useQuestionGroups);
       } catch {
         if (!cancelled) {
           setViewQuestions([]);

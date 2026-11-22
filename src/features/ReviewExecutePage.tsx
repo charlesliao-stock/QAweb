@@ -7,7 +7,7 @@ import {
   hasPendingEditRequest,
 } from "../lib/editRequests";
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { ArrowLeft, Camera, Check, ChevronLeft, ChevronRight, ListChecks, Pencil } from "lucide-react";
+import { ArrowLeft, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pencil } from "lucide-react";
 import {
   collection,
   doc,
@@ -35,8 +35,9 @@ import {
 import { isReviewerAccessActive } from "../lib/reviewerValidity";
 import { staffLabel } from "../lib/mask";
 import {
+  DEFAULT_NON_NURSE_REVIEWEE_OPTIONS,
   indicatorCodeOf,
-  normalizeQuestions,
+  normalizeAuditFormValue,
   optionLabelsOf,
   type AuditQuestion,
 } from "../lib/indicators";
@@ -48,6 +49,7 @@ const BarcodeScannerDialog = lazy(() =>
 );
 import {
   computeOptionSetScore,
+  reviewedPersonTypeLabel,
   type ReviewAnswer,
 } from "../lib/reviewRecords";
 import {
@@ -111,6 +113,12 @@ interface CaseRecordRow {
   reviewedPersonName: string;
   bedNo: string;
   auditItem?: string;
+  /** 是否可進行審查（新模板）：false＝「否／無病人使用」；缺值＝可審 */
+  reviewable?: boolean;
+  /** 受審者類別（新模板「受審者含非護理師」開啟時） */
+  reviewedPersonType?: string;
+  /** 受審者類別為「其他」時手動輸入的類別文字 */
+  reviewedPersonTypeOther?: string;
   answers: ReviewAnswer[];
   totalScore: number;
   maxScore: number;
@@ -344,6 +352,22 @@ export function ReviewExecutePage({
   const [switchingSchedule, setSwitchingSchedule] = useState(false);
   const [auditItems, setAuditItems] = useState<string[]>([]);
   const [selectedAuditItem, setSelectedAuditItem] = useState("");
+  /** 審查項目開關＋題目名稱（新模板） */
+  const [useAuditItem, setUseAuditItem] = useState(false);
+  const [auditItemTitle, setAuditItemTitle] = useState("");
+  /** 受審者含非護理師開關＋類別選項（新模板） */
+  const [includeNonNurseReviewee, setIncludeNonNurseReviewee] = useState(false);
+  const [nonNurseRevieweeOptions, setNonNurseRevieweeOptions] = useState<string[]>([
+    ...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS,
+  ]);
+  /** 顯示是否可進行審查開關（新模板） */
+  const [showReviewable, setShowReviewable] = useState(false);
+  /** 是否可進行審查（新模板第一題）：""＝未答、"yes"＝可審、"no"＝否／無病人使用 */
+  const [reviewable, setReviewable] = useState<"" | "yes" | "no">("");
+  /** 受審者類別（新模板）：""＝未選、"護理師"／選項／"其他" */
+  const [personType, setPersonType] = useState("");
+  /** 受審者類別為「其他」時手動輸入的類別文字 */
+  const [personTypeOther, setPersonTypeOther] = useState("");
   const [task, setTask] = useState<TaskFull | null>(null);
   const [records, setRecords] = useState<CaseRecordRow[]>([]);
   const [drafts, setDrafts] = useState<CaseRecordRow[]>([]);
@@ -432,7 +456,12 @@ export function ReviewExecutePage({
   /** 目前表單內容（不含 updatedAt）；無任務、無帳號或無內容時回傳 null。 */
   function buildAutosavePayloadBase(): Omit<ReviewAutosaveData, "updatedAt"> | null {
     if (!task || !staffId) return null;
-    if (!hasReviewAutosaveContent(answers, notes, commonErrorAnswers, personEmpNo, bedNo, selectedAuditItem)) return null;
+    if (!hasReviewAutosaveContent(answers, notes, commonErrorAnswers, personEmpNo, bedNo, selectedAuditItem, {
+      reviewable,
+      personName,
+      personType,
+      personTypeOther,
+    })) return null;
     return {
       version: 1,
       taskId: task.id,
@@ -445,6 +474,9 @@ export function ReviewExecutePage({
       personName,
       bedNo,
       selectedAuditItem,
+      reviewable,
+      personType,
+      personTypeOther,
       answers,
       notes,
       commonErrorAnswers,
@@ -457,6 +489,7 @@ export function ReviewExecutePage({
       base.answers, base.notes, base.commonErrorAnswers, base.personEmpNo, base.personName,
       base.bedNo, base.selectedAuditItem, base.auditMonth, base.reviewDate,
       base.reviewerEmpNo, base.reviewerName, base.editingDraftId, base.editingId,
+      base.reviewable, base.personType, base.personTypeOther,
     ]);
   }
   /** 表單一變就更新 ref 內的待寫 payload；內容不變時不刷新 updatedAt（10 分鐘以最後一次編輯起算）。 */
@@ -478,7 +511,7 @@ export function ReviewExecutePage({
     autosaveContentKeyRef.current = key;
     if (changed) autosaveDirtyRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task, staffId, answers, notes, commonErrorAnswers, reviewDate, reviewerEmpNo, reviewerName, personEmpNo, personName, bedNo, auditMonth, selectedAuditItem, editingDraftId, editingId]);
+  }, [task, staffId, answers, notes, commonErrorAnswers, reviewDate, reviewerEmpNo, reviewerName, personEmpNo, personName, bedNo, auditMonth, selectedAuditItem, editingDraftId, editingId, reviewable, personType, personTypeOther]);
   /** 作答後 800ms 寫入本機（防抖：連續作答只寫最後一次）。 */
   useEffect(() => {
     if (loading || !task || !staffId) return;
@@ -492,7 +525,7 @@ export function ReviewExecutePage({
     }, 800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, notes, commonErrorAnswers, reviewDate, reviewerEmpNo, reviewerName, personEmpNo, personName, bedNo, auditMonth, selectedAuditItem, editingDraftId, editingId, task, loading]);
+  }, [answers, notes, commonErrorAnswers, reviewDate, reviewerEmpNo, reviewerName, personEmpNo, personName, bedNo, auditMonth, selectedAuditItem, editingDraftId, editingId, reviewable, personType, personTypeOther, task, loading]);
   /** 關閉／切換分頁前立即寫入，避免 800ms 防抖視窗內的最後一次編輯遺失。 */
   useEffect(() => {
     const flush = () => {
@@ -534,6 +567,9 @@ export function ReviewExecutePage({
     setPersonQuery("");
     setBedNo("");
     setSelectedAuditItem("");
+    setReviewable("");
+    setPersonType("");
+    setPersonTypeOther("");
     setEditingDraftId(null);
     setEditingId(null);
     setActiveQuestionId(questions[0]?.id ?? "");
@@ -644,6 +680,11 @@ export function ReviewExecutePage({
               : "",
           bedNo: typeof data.bedNo === "string" ? data.bedNo : "",
           auditItem: typeof data.auditItem === "string" ? data.auditItem : "",
+          reviewable: typeof data.reviewable === "boolean" ? data.reviewable : undefined,
+          reviewedPersonType:
+            typeof data.reviewedPersonType === "string" ? data.reviewedPersonType : undefined,
+          reviewedPersonTypeOther:
+            typeof data.reviewedPersonTypeOther === "string" ? data.reviewedPersonTypeOther : undefined,
           answers: Array.isArray(data.answers)
             ? (data.answers as ReviewAnswer[])
             : [],
@@ -687,6 +728,11 @@ export function ReviewExecutePage({
           reviewedPersonName: typeof data.reviewedPersonName === "string" ? data.reviewedPersonName : "",
           bedNo: typeof data.bedNo === "string" ? data.bedNo : "",
           auditItem: typeof data.auditItem === "string" ? data.auditItem : "",
+          reviewable: typeof data.reviewable === "boolean" ? data.reviewable : undefined,
+          reviewedPersonType:
+            typeof data.reviewedPersonType === "string" ? data.reviewedPersonType : undefined,
+          reviewedPersonTypeOther:
+            typeof data.reviewedPersonTypeOther === "string" ? data.reviewedPersonTypeOther : undefined,
           answers: Array.isArray(data.answers) ? data.answers as ReviewAnswer[] : [],
           totalScore: Number(data.totalScore ?? 0),
           maxScore: Number(data.maxScore ?? 0),
@@ -863,6 +909,10 @@ export function ReviewExecutePage({
     setPhotoUrlsByQuestion(nextPhotoUrls);
     setPhotoCaptureCounts({});
     setSelectedAuditItem(rec.auditItem ?? "");
+    // 新模板：是否可進行審查（false＝否）與受審者類別一併預填
+    setReviewable(rec.reviewable === false ? "no" : "yes");
+    setPersonType(rec.reviewedPersonType ?? "");
+    setPersonTypeOther(rec.reviewedPersonTypeOther ?? "");
     const recordMonth = auditMonthValue(rec.year, rec.month);
     if (rec.year > 0 && rec.month >= 1 && rec.month <= 12) {
       setAuditMonth(recordMonth);
@@ -908,6 +958,9 @@ export function ReviewExecutePage({
     setPhotoUrlsByQuestion({});
     setPhotoCaptureCounts({});
     setSelectedAuditItem(data.selectedAuditItem);
+    setReviewable(data.reviewable ?? "");
+    setPersonType(data.personType ?? "");
+    setPersonTypeOther(data.personTypeOther ?? "");
     if (data.auditMonth) {
       const [year, month] = data.auditMonth.split("-").map(Number);
       setAuditMonth(data.auditMonth);
@@ -991,26 +1044,28 @@ export function ReviewExecutePage({
           return;
         }
         const idata = isnap.data() as Record<string, unknown>;
+        // 新模板 2026-11-22：共用正規化；舊模板文件在此重置（開關全關、
+        // 連資料一起清掉），只影響本次執行顯示，不寫回 Firestore。
+        const audit = normalizeAuditFormValue(idata);
         if (!cancelled) {
           setIndicatorName(
             typeof idata.name === "string"
               ? idata.name
               : indicatorCodeOf(t.indicatorId),
           );
-          setRequireBedNo(idata.requireBedNo === true);
-          // v1.17：缺值視為 true（舊資料維持顯示職編欄）
-          setRequireReviewee(idata.requireReviewee !== false);
-          setAuditItems(
-            Array.isArray(idata.auditItems)
-              ? idata.auditItems.map(String).filter(Boolean)
-              : [],
-          );
+          setRequireBedNo(audit.requireBedNo);
+          setRequireReviewee(audit.requireReviewee);
+          setUseAuditItem(audit.useAuditItem);
+          setAuditItemTitle(audit.auditItemTitle);
+          setAuditItems(audit.auditItems);
+          setIncludeNonNurseReviewee(audit.includeNonNurseReviewee);
+          setNonNurseRevieweeOptions(audit.nonNurseRevieweeOptions);
+          setShowReviewable(audit.showReviewable);
           // v1.22：分組名只在該指標開啟題目分組時顯示
-          setShowQuestionGroups(idata.useQuestionGroups === true);
+          setShowQuestionGroups(audit.useQuestionGroups);
         }
-        const nq = normalizeQuestions(idata.questions);
         if (cancelled) return;
-        setQuestions(nq.questions);
+        setQuestions(audit.questions);
         setTask(t);
 
         // 只列出目前登入審查員被指派、且屬於相同指標與排程區間的單位任務。
@@ -1138,14 +1193,14 @@ export function ReviewExecutePage({
         if (editId && !cancelled) {
           const rec = recs.find((r) => r.id === editId);
           if (rec) {
-            prefillRecord(rec, nq.questions);
+            prefillRecord(rec, audit.questions);
             setEditingId(editId);
           }
         }
         if (editDraftId && !cancelled) {
           const draft = draftRows.find((r) => r.id === editDraftId);
           if (draft) {
-            prefillRecord(draft, nq.questions);
+            prefillRecord(draft, audit.questions);
             setEditingDraftId(editDraftId);
           }
         }
@@ -1159,7 +1214,7 @@ export function ReviewExecutePage({
               Date.now(),
             );
             if (found.status === "found") {
-              restoreAutosave(found.data, nq.questions, recs, draftRows);
+              restoreAutosave(found.data, audit.questions, recs, draftRows);
               setAutosaveNotice({ remainingMs: found.remainingMs });
             }
           } catch {
@@ -1242,6 +1297,9 @@ export function ReviewExecutePage({
       personDupSeq.current += 1;
       setBedNo("");
       setSelectedAuditItem("");
+      setReviewable("");
+      setPersonType("");
+      setPersonTypeOther("");
       setReviewDate(todayStr());
       setActiveQuestionId(questions[0]?.id ?? "");
       setReviewMobileStep("basic");
@@ -1584,6 +1642,14 @@ export function ReviewExecutePage({
         reviewerName: draftReviewerName,
         reviewedPersonEmpNo: personId,
         reviewedPersonName: personName.trim(),
+        reviewable: reviewable === "no" ? false : true,
+        ...(includeNonNurseReviewee
+          ? {
+              reviewedPersonType: personType || "護理師",
+              reviewedPersonTypeOther:
+                (personType || "護理師") === "其他" ? personTypeOther.trim() : "",
+            }
+          : {}),
         bedNo: bedNo.trim(),
         auditItem: selectedAuditItem,
         answers: answerList,
@@ -1646,6 +1712,9 @@ export function ReviewExecutePage({
       setPersonEmpNo("");
       setPersonName("");
       setBedNo("");
+      setReviewable("");
+      setPersonType("");
+      setPersonTypeOther("");
       clearAutosaveDraft();
       onAction(`審查內容已暫存，尚未列入正式紀錄或分析${Object.values(photoCaptureCounts).some((count) => count > 0) ? "；本次拍照未保存" : ""}`);
     } catch (error) {
@@ -1692,7 +1761,17 @@ export function ReviewExecutePage({
       onAction("任務已鎖定，請先申請解鎖");
       return;
     }
-    const firstMissing = questions.find((q) => answers[q.id] == null);
+    // 新模板 2026-11-22：第一題「是否可進行審查」未答先擋；選「否／無病人使用」
+    // 時題目可不答、直接送出（不計分），其餘維持必答。
+    const isNotReviewable = showReviewable && reviewable === "no";
+    if (showReviewable && reviewable === "") {
+      setReviewMobileStep("basic");
+      onAction("請先回答是否可進行審查");
+      return;
+    }
+    const firstMissing = !isNotReviewable
+      ? questions.find((q) => answers[q.id] == null)
+      : undefined;
     if (firstMissing) {
       onAction(`第 ${questions.indexOf(firstMissing) + 1} 題尚未作答`);
       setReviewMobileStep("questions");
@@ -1708,17 +1787,41 @@ export function ReviewExecutePage({
       onAction("請填寫審查人員職編");
       return;
     }
-    if (requireReviewee && !personEmpNo.trim()) {
-      setReviewMobileStep("basic");
-      onAction("請選擇受審人員");
-      return;
+    if (requireReviewee) {
+      if (includeNonNurseReviewee) {
+        // 新模板：類別未選視為護理師（預設）
+        const effectivePersonType = personType || "護理師";
+        if (effectivePersonType === "護理師") {
+          if (!personEmpNo.trim()) {
+            setReviewMobileStep("basic");
+            onAction("請選擇受審人員");
+            return;
+          }
+        } else {
+          if (effectivePersonType === "其他" && !personTypeOther.trim()) {
+            setReviewMobileStep("basic");
+            onAction("請輸入其他人員類別");
+            return;
+          }
+          // 非護理師：姓名或職編二擇一，選了那項沒填就擋下（兩項皆空即擋下）
+          if (!personName.trim() && !personEmpNo.trim()) {
+            setReviewMobileStep("basic");
+            onAction("受審者請填姓名或職編其中一項");
+            return;
+          }
+        }
+      } else if (!personEmpNo.trim()) {
+        setReviewMobileStep("basic");
+        onAction("請選擇受審人員");
+        return;
+      }
     }
     if (requireBedNo && !bedNo.trim()) {
       setReviewMobileStep("basic");
       onAction("請填寫病人床號");
       return;
     }
-    if (auditItems.length > 0 && !selectedAuditItem) {
+    if (!isNotReviewable && useAuditItem && auditItems.length > 0 && !selectedAuditItem) {
       setReviewMobileStep("basic");
       onAction("請選擇審核項目");
       return;
@@ -1738,24 +1841,27 @@ export function ReviewExecutePage({
     setSubmitting(true);
     try {
       const db = getFirebaseDb();
-      // v1.17：是＝1（計入分子分母）、否＝0（計入分母）、不適用＝不計入
-      const answerList: ReviewAnswer[] = questions.map((q) => {
-        const labels = optionLabelsOf(q.optionSet);
-        const label = labels[answers[q.id]] ?? "否";
-        const note = (notes[q.id] ?? "").trim();
-        return {
-          questionId: q.id,
-          itemText: q.itemText,
-          optionLabel: label,
-          score: label === "是" ? 1 : 0,
-          excluded: label === "不適用",
-          ...((commonErrorAnswers[q.id] ?? []).length > 0
-            ? { commonErrors: commonErrorAnswers[q.id] }
-            : {}),
-          ...(note ? { note } : {}),
-          ...(photoUrlsByQuestion[q.id]?.length ? { photoUrls: photoUrlsByQuestion[q.id] } : {}),
-        };
-      });
+      // v1.17：是＝1（計入分子分母）、否＝0（計入分母）、不適用＝不計入。
+      // 新模板：選「否／無病人使用」時不作答，答案為空、正確率 null（不列計）。
+      const answerList: ReviewAnswer[] = isNotReviewable
+        ? []
+        : questions.map((q) => {
+            const labels = optionLabelsOf(q.optionSet);
+            const label = labels[answers[q.id]] ?? "否";
+            const note = (notes[q.id] ?? "").trim();
+            return {
+              questionId: q.id,
+              itemText: q.itemText,
+              optionLabel: label,
+              score: label === "是" ? 1 : 0,
+              excluded: label === "不適用",
+              ...((commonErrorAnswers[q.id] ?? []).length > 0
+                ? { commonErrors: commonErrorAnswers[q.id] }
+                : {}),
+              ...(note ? { note } : {}),
+              ...(photoUrlsByQuestion[q.id]?.length ? { photoUrls: photoUrlsByQuestion[q.id] } : {}),
+            };
+          });
       const { totalScore, maxScore, rate } = computeOptionSetScore(
         answerList.map((a) => ({ score: a.score, excluded: !!a.excluded })),
       );
@@ -1791,6 +1897,14 @@ export function ReviewExecutePage({
           reviewerName: submitReviewerName,
           reviewedPersonEmpNo: personId,
           reviewedPersonName: personName.trim(),
+          reviewable: isNotReviewable ? false : true,
+          ...(includeNonNurseReviewee
+            ? {
+                reviewedPersonType: personType || "護理師",
+                reviewedPersonTypeOther:
+                  (personType || "護理師") === "其他" ? personTypeOther.trim() : "",
+              }
+            : {}),
           uniqueKey,
           bedNo: bedNo.trim(),
           auditItem: selectedAuditItem,
@@ -1954,7 +2068,7 @@ export function ReviewExecutePage({
             // 更新成功後仍回到查詢列表；下次載入會重新取得區間件數。
           }
         }
-        onAction(`已更新審查結果${rate != null ? `，正確率 ${rate}%` : ""}${Object.values(photoCaptureCounts).some((count) => count > 0) ? "；本次拍照未保存至審查結果" : ""}`);
+        onAction(`已更新審查結果${isNotReviewable ? "（不列計）" : rate != null ? `，正確率 ${rate}%` : ""}${Object.values(photoCaptureCounts).some((count) => count > 0) ? "；本次拍照未保存至審查結果" : ""}`);
         if (target.mode === "records") {
           setEditingId(null); // 回到查詢列表
         } else {
@@ -2028,6 +2142,14 @@ export function ReviewExecutePage({
           reviewerName: submitReviewerName,
           reviewedPersonEmpNo: personId,
           reviewedPersonName: personName.trim(),
+          reviewable: isNotReviewable ? false : true,
+          ...(includeNonNurseReviewee
+            ? {
+                reviewedPersonType: personType || "護理師",
+                reviewedPersonTypeOther:
+                  (personType || "護理師") === "其他" ? personTypeOther.trim() : "",
+              }
+            : {}),
           uniqueKey,
           bedNo: bedNo.trim(),
           auditItem: selectedAuditItem,
@@ -2141,9 +2263,12 @@ export function ReviewExecutePage({
         setPersonName("");
         setPersonQuery("");
         setBedNo("");
+        setReviewable("");
+        setPersonType("");
+        setPersonTypeOther("");
         clearAutosaveDraft();
         onAction(
-          `${commitResult === "confirmed" ? "已確認儲存，" : "已送出（伺服器已接受，但讀回確認暫時失敗），"}${postSyncFailed ? "進度畫面暫時無法更新，稍後重新整理；" : ""}已送出第 ${sharedQuotaTask ? completedCount : seq} 件（${sharedQuotaTask ? "本區間合計" : "共需"} ${sharedQuotaTask ? `${completedCount}/` : ""}${req} 件）${rate != null ? `，正確率 ${rate}%` : ""}${Object.values(photoCaptureCounts).some((count) => count > 0) ? "；本次拍照僅作畫面標記，未保存至結果" : ""}`,
+          `${commitResult === "confirmed" ? "已確認儲存，" : "已送出（伺服器已接受，但讀回確認暫時失敗），"}${postSyncFailed ? "進度畫面暫時無法更新，稍後重新整理；" : ""}已送出第 ${sharedQuotaTask ? completedCount : seq} 件（${sharedQuotaTask ? "本區間合計" : "共需"} ${sharedQuotaTask ? `${completedCount}/` : ""}${req} 件）${isNotReviewable ? "（不列計）" : rate != null ? `，正確率 ${rate}%` : ""}${Object.values(photoCaptureCounts).some((count) => count > 0) ? "；本次拍照僅作畫面標記，未保存至結果" : ""}`,
         );
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -2243,7 +2368,7 @@ export function ReviewExecutePage({
       {!editingDraftId && drafts.length > 0 && (
         <section className="panel">
           <SectionTitle title={`暫存紀錄（${drafts.length}）`} note="暫存不列入正式結果與分析；可繼續編輯、送出或刪除。" />
-          <div className="table-scroll"><table className="data-table"><thead><tr><th>件次</th><th>審查日期</th><th>受審人員</th><th>已作答</th><th>狀態</th><th>操作</th></tr></thead><tbody>{drafts.map((draft) => <tr key={draft.id}><td>第 {draft.caseSeq ?? "—"} 件</td><td>{fmtYmd(draft.reviewDate)}</td><td>{draft.reviewedPersonEmpNo ? staffLabel(draft.reviewedPersonEmpNo, draft.reviewedPersonName) : "尚未選人"}</td><td>{draft.answers.length}/{questions.length}</td><td><span className="status-pill warning">暫存未送出</span></td><td><button type="button" className="text-button" onClick={() => { prefillRecord(draft, questions); setEditingId(null); setEditingDraftId(draft.id); }}>繼續編輯</button>{" "}<button type="button" className="text-button" onClick={() => void handleDeleteDraft(draft)}>刪除</button></td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>件次</th><th>審查日期</th><th>受審人員</th><th>已作答</th><th>狀態</th><th>操作</th></tr></thead><tbody>{drafts.map((draft) => <tr key={draft.id}><td>第 {draft.caseSeq ?? "—"} 件</td><td>{fmtYmd(draft.reviewDate)}</td><td>{draft.reviewedPersonEmpNo || draft.reviewedPersonName ? staffLabel(draft.reviewedPersonEmpNo, draft.reviewedPersonName) : "尚未選人"}</td><td>{draft.answers.length}/{questions.length}</td><td><span className="status-pill warning">暫存未送出</span></td><td><button type="button" className="text-button" onClick={() => { prefillRecord(draft, questions); setEditingId(null); setEditingDraftId(draft.id); }}>繼續編輯</button>{" "}<button type="button" className="text-button" onClick={() => void handleDeleteDraft(draft)}>刪除</button></td></tr>)}</tbody></table></div>
         </section>
       )}
 
@@ -2281,15 +2406,16 @@ export function ReviewExecutePage({
                           : "—"}
                       </td>
                       <td>
-                        {r.reviewedPersonEmpNo
-                          ? staffLabel(r.reviewedPersonEmpNo, r.reviewedPersonName)
+                        {r.reviewedPersonEmpNo || r.reviewedPersonName
+                          ? `${staffLabel(r.reviewedPersonEmpNo, r.reviewedPersonName)}${reviewedPersonTypeLabel(r.reviewedPersonType, r.reviewedPersonTypeOther) ? `（${reviewedPersonTypeLabel(r.reviewedPersonType, r.reviewedPersonTypeOther)}）` : ""}`
                           : "—"}
                       </td>
                       <td>{r.bedNo || "—"}</td>
                       <td>{r.auditItem || "—"}</td>
                       <td>
-                        {r.totalScore}/{r.maxScore}
-                        {r.rate != null ? `（${r.rate}%）` : ""}
+                        {r.reviewable === false
+                          ? "不列計"
+                          : `${r.totalScore}/${r.maxScore}${r.rate != null ? `（${r.rate}%）` : ""}`}
                       </td>
                       <td>{fmtTs(r.submittedAt) || "—"}</td>
                       <td>
@@ -2496,6 +2622,46 @@ export function ReviewExecutePage({
               </div>
               {requireReviewee && (
                 <div className="form-field" style={{ position: "relative" }}>
+                  {includeNonNurseReviewee && (
+                    <>
+                      <label className="field-label">
+                        受審者類別 <span style={{ color: "#b3372f" }}>*</span>
+                      </label>
+                      <div className="select-wrap">
+                        <select
+                          className="text-input"
+                          value={personType || "護理師"}
+                          aria-label="受審者類別"
+                          onChange={(e) => {
+                            setPersonType(e.target.value);
+                            clearPersonSelection();
+                            setPersonName("");
+                          }}
+                        >
+                          <option value="護理師">護理師</option>
+                          {nonNurseRevieweeOptions.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown size={15} />
+                      </div>
+                      {(personType || "護理師") === "其他" && (
+                        <input
+                          type="text"
+                          className="text-input"
+                          style={{ marginTop: 8 }}
+                          placeholder="請輸入其他人員類別"
+                          value={personTypeOther}
+                          onChange={(e) => setPersonTypeOther(e.target.value)}
+                          aria-label="其他人員類別"
+                        />
+                      )}
+                    </>
+                  )}
+                  {(personType || "護理師") === "護理師" || !includeNonNurseReviewee ? (
+                    <>
                   <label className="field-label">
                     受審人員（職編） <span style={{ color: "#b3372f" }}>*</span>
                   </label>
@@ -2559,6 +2725,34 @@ export function ReviewExecutePage({
                       )}
                     </>
                   )}
+                    </>
+                  ) : (
+                    <>
+                      <label className="field-label">
+                        受審人員姓名 <span style={{ color: "#b3372f" }}>*</span>
+                      </label>
+                      <input
+                        type="text"
+                        className="text-input"
+                        placeholder="請輸入姓名"
+                        value={personName}
+                        onChange={(e) => setPersonName(e.target.value)}
+                        aria-label="受審人員姓名"
+                      />
+                      <label className="field-label" style={{ marginTop: 8 }}>
+                        受審人員職編
+                      </label>
+                      <input
+                        type="text"
+                        className="text-input"
+                        placeholder="請輸入職編（若無職編可留空）"
+                        value={personEmpNo}
+                        onChange={(e) => setPersonEmpNo(e.target.value)}
+                        aria-label="受審人員職編"
+                      />
+                      <p className="settings-note">姓名或職編填一項即可。</p>
+                    </>
+                  )}
                   {personUnitMismatch && selectedPersonOption && (
                     <div className="review-unit-warning" role="status">
                       提醒：系統編制單位「{selectedPersonOption.unitCode}」與排程單位「{task.unitId}」不同；仍可繼續審查。
@@ -2593,10 +2787,43 @@ export function ReviewExecutePage({
             </div>
           </section>
 
-          {auditItems.length > 0 && (
+          {showReviewable && (
+            <section className={`panel review-mobile-page review-mobile-basic${reviewMobileStep === "questions" ? " is-inactive" : ""}`}>
+              <label className="field-label">
+                是否可進行審查 <span style={{ color: "#b3372f" }}>*</span>
+              </label>
+              <div role="radiogroup" aria-label="是否可進行審查">
+                <label className="check-row">
+                  <input
+                    type="radio"
+                    name="reviewable"
+                    checked={reviewable === "yes"}
+                    onChange={() => setReviewable("yes")}
+                  />
+                  <span>是，可審</span>
+                </label>
+                <label className="check-row">
+                  <input
+                    type="radio"
+                    name="reviewable"
+                    checked={reviewable === "no"}
+                    onChange={() => setReviewable("no")}
+                  />
+                  <span>否／無病人使用</span>
+                </label>
+              </div>
+              {reviewable === "no" && (
+                <p className="settings-note">
+                  已選擇「否／無病人使用」：題目不需作答，可直接送出；本筆算已審查件數、不列計。
+                </p>
+              )}
+            </section>
+          )}
+
+          {useAuditItem && auditItems.length > 0 && reviewable !== "no" && (
             <section className={`panel audit-item-selection review-mobile-page review-mobile-basic${reviewMobileStep === "questions" ? " is-inactive" : ""}`}>
               <label className="field-label" htmlFor="review-audit-item">
-                審核項目 <span style={{ color: "#b3372f" }}>*</span>
+                {auditItemTitle.trim() || "審核項目"} <span style={{ color: "#b3372f" }}>*</span>
               </label>
               <select
                 id="review-audit-item"
@@ -2616,7 +2843,53 @@ export function ReviewExecutePage({
           )}
 
           <div className={`review-mobile-page review-mobile-questions${reviewMobileStep === "basic" ? " is-inactive" : ""}`}>
-          {questions.length === 0 ? (
+          {showReviewable && reviewable === "no" ? (
+            <section className="panel">
+              <p style={{ margin: 0 }}>
+                已選擇「否／無病人使用」：題目不需作答，可直接送出；本筆算已審查件數、不列計。
+              </p>
+              <div
+                className="form-actions review-submit-actions"
+                style={{ marginTop: 16, marginBottom: 24 }}
+              >
+                {!editingId && (
+                  <button
+                    className="button button-outline"
+                    disabled={submitting}
+                    onClick={() => void handleSaveDraft()}
+                  >
+                    {submitting
+                      ? "暫存中…"
+                      : editingDraftId
+                        ? "更新暫存"
+                        : "暫存不送出"}
+                  </button>
+                )}
+                <button
+                  className="button button-primary review-submit-primary"
+                  disabled={submitting}
+                  onClick={handleSubmit}
+                >
+                  <Check size={15} />{" "}
+                  {submitting
+                    ? "送出中…"
+                    : editingId
+                      ? "更新審查結果"
+                      : editingDraftId
+                        ? "提交審查結果"
+                        : `送出第 ${nextCaseSeq(records.length + drafts.length)} 件`}
+                </button>
+                <button className="button button-ghost" onClick={onBack}>
+                  取消返回
+                </button>
+              </div>
+            </section>
+          ) : showReviewable && reviewable === "" ? (
+            <EmptyState
+              title="請先回答是否可進行審查"
+              description="審核表第一題為「是否可進行審查」，回答後才顯示審查題目。"
+            />
+          ) : questions.length === 0 ? (
             <EmptyState
               title="該指標尚未建立審查題目"
               description="請先至「指標總覽」→ 該指標「管理」→「審核表」頁籤建立題目後再回來填寫。"
@@ -2742,7 +3015,7 @@ export function ReviewExecutePage({
             </>
           )}
           </div>
-          {!allDone && questions.length > 0 && (
+          {!allDone && questions.length > 0 && reviewable !== "no" && (
             <div className="review-mobile-footer" role="group" aria-label="審查操作">
               <button
                 type="button"

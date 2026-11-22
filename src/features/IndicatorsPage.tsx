@@ -40,10 +40,13 @@ import { staffLabel } from "../lib/mask";
 import { logAudit } from "../lib/audit";
 import {
   TEN_STEP_TITLES,
+  AUDIT_FORM_VERSION,
+  DEFAULT_NON_NURSE_REVIEWEE_OPTIONS,
   alignThresholds,
   compareIndicatorRows,
   createQuestionGroup,
   displayThreshold,
+  emptyAuditFormValue,
   emptyAuditQuestion,
   emptyTenSteps,
   filterIndicators,
@@ -52,10 +55,10 @@ import {
   indicatorDocId,
   isBasicCompleteFor,
   meetsEnableConditions,
-  mergeQuestionGroups,
   moveQuestionInList,
   moveQuestionToGroupInList,
   newQid,
+  normalizeAuditFormValue,
   normalizeQuestions,
   normalizeTenSteps,
   optionLabelsOf,
@@ -65,6 +68,7 @@ import {
   renameQuestionGroupInList,
   validateBasicThreshold,
   OPTION_SET_LABELS,
+  type AuditFormValue,
   type AuditQuestion,
   type IndicatorSortKey,
   type NamedThreshold,
@@ -165,10 +169,20 @@ interface IndicatorForm {
   questionGroups: QuestionGroup[];
   useQuestionGroups: boolean;
   groupScoring: boolean;
-  /** 需要病人床號（v1.15.0）：審查表單顯示床號欄位且列為必填 */
+  /** 需要病人床號（v1.15.0）：審查表單顯示床號欄位且列為必填（新模板預設關） */
   requireBedNo: boolean;
-  /** 需要受審人員資料（v1.17）：審查表單顯示「職編」欄位且列為必填 */
+  /** 需要受審人員資料（v1.17）：審查表單顯示「職編」欄位且列為必填（新模板預設關） */
   requireReviewee: boolean;
+  /** 審查項目開關（新模板） */
+  useAuditItem: boolean;
+  /** 審查項目題目名稱（分類用） */
+  auditItemTitle: string;
+  /** 受審者含非護理師開關（新模板） */
+  includeNonNurseReviewee: boolean;
+  /** 非護理師受審者類別選項（手動輸入） */
+  nonNurseRevieweeOptions: string[];
+  /** 顯示是否可進行審查開關（新模板） */
+  showReviewable: boolean;
 }
 
 function emptyForm(): IndicatorForm {
@@ -188,8 +202,13 @@ function emptyForm(): IndicatorForm {
     questionGroups: [],
     useQuestionGroups: false,
     groupScoring: false,
-    requireBedNo: true,
-    requireReviewee: true,
+    requireBedNo: false,
+    requireReviewee: false,
+    useAuditItem: false,
+    auditItemTitle: "",
+    includeNonNurseReviewee: false,
+    nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+    showReviewable: false,
   };
 }
 
@@ -197,29 +216,6 @@ function nextVersion(version: string): string {
   const m = /^v(\d+)\.(\d+)$/.exec(version.trim());
   if (!m) return "v1.1";
   return `v${m[1]}.${Number(m[2]) + 1}`;
-}
-
-/** 審核表編輯值（單筆表單＋批次新增共用，v1.18 抽取） */
-export interface AuditFormValue {
-  questions: AuditQuestion[];
-  auditItems: string[];
-  questionGroups: QuestionGroup[];
-  useQuestionGroups: boolean;
-  groupScoring: boolean;
-  requireBedNo: boolean;
-  requireReviewee: boolean;
-}
-
-export function emptyAuditFormValue(): AuditFormValue {
-  return {
-    questions: [],
-    auditItems: [],
-    questionGroups: [],
-    useQuestionGroups: false,
-    groupScoring: false,
-    requireBedNo: true,
-    requireReviewee: true,
-  };
 }
 
 function OptionListEditor({
@@ -492,8 +488,9 @@ function AuditFormEditor({
   );
 
   /**
-   * 審核表題目橫向表格：
-   * 欄位＝分組（僅分組開關開時，用「移動到」下拉選分組）／題目／選項／審核指引／操作
+   * 審核表題目橫向表格（新模板 2026-11-22）：
+   * 欄位＝題目／選項／審核指引／常見錯誤／操作；分組不再放左邊欄位，
+   * 改在操作裡「改分組」時才挑選審核表中的分組名稱。
    */
   function renderQuestionTable(qs: AuditQuestion[]) {
     return (
@@ -501,7 +498,6 @@ function AuditFormEditor({
         <table className="permission-table">
           <thead>
             <tr>
-              {value.useQuestionGroups && <th>分組</th>}
               <th>題目</th>
               <th>選項</th>
               <th>審核指引</th>
@@ -518,27 +514,6 @@ function AuditFormEditor({
               const pos = section.findIndex((x) => x.id === q.id);
               return (
                 <tr key={q.id}>
-                  {value.useQuestionGroups && (
-                    <td>
-                      <div className="select-wrap">
-                        <select
-                          value={q.groupId ?? ""}
-                          aria-label="移動到分組"
-                          onChange={(e) =>
-                            moveQuestionToGroup(q.id, e.target.value || null)
-                          }
-                        >
-                          <option value="">未分組</option>
-                          {sortedQuestionGroups.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown size={15} />
-                      </div>
-                    </td>
-                  )}
                   <td>
                     <input
                       className="text-input"
@@ -594,6 +569,26 @@ function AuditFormEditor({
                     />
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
+                    {value.useQuestionGroups && (
+                      <span className="select-wrap" style={{ marginRight: 4 }}>
+                        <select
+                          value={q.groupId ?? ""}
+                          aria-label="改分組"
+                          title="改分組"
+                          onChange={(e) =>
+                            moveQuestionToGroup(q.id, e.target.value || null)
+                          }
+                        >
+                          <option value="">改分組：未分組</option>
+                          {sortedQuestionGroups.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              改分組：{g.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown size={15} />
+                      </span>
+                    )}
                     <button
                       className="icon-button"
                       aria-label="題目上移"
@@ -657,7 +652,7 @@ function AuditFormEditor({
         <span className="toggle-track" />
       </button>
       <p className="settings-note">
-        開啟後審查結果將依各分組獨立計分；需先啟用題目分組。關閉時維持指標整體計分。
+        開啟後結果分析同時顯示總分與各分組計分、各自達閾值；需先啟用題目分組。關閉時只顯示總分。
       </p>
       <label className="check-row" style={{ marginTop: 8 }}>
         <input
@@ -685,17 +680,87 @@ function AuditFormEditor({
           </span>
         </span>
       </label>
+      <button
+        type="button"
+        className={`mode-toggle${value.includeNonNurseReviewee ? " on" : ""}`}
+        onClick={() =>
+          onChange({
+            includeNonNurseReviewee: !value.includeNonNurseReviewee,
+          })
+        }
+        aria-pressed={value.includeNonNurseReviewee}
+      >
+        <span>受審者包含護理師以外的人員</span>
+        <span className="toggle-track" />
+      </button>
+      <p className="settings-note">
+        開啟後審查時可選非護理師受審者類別；非護理師時姓名或職編填一項即可，選了那項沒填會擋下。
+      </p>
+      {value.includeNonNurseReviewee && (
+        <div className="audit-items-setting">
+          <label className="field-label">非護理師受審者類別（手動輸入）</label>
+          <OptionListEditor
+            label="受審者類別"
+            values={value.nonNurseRevieweeOptions}
+            placeholder="輸入後按 Enter（例如：志工）"
+            onChange={(nonNurseRevieweeOptions) =>
+              onChange({ nonNurseRevieweeOptions })
+            }
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        className={`mode-toggle${value.showReviewable ? " on" : ""}`}
+        onClick={() => onChange({ showReviewable: !value.showReviewable })}
+        aria-pressed={value.showReviewable}
+      >
+        <span>顯示是否可進行審查</span>
+        <span className="toggle-track" />
+      </button>
+      <p className="settings-note">
+        開啟後審核表第一題為「是否可進行審查」（是，可審／否／無病人使用）；選「否」時題目可不答直接送出，算已審查件數、不計分。
+      </p>
       <div className="audit-items-setting">
-        <label className="field-label">審核項目（單選）</label>
+        <button
+          type="button"
+          className={`mode-toggle${value.useAuditItem ? " on" : ""}`}
+          onClick={() =>
+            onChange(
+              value.useAuditItem
+                ? { useAuditItem: false, auditItems: [] }
+                : { useAuditItem: true },
+            )
+          }
+          aria-pressed={value.useAuditItem}
+        >
+          <span>審查項目</span>
+          <span className="toggle-track" />
+        </button>
         <p className="settings-note">
-          可設定多個審核項目；審查時選擇其中一項。
+          獨立題目、審查時第二題；只有他的選項為手動輸入，做為日後分析時分類用（例如引流管種類：JP、Pigtail、Hemovac）。不是每一份審查表都要，關閉時審查不選審查項目。
         </p>
-        <OptionListEditor
-          label="審核項目"
-          values={value.auditItems}
-          placeholder="輸入後按 Enter"
-          onChange={(auditItems) => onChange({ auditItems })}
-        />
+        {value.useAuditItem && (
+          <>
+            <label className="field-label">題目名稱</label>
+            <input
+              className="text-input"
+              value={value.auditItemTitle}
+              placeholder="例如：引流管種類"
+              aria-label="審查項目題目名稱"
+              onChange={(e) => onChange({ auditItemTitle: e.target.value })}
+            />
+            <label className="field-label" style={{ marginTop: 8 }}>
+              選項（手動輸入，每一項為獨立選項）
+            </label>
+            <OptionListEditor
+              label="審核項目"
+              values={value.auditItems}
+              placeholder="輸入後按 Enter"
+              onChange={(auditItems) => onChange({ auditItems })}
+            />
+          </>
+        )}
       </div>
       {value.useQuestionGroups ? (
         <>
@@ -1084,22 +1149,10 @@ export function IndicatorsPage({
         );
         if (found) groupId = found[0];
       }
-      const nq = normalizeQuestions(data.questions);
-      const mergedGroups = mergeQuestionGroups(data.questionGroups, nq.groups);
-      const groupIds = new Set(mergedGroups.map((g) => g.id));
-      const useQuestionGroups =
-        typeof data.useQuestionGroups === "boolean"
-          ? data.useQuestionGroups
-          : nq.useGroups;
-      const questions = nq.questions.map((q) => ({
-        ...q,
-        // 分組表沒有的 groupId 視為未分組（容錯，避免題目消失）
-        groupId: q.groupId && groupIds.has(q.groupId) ? q.groupId : null,
-        groupName:
-          q.groupId && groupIds.has(q.groupId)
-            ? (mergedGroups.find((g) => g.id === q.groupId)?.name ?? "")
-            : "",
-      }));
+      // 新模板 2026-11-22：共用正規化；舊模板文件（無 auditFormVersion: 2）
+      // 在此重置（開關全關、連資料一起清掉），存檔時才寫回。
+      const audit = normalizeAuditFormValue(data);
+      const questions = audit.questions;
       setForm({
         groupId,
         code: indicatorCodeOf(snap.id),
@@ -1110,15 +1163,18 @@ export function IndicatorsPage({
         status: STATUSES.includes(data.status) ? data.status : "草稿",
         steps,
         questions,
-        auditItems: Array.isArray(data.auditItems)
-          ? data.auditItems.map(String).filter(Boolean)
-          : [],
-        questionGroups: mergedGroups,
-        useQuestionGroups,
-        groupScoring: data.groupScoring === true,
-        requireBedNo: data.requireBedNo === true,
+        auditItems: audit.auditItems,
+        questionGroups: audit.questionGroups,
+        useQuestionGroups: audit.useQuestionGroups,
+        groupScoring: audit.groupScoring,
+        requireBedNo: audit.requireBedNo,
         // v1.17：舊資料缺值視為 false（不主動回寫，下次存檔才寫入）
-        requireReviewee: data.requireReviewee === true,
+        requireReviewee: audit.requireReviewee,
+        useAuditItem: audit.useAuditItem,
+        auditItemTitle: audit.auditItemTitle,
+        includeNonNurseReviewee: audit.includeNonNurseReviewee,
+        nonNurseRevieweeOptions: audit.nonNurseRevieweeOptions,
+        showReviewable: audit.showReviewable,
       });
       // v1.22：記下載入時是否已符合啟用條件，供儲存後「新符合」提示判定
       setWasEnableEligible(
@@ -1316,6 +1372,20 @@ export function IndicatorsPage({
       if (!q.itemText.trim())
         return { message: `${where}尚未填寫指標項目`, tab: "audit" };
     }
+    if (form.useAuditItem) {
+      if (!form.auditItemTitle.trim())
+        return { message: "審查項目已開啟，請填寫題目名稱", tab: "audit" };
+      if (form.auditItems.length === 0)
+        return { message: "審查項目已開啟，請至少設定一個選項", tab: "audit" };
+    }
+    if (
+      form.includeNonNurseReviewee &&
+      form.nonNurseRevieweeOptions.length === 0
+    )
+      return {
+        message: "受審者含非護理師已開啟，請至少設定一個受審者類別",
+        tab: "audit",
+      };
     if (form.status === "啟用" && !canEnable())
       return {
         message: "啟用前需完成基本資料（六欄）與審核表（至少一題）",
@@ -1404,6 +1474,16 @@ export function IndicatorsPage({
       // v1.17：頂層 threshold 改寫基本資料閾值（必填，驗證已確保為數字）
       const basicThreshold =
         typeof form.basicThreshold === "number" ? form.basicThreshold : 0;
+      // 新模板 2026-11-22：審查項目開關關掉時選項清單一起清掉；存檔一律寫入模板版本。
+      const savedAuditItems = form.useAuditItem
+        ? form.auditItems.map((item) => item.trim()).filter(Boolean)
+        : [];
+      const savedAuditItemTitle = form.useAuditItem
+        ? form.auditItemTitle.trim()
+        : "";
+      const savedNonNurseOptions = form.includeNonNurseReviewee
+        ? form.nonNurseRevieweeOptions.map((item) => item.trim()).filter(Boolean)
+        : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS];
       const base = {
         name: form.name.trim(),
         groupId: form.groupId,
@@ -1413,12 +1493,18 @@ export function IndicatorsPage({
         status: form.status,
         tenSteps: steps,
         questions,
-        auditItems: form.auditItems.map((item) => item.trim()).filter(Boolean),
+        auditItems: savedAuditItems,
         questionGroups,
         useQuestionGroups: form.useQuestionGroups,
         groupScoring: form.groupScoring,
         requireBedNo: form.requireBedNo,
         requireReviewee: form.requireReviewee,
+        useAuditItem: form.useAuditItem,
+        auditItemTitle: savedAuditItemTitle,
+        includeNonNurseReviewee: form.includeNonNurseReviewee,
+        nonNurseRevieweeOptions: savedNonNurseOptions,
+        showReviewable: form.showReviewable,
+        auditFormVersion: AUDIT_FORM_VERSION,
         updatedAt: serverTimestamp(),
         updatedBy: user.staffId,
       };
@@ -1451,12 +1537,16 @@ export function IndicatorsPage({
           threshold: basicThreshold,
           tenSteps: steps,
           questions,
-          auditItems: form.auditItems
-            .map((item) => item.trim())
-            .filter(Boolean),
+          auditItems: savedAuditItems,
           questionGroups,
           useQuestionGroups: form.useQuestionGroups,
           groupScoring: form.groupScoring,
+          useAuditItem: form.useAuditItem,
+          auditItemTitle: savedAuditItemTitle,
+          includeNonNurseReviewee: form.includeNonNurseReviewee,
+          nonNurseRevieweeOptions: savedNonNurseOptions,
+          showReviewable: form.showReviewable,
+          auditFormVersion: AUDIT_FORM_VERSION,
           effectiveDate: new Date().toISOString().slice(0, 10),
           note: "初版",
           createdAt: serverTimestamp(),
@@ -1495,9 +1585,13 @@ export function IndicatorsPage({
             threshold: basicThreshold,
             tenSteps: steps,
             questions,
-            auditItems: form.auditItems
-              .map((item) => item.trim())
-              .filter(Boolean),
+            auditItems: savedAuditItems,
+            useAuditItem: form.useAuditItem,
+            auditItemTitle: savedAuditItemTitle,
+            includeNonNurseReviewee: form.includeNonNurseReviewee,
+            nonNurseRevieweeOptions: savedNonNurseOptions,
+            showReviewable: form.showReviewable,
+            auditFormVersion: AUDIT_FORM_VERSION,
             effectiveDate: new Date().toISOString().slice(0, 10),
             note: "審查資料鎖定後修訂",
             createdAt: serverTimestamp(),
@@ -2325,6 +2419,11 @@ export function IndicatorsPage({
                   groupScoring: form.groupScoring,
                   requireBedNo: form.requireBedNo,
                   requireReviewee: form.requireReviewee,
+                  useAuditItem: form.useAuditItem,
+                  auditItemTitle: form.auditItemTitle,
+                  includeNonNurseReviewee: form.includeNonNurseReviewee,
+                  nonNurseRevieweeOptions: form.nonNurseRevieweeOptions,
+                  showReviewable: form.showReviewable,
                 }}
                 onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
               />
@@ -2477,37 +2576,8 @@ interface BatchSavePlan {
 function auditFormFromIndicatorData(
   data: Record<string, unknown>,
 ): AuditFormValue {
-  const normalized = normalizeQuestions(data.questions);
-  const questionGroups = mergeQuestionGroups(
-    data.questionGroups,
-    normalized.groups,
-  );
-  const groupIds = new Set(questionGroups.map((group) => group.id));
-  const questions = normalized.questions.map((question) => {
-    const validGroup = question.groupId && groupIds.has(question.groupId);
-    return {
-      ...question,
-      groupId: validGroup ? question.groupId : null,
-      groupName: validGroup
-        ? (questionGroups.find((group) => group.id === question.groupId)
-            ?.name ?? "")
-        : "",
-    };
-  });
-  return {
-    questions,
-    auditItems: Array.isArray(data.auditItems)
-      ? data.auditItems.map(String).filter(Boolean)
-      : [],
-    questionGroups,
-    useQuestionGroups:
-      typeof data.useQuestionGroups === "boolean"
-        ? data.useQuestionGroups
-        : normalized.useGroups,
-    groupScoring: data.groupScoring === true,
-    requireBedNo: data.requireBedNo === true,
-    requireReviewee: data.requireReviewee === true,
-  };
+  // 新模板 2026-11-22：共用正規化（含舊模板重置）
+  return normalizeAuditFormValue(data);
 }
 
 function auditFormSignature(form: AuditFormValue): string {
@@ -3146,14 +3216,22 @@ function BatchAddDialog({
         status: "草稿",
         tenSteps: steps,
         questions,
-        auditItems: row.audit.auditItems
-          .map((item) => item.trim())
-          .filter(Boolean),
+        auditItems: row.audit.useAuditItem
+          ? row.audit.auditItems.map((item) => item.trim()).filter(Boolean)
+          : [],
         questionGroups,
         useQuestionGroups: row.audit.useQuestionGroups,
         groupScoring: row.audit.groupScoring,
         requireBedNo: row.audit.requireBedNo,
         requireReviewee: row.audit.requireReviewee,
+        useAuditItem: row.audit.useAuditItem,
+        auditItemTitle: row.audit.useAuditItem ? row.audit.auditItemTitle.trim() : "",
+        includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
+        nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
+          .map((item) => item.trim())
+          .filter(Boolean),
+        showReviewable: row.audit.showReviewable,
+        auditFormVersion: AUDIT_FORM_VERSION,
         version: "v1.0",
         hasReviewData: false,
         createdAt: serverTimestamp(),
@@ -3167,12 +3245,20 @@ function BatchAddDialog({
         threshold: basicThreshold,
         tenSteps: steps,
         questions,
-        auditItems: row.audit.auditItems
-          .map((item) => item.trim())
-          .filter(Boolean),
+        auditItems: row.audit.useAuditItem
+          ? row.audit.auditItems.map((item) => item.trim()).filter(Boolean)
+          : [],
         questionGroups,
         useQuestionGroups: row.audit.useQuestionGroups,
         groupScoring: row.audit.groupScoring,
+        useAuditItem: row.audit.useAuditItem,
+        auditItemTitle: row.audit.useAuditItem ? row.audit.auditItemTitle.trim() : "",
+        includeNonNurseReviewee: row.audit.includeNonNurseReviewee,
+        nonNurseRevieweeOptions: row.audit.nonNurseRevieweeOptions
+          .map((item) => item.trim())
+          .filter(Boolean),
+        showReviewable: row.audit.showReviewable,
+        auditFormVersion: AUDIT_FORM_VERSION,
         effectiveDate: new Date().toISOString().slice(0, 10),
         note: "初版",
         createdAt: serverTimestamp(),

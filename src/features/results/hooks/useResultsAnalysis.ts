@@ -94,13 +94,18 @@ export function useResultsAnalysis(prev: ResultsCtx) {
           point.column.months.length,
         ),
       );
+      // 新模板 2026-11-22：「否／無病人使用」算已審查件數（total），不計入計分（merged）
+      const reviewedTotal = cells.reduce(
+        (n, c) => n + (c.reviewedTotal ?? c.total),
+        0,
+      );
       return {
         unitCount: new Set(cells.map((c) => c.unitId)).size,
-        total: merged.total,
+        total: reviewedTotal,
         unitPr,
         personPr: merged,
         ownPersonPr: merged,
-        ownTotal: merged.total,
+        ownTotal: reviewedTotal,
         chartValues: pts.map((point) => point.pr.rate as number),
         // v1.88.45：曲線一個區間一個點，X 軸標籤為區間第一個月。
         chartLabels: pts.map((point) => firstMonthLabel(point.column)),

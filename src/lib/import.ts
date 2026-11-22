@@ -441,13 +441,16 @@ export function auditTemplateRows(): string[][] {
 /* ================= 品管審查結果匯入（v1.21.0） ================= */
 
 /** 結果匯入前 6 欄固定標題（第 7 欄起為該指標審查表題目文字）
- * v1.40.4：「審查員」改為「審查員職編」（範本表頭；舊表頭仍可匯入，見 RESULT_HEADER_MAP） */
+ * v1.40.4：「審查員」改為「審查員職編」（範本表頭；舊表頭仍可匯入，見 RESULT_HEADER_MAP）
+ * v1.88.46：審查員／受審人員欄改為「（職編或姓名）」，姓名可反查職編
+ * （舊表頭「審查員」「審查員職編」「受審人員」「受審人員職編」仍可匯入；
+ * headerKey 會去掉括號與空白，故對照鍵寫正規化後的形式） */
 export const RESULT_FIXED_HEADERS = [
   "指標代號",
   "受審單位",
   "審查月份",
-  "審查員職編",
-  "受審人員職編",
+  "審查員（職編或姓名）",
+  "受審人員（職編或姓名）",
   "床號",
 ];
 
@@ -458,8 +461,10 @@ const RESULT_HEADER_MAP: Record<string, string> = {
   單位: "unitCode",
   審查月份: "monthRaw",
   月份: "monthRaw",
+  審查員職編或姓名: "reviewerId",
   審查員職編: "reviewerId",
   審查員: "reviewerId",
+  受審人員職編或姓名: "personEmpNo",
   受審人員職編: "personEmpNo",
   受審人員: "personEmpNo",
   床號: "bedNo",
@@ -492,7 +497,11 @@ export interface ResultImportRowResult {
   /** 軟錯誤（v1.47.0）：受審人職編不在人員檔、或人員檔未載入無法驗證；
    * 由匯入者逐列決定是否仍要匯入 */
   softErrors: string[];
-  /** 原始欄位（預覽表顯示用；values 為 null 的錯誤列亦有） */
+  /** 待處理（v1.88.46）：姓名無法反查的項目（查無／重複／姓名與職編
+   * 不符）；該列不匯入，改列入待處理清單由管理員補填後重匯 */
+  pending: PendingPersonItem[];
+  /** 原始欄位（預覽表顯示用；values 為 null 的錯誤列亦有；姓名反查
+   * 成功時代入反查出的職編） */
   unitCode: string;
   monthRaw: string;
   reviewerId: string;
@@ -504,6 +513,8 @@ export interface ResultImportRowResult {
     unitCode: string;
     year: number;
     month: number;
+    /** 審查日（v1.88.46）：匯入的完整日期 YYYY-MM-DD；只有年月時為當月 1 日 */
+    reviewDate: string;
     reviewerId: string;
     personEmpNo: string;
     bedNo: string;
@@ -515,17 +526,19 @@ export interface ResultImportRowResult {
 }
 
 /**
- * 審查月份解析（v1.40.4，配合 Google 表單匯出）：
- * - 2026-11 / 2026/11 / 2026.11（既有）
- * - 2026/9/5 / 2026-9-5（年月日，日忽略；月、日不用補 0）
- * - Excel 日期序列（5 位數字，如 46331＝2026-11-05；xssx 未開 cellDates 時
+ * 審查日期解析（v1.40.4 月份版、v1.88.46 補回日期）：
+ * - 2026-11 / 2026/11 / 2026.11（既有；無日期時日＝1）
+ * - 2026/9/5 / 2026-9-5（年月日；月、日不用補 0）
+ * - Excel 日期序列（5 位數字，如 46331＝2026-11-05；xlsx 未開 cellDates 時
  *   日期格即以序列傳入）；範圍 1981-01-01～2100-12-31，其餘回傳 null
  * - Date 物件先經 normalizeSheetRows 轉為 YYYY-MM-DD 再進此函式
  * 其餘回傳 null（呼叫端逐列報錯，不靜默跳過）。
+ * 序列換算用 UTC，避免本地時區把午夜推到前一天（舊版用本地時間，
+ * 在 UTC- 時區會差一天；台北時區結果相同）。
  */
-export function parseReviewMonth(
+export function parseReviewDate(
   raw: string,
-): { year: number; month: number } | null {
+): { year: number; month: number; day: number } | null {
   const t = raw
     .trim()
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -545,23 +558,313 @@ export function parseReviewMonth(
       d.getUTCDate() !== day
     )
       return null;
-    return { year, month };
+    return { year, month, day };
   }
   m = /^(\d{4})[-/.](\d{1,2})$/.exec(t);
   if (m) {
     const year = Number(m[1]);
     const month = Number(m[2]);
     if (month < 1 || month > 12) return null;
-    return { year, month };
+    return { year, month, day: 1 };
   }
   const serial = /^\d{4,5}$/.exec(t);
   if (serial) {
     const n = Number(serial[0]);
     if (n < 29580 || n > 73415) return null;
-    const d = new Date(Math.round((n - 25569) * 86400 * 1000));
-    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+    const d = new Date(Date.UTC(1970, 0, 1) + (n - 25569) * 86400 * 1000);
+    return {
+      year: d.getUTCFullYear(),
+      month: d.getUTCMonth() + 1,
+      day: d.getUTCDate(),
+    };
   }
   return null;
+}
+
+/** 審查月份解析（v1.40.4）：parseReviewDate 的年月版，日忽略。 */
+export function parseReviewMonth(
+  raw: string,
+): { year: number; month: number } | null {
+  const d = parseReviewDate(raw);
+  return d ? { year: d.year, month: d.month } : null;
+}
+
+/** 年月日 → YYYY-MM-DD（reviewDate 寫入格式）。 */
+export function reviewDateString(d: {
+  year: number;
+  month: number;
+  day: number;
+}): string {
+  return `${d.year}-${pad2(d.month)}-${pad2(d.day)}`;
+}
+
+/* ================= 人員姓名反查（v1.88.46） ================= */
+
+/** 反查用人員最小形狀（id＝職編；unitCode／title 由 users 文件讀取）。 */
+export interface StaffEntry {
+  id: string;
+  name: string;
+  unitCode: string;
+  title: string;
+}
+
+/** 姓名正規化（Q4b）：去前後空白＋全形／中間空白（半形與全形空白皆除）。 */
+export function normalizeStaffName(raw: string): string {
+  return raw.replace(/[\s　]+/g, "");
+}
+
+function isEmpNoToken(s: string): boolean {
+  return /^[A-Za-z0-9]+$/.test(s);
+}
+
+/**
+ * 人員格解析：拆出姓名與職編（Q10b）。
+ * - 「王小明(A12345)」／「王小明（A12345）」→ 姓名＋職編；
+ *   「A12345(王小明)」亦同（括號內外對調）。
+ * - 括號內外皆非職編格式時（如「王小明(備註)」）視為整格姓名。
+ * - 無括號時回傳單一 token（職編或姓名由 resolvePersonCell 再判）。
+ */
+export function parsePersonCell(raw: string): {
+  name: string;
+  empNo: string;
+  token: string;
+} {
+  const t = raw.trim();
+  if (!t) return { name: "", empNo: "", token: "" };
+  const m = /^(.*?)[（(]([^()（）]+)[)）]\s*$/.exec(t);
+  if (m) {
+    const outer = m[1].trim();
+    const inner = m[2].trim();
+    if (outer && inner) {
+      if (isEmpNoToken(inner) && !isEmpNoToken(outer))
+        return { name: normalizeStaffName(outer), empNo: inner.toUpperCase(), token: "" };
+      if (isEmpNoToken(outer) && !isEmpNoToken(inner))
+        return { name: normalizeStaffName(inner), empNo: outer.toUpperCase(), token: "" };
+    }
+  }
+  return { name: "", empNo: "", token: normalizeStaffName(t) };
+}
+
+/** 姓名 → 人員清單（同名重複時一鍵多筆）。 */
+export function buildStaffNameIndex(
+  staff: StaffEntry[],
+): Map<string, StaffEntry[]> {
+  const idx = new Map<string, StaffEntry[]>();
+  for (const s of staff) {
+    const key = normalizeStaffName(s.name);
+    if (!key) continue;
+    const arr = idx.get(key) ?? [];
+    arr.push(s);
+    idx.set(key, arr);
+  }
+  return idx;
+}
+
+export type PersonResolveStatus =
+  | "resolved"
+  | "blank"
+  | "not-found"
+  | "ambiguous"
+  | "mismatch";
+
+export interface PersonResolution {
+  status: PersonResolveStatus;
+  /** 反查成功的職編；未成功為 "" */
+  empNo: string;
+  /** 輸入的姓名（正規化後）；未提供為 "" */
+  inputName: string;
+  /** 輸入的職編；未提供為 "" */
+  inputEmpNo: string;
+  /** 輸入是職編格式（無姓名）時為 true；姓名輸入時為 false */
+  inputIsEmpNo: boolean;
+  /** 候選人員：ambiguous＝全部同名者；mismatch＝相關人員；其餘為 [] */
+  candidates: StaffEntry[];
+}
+
+/**
+ * 人員格反查（Q2/Q8/Q9/Q10；範圍為傳入的全院 users，不排除停用／離職者）：
+ * - 職編直用（存在即成功；大小寫忽略）。
+ * - 只有姓名：唯一→代入職編；0 個→查無此人；≥2 個→姓名重複。
+ * - 姓名＋職編並存：須為同一人，否則為姓名與職編不符（mismatch）。
+ * - 空白→blank（由呼叫端決定：審查員留空、受審人員為硬錯誤）。
+ */
+export function resolvePersonCell(
+  raw: string,
+  staffById: Map<string, StaffEntry>,
+  staffByIdLower: Map<string, StaffEntry>,
+  staffByName: Map<string, StaffEntry[]>,
+): PersonResolution {
+  const none: PersonResolution = {
+    status: "blank",
+    empNo: "",
+    inputName: "",
+    inputEmpNo: "",
+    inputIsEmpNo: false,
+    candidates: [],
+  };
+  if (!raw.trim()) return none;
+  const parsed = parsePersonCell(raw);
+  if (parsed.empNo) {
+    const entry =
+      staffById.get(parsed.empNo) ??
+      staffByIdLower.get(parsed.empNo.toLowerCase());
+    if (entry) {
+      if (
+        parsed.name &&
+        normalizeStaffName(entry.name) !== parsed.name
+      ) {
+        const nameMatches = staffByName.get(parsed.name) ?? [];
+        const candidates = [entry, ...nameMatches].filter(
+          (s, i, arr) => arr.findIndex((x) => x.id === s.id) === i,
+        );
+        return {
+          status: "mismatch",
+          empNo: "",
+          inputName: parsed.name,
+          inputEmpNo: entry.id,
+          inputIsEmpNo: false,
+          candidates,
+        };
+      }
+      return {
+        status: "resolved",
+        empNo: entry.id,
+        inputName: parsed.name,
+        inputEmpNo: entry.id,
+        inputIsEmpNo: false,
+        candidates: [],
+      };
+    }
+    const nameMatches = parsed.name
+      ? (staffByName.get(parsed.name) ?? [])
+      : [];
+    return {
+      status: nameMatches.length > 0 ? "mismatch" : "not-found",
+      empNo: "",
+      inputName: parsed.name,
+      inputEmpNo: parsed.empNo,
+      inputIsEmpNo: false,
+      candidates: nameMatches,
+    };
+  }
+  if (parsed.name) {
+    const matches = staffByName.get(parsed.name) ?? [];
+    if (matches.length === 1)
+      return {
+        status: "resolved",
+        empNo: matches[0].id,
+        inputName: parsed.name,
+        inputEmpNo: matches[0].id,
+        inputIsEmpNo: false,
+        candidates: [],
+      };
+    if (matches.length === 0)
+      return {
+        status: "not-found",
+        empNo: "",
+        inputName: parsed.name,
+        inputEmpNo: "",
+        inputIsEmpNo: false,
+        candidates: [],
+      };
+    return {
+      status: "ambiguous",
+      empNo: "",
+      inputName: parsed.name,
+      inputEmpNo: "",
+      inputIsEmpNo: false,
+      candidates: matches,
+    };
+  }
+  const token = parsed.token;
+  const entry =
+    staffById.get(token) ?? staffByIdLower.get(token.toLowerCase());
+  if (entry)
+    return {
+      status: "resolved",
+      empNo: entry.id,
+      inputName: "",
+      inputEmpNo: entry.id,
+      inputIsEmpNo: true,
+      candidates: [],
+    };
+  const matches = staffByName.get(token) ?? [];
+  if (matches.length === 1)
+    return {
+      status: "resolved",
+      empNo: matches[0].id,
+      inputName: token,
+      inputEmpNo: matches[0].id,
+      inputIsEmpNo: false,
+      candidates: [],
+    };
+  if (matches.length === 0)
+    return {
+      status: "not-found",
+      empNo: "",
+      inputName: isEmpNoToken(token) ? "" : token,
+      inputEmpNo: isEmpNoToken(token) ? token.toUpperCase() : "",
+      inputIsEmpNo: isEmpNoToken(token),
+      candidates: [],
+    };
+  return {
+    status: "ambiguous",
+    empNo: "",
+    inputName: token,
+    inputEmpNo: "",
+    inputIsEmpNo: false,
+    candidates: matches,
+  };
+}
+
+/** 待處理清單一筆（Q5c/Q6d/Q7）：姓名無法反查的列，管理員補填後重匯。 */
+export interface PendingPersonItem {
+  lineNo: number;
+  /** 審查員／受審人員 */
+  field: "reviewer" | "person";
+  /** 匯入格原始值 */
+  rawValue: string;
+  reason: "not-found" | "ambiguous" | "mismatch";
+  inputName: string;
+  inputEmpNo: string;
+  candidates: StaffEntry[];
+}
+
+export function pendingFieldLabel(field: "reviewer" | "person"): string {
+  return field === "reviewer" ? "審查員" : "受審人員";
+}
+
+/** 待處理原因文字（姓名以遮罩顯示；候選職編列出供管理員辨認）。 */
+export function pendingReasonText(item: PendingPersonItem): string {
+  const who = pendingFieldLabel(item.field);
+  const namePart = item.inputName
+    ? `姓名「${maskNameForPending(item.inputName)}」`
+    : "";
+  if (item.reason === "not-found")
+    return item.inputEmpNo
+      ? `${who}查無此人：${namePart ? `${namePart}、職編「${item.inputEmpNo}」` : `職編「${item.inputEmpNo}」`}在人員檔中找不到`
+      : `${who}查無此人：${namePart}在人員檔中找不到`;
+  if (item.reason === "ambiguous")
+    return (
+      `${who}姓名重複：${namePart}對應 ${item.candidates.length} 位人員` +
+      `（${item.candidates.map((c) => c.id).join("、")}），請管理員確認職編`
+    );
+  return (
+    `${who}姓名與職編不符：職編「${item.inputEmpNo}」為` +
+    `「${maskNameForPending(item.candidates[0]?.name ?? "")}」` +
+    (item.inputName
+      ? `，與匯入姓名「${maskNameForPending(item.inputName)}」不符`
+      : "")
+  );
+}
+
+/** 姓名遮罩（與 lib/mask 的 maskName 同規則；import.ts 零依賴，不跨檔引用）。 */
+export function maskNameForPending(name: string): string {
+  if (!name) return name;
+  const chars = [...name];
+  if (chars.length <= 1) return name;
+  if (chars.length === 2) return `${chars[0]}O`;
+  return `${chars[0]}${"O".repeat(chars.length - 2)}${chars[chars.length - 1]}`;
 }
 
 /**
@@ -980,11 +1283,17 @@ export function parseResultSheet(
  * 結果匯入驗證（v1.21.0，v1.40.4 補 Google 表單對應，v1.43.0 備註改彙整）：
  * - 檔案級預檢：全部列指標代號須等於所選指標 code；題數（結果欄數）須等於
  *   該指標題目數（備註欄不計入）；任一不符即整檔中止（fileErrors 非空）。
- * - 逐列：受審單位須存在、審查月份須合法、審查員職編須存在（未填留空）、
- *   各題答案須為 是／否／不適用（「正確」＝是、「不正確」＝否；未填＝未答）；
- *   任一不符該列跳過。驗證通過的列，values.answers 已正規化為 是／否／不適用，
- *   values.notes 為已彙整的備註（僅最後一題有值，其餘為 ""）。
+ * - 逐列：受審單位須存在、審查月份須合法、審查員／受審人員欄可填職編
+ *   或姓名（v1.88.46：姓名反查職編，唯一成功代入；查無／重複／姓名與
+ *   職編不符進待處理清單，該列不匯入）、各題答案須為 是／否／不適用
+ *   （「正確」＝是、「不正確」＝否；未填＝未答）；任一不符該列跳過。
+ *   驗證通過的列，values.answers 已正規化為 是／否／不適用，
+ *   values.notes 為已彙整的備註（僅最後一題有值，其餘為 ""），
+ *   values.reviewDate 為匯入的完整日期（只有年月時為當月 1 日）。
  *   v1.48.0：指標有審核項目時，該欄未填或不在清單內皆為硬錯誤。
+ * - 職編直填的舊行為保留：審查員職編不存在＝硬錯誤；受審人員職編
+ *   不存在＝軟錯誤（可逐列勾選仍要匯入）。只有「姓名輸入」反查失敗
+ *   才進待處理清單。
  */
 export function validateResultSheet(
   data: ResultImportRowInput[],
@@ -998,8 +1307,28 @@ export function validateResultSheet(
     auditItems: string[];
     /** 檔案是否有審核項目欄（v1.48.0，parseResultSheet 回傳；題數訊息用） */
     hasAuditItemColumn: boolean;
+    /** 人員清單（v1.88.46，選填）：提供且 staffLoaded 時啟用姓名反查；
+     * 未提供時沿用舊版 staffHas 職編檢查 */
+    staffList?: StaffEntry[];
   },
 ): { fileErrors: string[]; rows: ResultImportRowResult[] } {
+  // v1.88.46：姓名反查索引（每檔建一次）；未提供 staffList 時不啟用。
+  const canResolve = ctx.staffLoaded && Array.isArray(ctx.staffList);
+  const staffById = new Map<string, StaffEntry>();
+  const staffByIdLower = new Map<string, StaffEntry>();
+  let staffByName = new Map<string, StaffEntry[]>();
+  if (canResolve) {
+    for (const s of ctx.staffList!) {
+      staffById.set(s.id, s);
+      staffByIdLower.set(s.id.toLowerCase(), s);
+    }
+    staffByName = buildStaffNameIndex(ctx.staffList!);
+  }
+  /** 姓名反查失敗是否進待處理（只有姓名輸入失敗才進；職編直填失敗沿用舊行為）。 */
+  const isNameFailure = (res: PersonResolution): boolean =>
+    res.status !== "resolved" &&
+    res.status !== "blank" &&
+    !res.inputIsEmpNo;
   const fileErrors: string[] = [];
   const badCode = data.filter((r) => r.code.trim() !== ctx.code);
   if (badCode.length > 0) {
@@ -1025,6 +1354,7 @@ export function validateResultSheet(
         ok: false,
         errors: fileErrors,
         softErrors: [],
+        pending: [],
         unitCode: r.unitCode.trim(),
         monthRaw: r.monthRaw,
         reviewerId: r.reviewerId.trim(),
@@ -1036,19 +1366,47 @@ export function validateResultSheet(
   const rows = data.map((r) => {
     const errors: string[] = [];
     const softErrors: string[] = [];
+    const pending: PendingPersonItem[] = [];
     const unitCode = r.unitCode.trim();
     if (!unitCode) errors.push("受審單位未填");
     else if (!ctx.unitHas(unitCode)) errors.push(`受審單位 ${unitCode} 不存在`);
-    const ym = parseReviewMonth(r.monthRaw);
+    const ymd = parseReviewDate(r.monthRaw);
+    const ym = ymd ? { year: ymd.year, month: ymd.month } : null;
     if (!ym)
       errors.push(
-        `審查月份「${r.monthRaw || "（空白）"}」格式須為 YYYY-MM 或 YYYY/MM/DD（如 2026/9/5，月、日不用補 0）`,
+        `審查月份「${r.monthRaw || "（空白）"}」格式須為 YYYY-MM 或 YYYY/MM/DD（如 2026/10/11，月、日不用補 0；亦支援 YYYY.MM.DD、Excel 日期序號）`,
       );
-    // v1.47.0：審查員職編有填且不在人員檔＝硬錯誤；人員檔未載入時改軟
-    // 錯誤（不直接放行、也不擋死），由匯入者決定。
-    const reviewerId = r.reviewerId.trim();
-    if (reviewerId) {
-      if (ctx.staffLoaded) {
+    // v1.88.46：審查員欄可填職編或姓名。姓名反查成功代入職編；
+    // 姓名反查失敗（查無／重複／姓名與職編不符）進待處理清單，該列不匯入。
+    // 職編直填不存在仍為硬錯誤（舊行為）；人員檔未載入時改軟錯誤。
+    const reviewerRaw = r.reviewerId.trim();
+    let reviewerId = reviewerRaw;
+    if (reviewerRaw) {
+      if (canResolve) {
+        const res = resolvePersonCell(
+          reviewerRaw,
+          staffById,
+          staffByIdLower,
+          staffByName,
+        );
+        if (res.status === "resolved") {
+          reviewerId = res.empNo;
+        } else if (isNameFailure(res)) {
+          const item: PendingPersonItem = {
+            lineNo: r.lineNo,
+            field: "reviewer",
+            rawValue: reviewerRaw,
+            reason: res.status as "not-found" | "ambiguous" | "mismatch",
+            inputName: res.inputName,
+            inputEmpNo: res.inputEmpNo,
+            candidates: res.candidates,
+          };
+          pending.push(item);
+          errors.push(pendingReasonText(item));
+        } else if (!ctx.staffHas(reviewerId)) {
+          errors.push(`審查員職編 ${reviewerId} 不存在`);
+        }
+      } else if (ctx.staffLoaded) {
         if (!ctx.staffHas(reviewerId))
           errors.push(`審查員職編 ${reviewerId} 不存在`);
       } else {
@@ -1058,9 +1416,36 @@ export function validateResultSheet(
     // v1.47.0：受審人職編空白＝硬錯誤；有填但不在人員檔＝軟錯誤
     // （非建檔人員可由匯入者逐列決定是否仍要匯入）；人員檔未載入時同為
     // 軟錯誤，不直接放行。
-    const personEmpNo = r.personEmpNo.trim();
-    if (!personEmpNo) {
+    // v1.88.46：受審人員欄亦可填姓名，同審查員規則反查；姓名反查失敗
+    // 進待處理清單（該列不匯入）；職編直填不存在仍為軟錯誤。
+    const personRaw = r.personEmpNo.trim();
+    let personEmpNo = personRaw;
+    if (!personRaw) {
       errors.push("受審人員職編未填");
+    } else if (canResolve) {
+      const res = resolvePersonCell(
+        personRaw,
+        staffById,
+        staffByIdLower,
+        staffByName,
+      );
+      if (res.status === "resolved") {
+        personEmpNo = res.empNo;
+      } else if (isNameFailure(res)) {
+        const item: PendingPersonItem = {
+          lineNo: r.lineNo,
+          field: "person",
+          rawValue: personRaw,
+          reason: res.status as "not-found" | "ambiguous" | "mismatch",
+          inputName: res.inputName,
+          inputEmpNo: res.inputEmpNo,
+          candidates: res.candidates,
+        };
+        pending.push(item);
+        errors.push(pendingReasonText(item));
+      } else if (!ctx.staffHas(personEmpNo)) {
+        softErrors.push(`受審人員職編 ${personEmpNo} 不在人員檔（非建檔人員）`);
+      }
     } else if (ctx.staffLoaded) {
       if (!ctx.staffHas(personEmpNo))
         softErrors.push(`受審人員職編 ${personEmpNo} 不在人員檔（非建檔人員）`);
@@ -1095,12 +1480,13 @@ export function validateResultSheet(
       errors.push(
         `已填答案 ${filledCount} 題，與題數 ${ctx.questionCount} 題不符（空白答案不計入，未作答請填「不適用」）`,
       );
-    if (errors.length > 0 || !ym)
+    if (errors.length > 0 || !ym || !ymd)
       return {
         lineNo: r.lineNo,
         ok: false,
         errors,
         softErrors,
+        pending,
         unitCode,
         monthRaw: r.monthRaw,
         reviewerId,
@@ -1113,6 +1499,7 @@ export function validateResultSheet(
       ok: true,
       errors: [],
       softErrors,
+      pending,
       unitCode,
       monthRaw: r.monthRaw,
       reviewerId,
@@ -1123,8 +1510,9 @@ export function validateResultSheet(
         unitCode,
         year: ym.year,
         month: ym.month,
+        reviewDate: reviewDateString(ymd),
         reviewerId,
-        personEmpNo: r.personEmpNo.trim(),
+        personEmpNo,
         bedNo: r.bedNo.trim(),
         auditItem: auditList.length > 0 ? auditItem : "",
         answers: normalizedAnswers.map((a) => a ?? ""),
@@ -1141,6 +1529,8 @@ export function validateResultSheet(
  * 各有「{題目}備註」欄、或無備註欄）仍可匯入，見 parseResultSheet。
  * v1.48.0：指標有設 auditItems 時，床號之後（第 7 欄）多一欄「審核項目」，
  * 範例值取清單第一項；無審核項目的指標範本完全不變。
+ * v1.88.46：範例月份改完整日期 2026/10/11（審查日以此寫入）；
+ * 審查員／受審人員欄名改「（職編或姓名）」。
  */
 export function resultTemplateRows(
   code: string,
@@ -1159,7 +1549,7 @@ export function resultTemplateRows(
     [
       code,
       "9A",
-      "2026-11",
+      "2026/10/11",
       "A12345",
       "B67890",
       "9A-01",

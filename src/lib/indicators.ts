@@ -15,6 +15,16 @@ export const TEN_STEP_TITLES = [
 
 export type OptionSet = "yes-no-na" | "yes-no";
 
+/** 審核表模板版本（2026-11-22 新模板）：2。舊文件無此欄位＝舊模板。 */
+export const AUDIT_FORM_VERSION = 2;
+
+/** 受審者含非護理師時的預設選項（「其他」選取後再手動輸入類別） */
+export const DEFAULT_NON_NURSE_REVIEWEE_OPTIONS: string[] = [
+  "家屬",
+  "清潔人員",
+  "其他",
+];
+
 /** 選項集顯示名稱（審核表題目編輯用下拉） */
 export const OPTION_SET_LABELS: Record<OptionSet, string> = {
   "yes-no": "是／否",
@@ -645,4 +655,131 @@ export function mergeQuestionGroups(
     }
   }
   return list.sort((a, b) => a.order - b.order);
+}
+
+/* ================= 新模板設定（2026-11-22） ================= */
+
+/** 是否為新模板文件：存檔時一律寫入 auditFormVersion: 2；舊文件無此欄位。 */
+export function isNewAuditFormTemplate(
+  data: Record<string, unknown> | null | undefined,
+): boolean {
+  return data?.auditFormVersion === AUDIT_FORM_VERSION;
+}
+
+/** 審核表編輯值（單筆表單＋批次新增共用；新模板欄位見下方註記） */
+export interface AuditFormValue {
+  questions: AuditQuestion[];
+  auditItems: string[];
+  questionGroups: QuestionGroup[];
+  useQuestionGroups: boolean;
+  groupScoring: boolean;
+  requireBedNo: boolean;
+  requireReviewee: boolean;
+  /** 審查項目開關（新模板）：開時審查第二題為「審查項目」 */
+  useAuditItem: boolean;
+  /** 審查項目題目名稱（例如「引流管種類」；分類用） */
+  auditItemTitle: string;
+  /** 受審者含非護理師開關（新模板） */
+  includeNonNurseReviewee: boolean;
+  /** 非護理師受審者類別選項（手動輸入；預設家屬／清潔人員／其他） */
+  nonNurseRevieweeOptions: string[];
+  /** 顯示是否可進行審查開關（新模板）：開時審核表第一題為該題 */
+  showReviewable: boolean;
+}
+
+export function emptyAuditFormValue(): AuditFormValue {
+  return {
+    questions: [],
+    auditItems: [],
+    questionGroups: [],
+    useQuestionGroups: false,
+    groupScoring: false,
+    requireBedNo: false,
+    requireReviewee: false,
+    useAuditItem: false,
+    auditItemTitle: "",
+    includeNonNurseReviewee: false,
+    nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+    showReviewable: false,
+  };
+}
+
+/**
+ * 新模板重置（2026-11-22）：舊模板文件第一次以新模板讀取時，5 個開關
+ * 全部關、並連資料一起清掉：分組、分組歸屬、審查項目清單皆清，題目回
+ * 未分組。只清模板資料，不清已送出的審查紀錄；重置在讀取時正規化、
+ * 存檔時才寫回，未存檔不動 Firestore。
+ */
+export function resetAuditFormValue(form: AuditFormValue): AuditFormValue {
+  return {
+    ...form,
+    questions: form.questions.map((q) => ({
+      ...q,
+      groupId: null,
+      groupName: "",
+    })),
+    auditItems: [],
+    questionGroups: [],
+    useQuestionGroups: false,
+    groupScoring: false,
+    requireBedNo: false,
+    requireReviewee: false,
+    useAuditItem: false,
+    auditItemTitle: "",
+    includeNonNurseReviewee: false,
+    nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+    showReviewable: false,
+  };
+}
+
+/**
+ * 由指標文件正規化審核表編輯值（單筆編輯／批次匯入／審查執行共用）：
+ * 題目與分組沿用 normalizeQuestions／mergeQuestionGroups（分組表沒有的
+ * groupId 視為未分組，避免題目消失）；舊模板文件（無 auditFormVersion: 2）
+ * 再套用重置（開關全關、連資料一起清掉）。
+ */
+export function normalizeAuditFormValue(
+  data: Record<string, unknown>,
+): AuditFormValue {
+  const normalized = normalizeQuestions(data.questions);
+  const questionGroups = mergeQuestionGroups(
+    data.questionGroups,
+    normalized.groups,
+  );
+  const groupIds = new Set(questionGroups.map((group) => group.id));
+  const questions = normalized.questions.map((question) => {
+    const validGroup =
+      question.groupId && groupIds.has(question.groupId);
+    return {
+      ...question,
+      groupId: validGroup ? question.groupId : null,
+      groupName: validGroup
+        ? (questionGroups.find((group) => group.id === question.groupId)
+            ?.name ?? "")
+        : "",
+    };
+  });
+  const value: AuditFormValue = {
+    questions,
+    auditItems: Array.isArray(data.auditItems)
+      ? data.auditItems.map(String).filter(Boolean)
+      : [],
+    questionGroups,
+    useQuestionGroups:
+      typeof data.useQuestionGroups === "boolean"
+        ? data.useQuestionGroups
+        : normalized.useGroups,
+    groupScoring: data.groupScoring === true,
+    requireBedNo: data.requireBedNo === true,
+    requireReviewee: data.requireReviewee === true,
+    useAuditItem: data.useAuditItem === true,
+    auditItemTitle:
+      typeof data.auditItemTitle === "string" ? data.auditItemTitle : "",
+    includeNonNurseReviewee: data.includeNonNurseReviewee === true,
+    nonNurseRevieweeOptions: Array.isArray(data.nonNurseRevieweeOptions)
+      ? data.nonNurseRevieweeOptions.map(String).filter(Boolean)
+      : [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
+    showReviewable: data.showReviewable === true,
+  };
+  return isNewAuditFormTemplate(data) ? value : resetAuditFormValue(value);
 }

@@ -41,6 +41,12 @@ export interface ReviewAutosaveData {
   personName: string;
   bedNo: string;
   selectedAuditItem: string;
+  /** 是否可進行審查（新模板）：""＝未答、"yes"＝可審、"no"＝否／無病人使用 */
+  reviewable?: "" | "yes" | "no";
+  /** 受審者類別（新模板「受審者含非護理師」開啟時）：護理師／家屬／清潔人員／其他 */
+  personType?: string;
+  /** 受審者類別為「其他」時手動輸入的類別文字 */
+  personTypeOther?: string;
   /** questionId → 選中的選項 index。 */
   answers: Record<string, number>;
   /** questionId → 備註。 */
@@ -75,6 +81,12 @@ export function hasReviewAutosaveContent(
   personEmpNo: string,
   bedNo: string,
   selectedAuditItem: string,
+  extra?: {
+    reviewable?: "" | "yes" | "no";
+    personName?: string;
+    personType?: string;
+    personTypeOther?: string;
+  },
 ): boolean {
   if (Object.keys(answers).length > 0) return true;
   if (Object.values(notes).some((note) => note.trim() !== "")) return true;
@@ -82,6 +94,10 @@ export function hasReviewAutosaveContent(
   if (personEmpNo.trim() !== "") return true;
   if (bedNo.trim() !== "") return true;
   if (selectedAuditItem.trim() !== "") return true;
+  if (extra?.reviewable) return true;
+  if ((extra?.personName ?? "").trim() !== "") return true;
+  if ((extra?.personType ?? "").trim() !== "") return true;
+  if ((extra?.personTypeOther ?? "").trim() !== "") return true;
   return false;
 }
 

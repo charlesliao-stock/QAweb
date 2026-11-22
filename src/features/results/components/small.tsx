@@ -128,6 +128,7 @@ export function ResultMonthPicker({
  * v1.88.17 曾改為另一文案，v1.88.18 改回 —）。
  */
 export function RateCellBody({ cell, extra, capa }: { cell: PassRate; extra?: boolean; capa?: CapaCase }) {
+  if (cell.notCounted) return <>不列計</>;
   if (cell.rate == null) return <>—</>;
   const pct = Number.isInteger(cell.rate) ? String(cell.rate) : cell.rate.toFixed(1);
   return (

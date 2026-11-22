@@ -190,7 +190,7 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                             </span>
                           )}
                           <strong>
-                            {formatPassRate({ pass: row.yes, total: row.valid, rate: row.rate })}
+                            {formatPassRate({ pass: row.yes, total: row.valid, rate: row.rate, notCounted: row.notCounted })}
                           </strong>
                         </div>
                       );

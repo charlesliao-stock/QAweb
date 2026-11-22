@@ -61,6 +61,11 @@ export interface AnalysisRecord {
   personName: string;
   /** 病人床號（v1.40.2 L2 表頭下行；指標未要求床號或舊紀錄可能缺值） */
   bedNo?: string;
+  /**
+   * 是否可進行審查（新模板 2026-11-22）：false＝「否／無病人使用」，
+   * 該筆算已審查件數、不計入分組或總分；缺值＝可審（舊紀錄相容）。
+   */
+  reviewable?: boolean;
 }
 
 export interface PassRate {
@@ -68,10 +73,16 @@ export interface PassRate {
   total: number;
   /** ％（一位小數）；無資料回 null */
   rate: number | null;
+  /**
+   * 全部皆為「否／無病人使用」：有審查件數但不列入計分，顯示「不列計」
+   * 而非「無資料」。
+   */
+  notCounted?: boolean;
 }
 
-/** 格格式：75%(3/4)；無資料回 —；space=true 時為 75% (3/4) */
+/** 格格式：75%(3/4)；無資料回 —；全部不列計回「不列計」；space=true 時為 75% (3/4) */
 export function formatPassRate(pr: PassRate, space = false): string {
+  if (pr.notCounted) return "不列計";
   if (pr.rate == null) return "—";
   const r =
     Number.isInteger(pr.rate) ? String(pr.rate) : pr.rate.toFixed(1);
@@ -88,6 +99,21 @@ export function isPassing(rate: number | null, threshold: number): boolean {
 }
 
 /**
+ * 可計分紀錄（新模板 2026-11-22）：reviewable !== false。
+ * 「否／無病人使用」的紀錄算已審查件數，但不計入分組或總分；
+ * 缺值＝舊紀錄，視為可審。
+ */
+export function isScoredRecord(record: { reviewable?: boolean }): boolean {
+  return record.reviewable !== false;
+}
+
+export function scoredRecords<T extends { reviewable?: boolean }>(
+  records: T[],
+): T[] {
+  return records.filter(isScoredRecord);
+}
+
+/**
  * 低於閾值時回傳 " below"（紅字樣式），否則空字串；閾值未設定（<=0）／缺值不標。
  * v1.88.14：OptionDetailTable 得分率格判紅用（得分率是題目層級聚合
  * 是／（是＋否），指標閾值原本是單筆紀錄 rate 的達標線，此處是借用同一數字）。
@@ -99,13 +125,16 @@ export function belowClass(
   return rate != null && threshold != null && threshold > 0 && rate < threshold ? " below" : "";
 }
 
-/** 合併人次率：達閾值總人次／總審查人次 */
+/** 合併人次率：達閾值總人次／總審查人次（「否／無病人使用」不計入分母） */
 export function passRateOf(
   records: AnalysisRecord[],
   threshold: number,
 ): PassRate {
-  const total = records.length;
-  const pass = records.filter((r) =>
+  const scored = scoredRecords(records);
+  if (records.length > 0 && scored.length === 0)
+    return { pass: 0, total: 0, rate: null, notCounted: true };
+  const total = scored.length;
+  const pass = scored.filter((r) =>
     isPassing(r.rate, typeof r.thresholdAtSchedule === "number" ? r.thresholdAtSchedule : threshold),
   ).length;
   return {
@@ -161,14 +190,18 @@ function groupByUnit(
 /**
  * 單位率＝達閾值單位數／總審查單位數（單一期間欄內）。
  * 一個單位達閾值＝該單位內達閾值人次／總受審人次 ≥ 指標閾值。
+ * 「否／無病人使用」的紀錄不計入；該欄全部皆為「否」時回不列計。
  */
 export function unitPassRate(
   records: AnalysisRecord[],
   threshold: number,
 ): PassRate {
+  const scored = scoredRecords(records);
+  if (records.length > 0 && scored.length === 0)
+    return { pass: 0, total: 0, rate: null, notCounted: true };
   let pass = 0;
   let total = 0;
-  for (const rs of groupByUnit(records).values()) {
+  for (const rs of groupByUnit(scored).values()) {
     const pr = passRateOf(rs, threshold);
     total += 1;
     if (isUnitPassing(pr.rate, threshold)) pass += 1;
@@ -196,10 +229,14 @@ export function unitPeriodPassRate(
     pass += r.pass;
     total += r.total;
   }
+  const scored = scoredRecords(records);
   return {
     pass,
     total,
     rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(records.length > 0 && scored.length === 0
+      ? { notCounted: true as const }
+      : {}),
   };
 }
 
@@ -212,6 +249,8 @@ export interface ScoringBreakdownRow {
   valid: number;
   rate: number | null;
   isTotal: boolean;
+  /** 全部皆為「否／無病人使用」：該列不列計 */
+  notCounted?: boolean;
 }
 
 /** 分組／逐題的題組定義：有分組按 groupId 分組（未分組題目併為一列），無分組逐題一列。 */
@@ -257,7 +296,10 @@ export function personScoringBreakdownRows(
   questions: AuditQuestion[],
   threshold: number,
 ): ScoringBreakdownRow[] {
-  const total = passRateOf(records, threshold);
+  // 新模板 2026-11-22：總分與各分組同時各自計分、達閾值（兩者並存）；
+  // 「否／無病人使用」的紀錄不計入任何一列的分母；全部皆為「否」時總列不列計。
+  const scored = scoredRecords(records);
+  const total = passRateOf(scored, threshold);
   const result: ScoringBreakdownRow[] = [{
     key: "indicator-total",
     label: "",
@@ -265,6 +307,9 @@ export function personScoringBreakdownRows(
     valid: total.total,
     rate: total.rate,
     isTotal: true,
+    ...(records.length > 0 && scored.length === 0
+      ? { notCounted: true as const }
+      : {}),
   }];
   const thresholdOf = (record: AnalysisRecord): number =>
     typeof record.thresholdAtSchedule === "number" ? record.thresholdAtSchedule : threshold;
@@ -294,41 +339,41 @@ export function personScoringBreakdownRows(
   for (const section of scoringSections(questions)) {
     let pass = 0;
     if (hasGroups) {
-      for (const record of records) {
+      for (const record of scored) {
         const { yes, no } = sectionCounts(record, section.ids);
         const rate = yes + no > 0 ? round1((yes / (yes + no)) * 100) : null;
         if (isPassing(rate, thresholdOf(record))) pass += 1;
       }
     } else {
       // 無分組逐題列：該題答「是」的人次／總人次。
-      for (const record of records) {
+      for (const record of scored) {
         const hit = record.answers.some((answer) =>
           section.ids.has(answer.questionId) && !answer.excluded && answer.optionLabel === "是",
         );
         if (hit) pass += 1;
       }
     }
-    pushRow(section.key, section.label, pass, records.length);
+    pushRow(section.key, section.label, pass, scored.length);
   }
   if (hasGroups) {
     const historicalIds = new Set<string>();
-    for (const record of records) {
+    for (const record of scored) {
       for (const answer of record.answers) {
         if (!knownIds.has(answer.questionId)) historicalIds.add(answer.questionId);
       }
     }
     if (historicalIds.size > 0) {
       let pass = 0;
-      for (const record of records) {
+      for (const record of scored) {
         const { yes, no } = sectionCounts(record, historicalIds);
         const rate = yes + no > 0 ? round1((yes / (yes + no)) * 100) : null;
         if (isPassing(rate, thresholdOf(record))) pass += 1;
       }
-      pushRow("historical-questions", "其他／歷史題目", pass, records.length);
+      pushRow("historical-questions", "其他／歷史題目", pass, scored.length);
     }
   } else {
     const historical = new Map<string, { label: string; ids: Set<string> }>();
-    for (const record of records) {
+    for (const record of scored) {
       for (const answer of record.answers) {
         if (knownIds.has(answer.questionId)) continue;
         const key = `${answer.questionId}\u0000${answer.itemText}`;
@@ -342,13 +387,13 @@ export function personScoringBreakdownRows(
     }
     for (const [key, entry] of historical) {
       let pass = 0;
-      for (const record of records) {
+      for (const record of scored) {
         const hit = record.answers.some((answer) =>
           entry.ids.has(answer.questionId) && !answer.excluded && answer.optionLabel === "是",
         );
         if (hit) pass += 1;
       }
-      pushRow(`historical-${key}`, `歷史題目：${entry.label}`, pass, records.length);
+      pushRow(`historical-${key}`, `歷史題目：${entry.label}`, pass, scored.length);
     }
   }
   return result;
@@ -372,7 +417,9 @@ export function unitScoringBreakdownRows(
   columns: { months: { year: number; month: number }[] }[],
   threshold: number,
 ): ScoringBreakdownRow[] {
-  const total = unitPeriodPassRate(records, columns, threshold);
+  // 新模板 2026-11-22：總分與各分組同時各自計分；「否／無病人使用」不計入分母。
+  const scored = scoredRecords(records);
+  const total = unitPeriodPassRate(scored, columns, threshold);
   const sections = scoringSections(questions);
   const result: ScoringBreakdownRow[] = [{
     key: "indicator-total",
@@ -381,6 +428,9 @@ export function unitScoringBreakdownRows(
     valid: total.total,
     rate: total.rate,
     isTotal: true,
+    ...(records.length > 0 && scored.length === 0
+      ? { notCounted: true as const }
+      : {}),
   }];
   const thresholdOf = (record: AnalysisRecord): number =>
     typeof record.thresholdAtSchedule === "number" ? record.thresholdAtSchedule : threshold;
@@ -400,7 +450,7 @@ export function unitScoringBreakdownRows(
   );
   for (const column of columns) {
     const byUnit = new Map<string, AnalysisRecord[]>();
-    for (const record of recordsInMonths(records, column.months)) {
+    for (const record of recordsInMonths(scored, column.months)) {
       const unitRecords = byUnit.get(record.unitId) ?? [];
       unitRecords.push(record);
       byUnit.set(record.unitId, unitRecords);
@@ -639,9 +689,12 @@ export function sectionPassRateOf(
   kind: "group" | "question",
   threshold: number,
 ): PassRate {
+  const scored = scoredRecords(records);
+  if (records.length > 0 && scored.length === 0)
+    return { pass: 0, total: 0, rate: null, notCounted: true };
   const idSet = new Set(ids);
   let pass = 0;
-  for (const record of records) {
+  for (const record of scored) {
     const th =
       typeof record.thresholdAtSchedule === "number"
         ? record.thresholdAtSchedule
@@ -659,8 +712,8 @@ export function sectionPassRateOf(
   }
   return {
     pass,
-    total: records.length,
-    rate: records.length > 0 ? round1((pass / records.length) * 100) : null,
+    total: scored.length,
+    rate: scored.length > 0 ? round1((pass / scored.length) * 100) : null,
   };
 }
 
@@ -673,9 +726,12 @@ export function sectionUnitPassRateOf(
   ids: string[],
   threshold: number,
 ): PassRate {
+  const scored = scoredRecords(records);
+  if (records.length > 0 && scored.length === 0)
+    return { pass: 0, total: 0, rate: null, notCounted: true };
   const idSet = new Set(ids);
   let pass = 0;
-  for (const record of records) {
+  for (const record of scored) {
     const { yes, no } = sectionCountsOf(record, idSet);
     if (yes + no === 0) {
       pass += 1;
@@ -687,8 +743,8 @@ export function sectionUnitPassRateOf(
   }
   return {
     pass,
-    total: records.length,
-    rate: records.length > 0 ? round1((pass / records.length) * 100) : null,
+    total: scored.length,
+    rate: scored.length > 0 ? round1((pass / scored.length) * 100) : null,
   };
 }
 

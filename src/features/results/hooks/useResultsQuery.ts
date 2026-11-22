@@ -390,6 +390,8 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
                 personEmpNo: String(v.reviewedPersonEmpNo ?? ""),
                 personName: String(v.reviewedPersonName ?? ""),
                 bedNo: typeof v.bedNo === "string" ? v.bedNo : "",
+                // 新模板 2026-11-22：缺值＝舊紀錄，視為可審
+                reviewable: v.reviewable !== false,
               });
             });
             setCachedYear("reviewRecords", y, cacheScope, docs, indFilter);

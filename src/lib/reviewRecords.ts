@@ -41,6 +41,18 @@ export interface ReviewRecord {
   reviewedPersonEmpNo: string;
   /** 受審人員姓名（v1.15.0 新增，快照） */
   reviewedPersonName: string;
+  /**
+   * 是否可進行審查（新模板 2026-11-22）：false＝「否／無病人使用」，
+   * 該筆算已審查件數、不計入分組或總分；缺值＝可審（舊紀錄相容）。
+   */
+  reviewable?: boolean;
+  /**
+   * 受審者類別（新模板「受審者含非護理師」開啟時）：護理師／家屬／
+   * 清潔人員／其他；缺值＝舊紀錄（護理師職編制）。
+   */
+  reviewedPersonType?: string;
+  /** 受審者類別為「其他」時手動輸入的類別文字 */
+  reviewedPersonTypeOther?: string;
   /** 病人床號（v1.15.0 新增；僅指標 requireBedNo 時必填） */
   bedNo: string;
   /** 指標設定的審核項目（單選） */
@@ -53,6 +65,19 @@ export interface ReviewRecord {
   submittedAt: unknown;
   /** 送出者職編 */
   submittedBy: string;
+}
+
+/**
+ * 受審者類別顯示文字（新模板）：「其他」且有手動輸入時顯示輸入的類別，
+ * 否則顯示類別本身；缺值回 ""（舊紀錄不顯示）。
+ */
+export function reviewedPersonTypeLabel(
+  type?: string,
+  other?: string,
+): string {
+  if (!type) return "";
+  if (type === "其他" && (other ?? "").trim() !== "") return (other ?? "").trim();
+  return type;
 }
 
 /**

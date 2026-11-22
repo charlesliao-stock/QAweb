@@ -696,10 +696,10 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     if (hcs) {
       if (mode === "unit") {
         const ur = unitPassRateFromCells(hcs, th);
-        return { ...ur, title: ur.rate == null ? "無資料" : `達閾值 ${ur.pass}／${ur.total} 單位` };
+        return { ...ur, title: ur.notCounted ? "不列計" : ur.rate == null ? "無資料" : `達閾值 ${ur.pass}／${ur.total} 單位` };
       }
       const pr = passRateFromCells(hcs);
-      return { ...pr, title: pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次` };
+      return { ...pr, title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次` };
     }
     // A3：查表取該指標該期間欄（可再限單位）的紀錄，不再全量 filter。
     const recs = recordsForIndex(recordIndex, indicatorId, col.months, unitId);
@@ -708,15 +708,17 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
       return {
         ...ur,
         title:
-          ur.rate == null
-            ? "無資料"
-            : `達閾值 ${ur.pass}／${ur.total} 單位`,
+          ur.notCounted
+            ? "不列計"
+            : ur.rate == null
+              ? "無資料"
+              : `達閾值 ${ur.pass}／${ur.total} 單位`,
       };
     }
     const pr = passRateOf(recs, th);
     return {
       ...pr,
-      title: pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次`,
+      title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次`,
     };
   }
 
@@ -750,6 +752,7 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
           pass: row.yes,
           total: row.valid,
           rate: row.rate,
+          notCounted: row.notCounted,
         };
         details.set(row.key, current);
       }

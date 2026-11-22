@@ -487,7 +487,7 @@ export function DrillModal({
                                   tabIndex={clickable ? 0 : undefined}
                                   onKeyDown={clickable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } : undefined}
                                 >
-                                  {cell.total === 0 ? "—" : <RateCellBody cell={cell} extra={tempReviewOf?.([m], person.unitId) ?? false} />}
+                                  {cell.total === 0 ? (cell.notCounted ? "不列計" : "—") : <RateCellBody cell={cell} extra={tempReviewOf?.([m], person.unitId) ?? false} />}
                                 </td>
                               );
                             })}
@@ -598,7 +598,7 @@ export function DrillModal({
                               tabIndex={hClickable ? 0 : undefined}
                               onKeyDown={hClickable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } : undefined}
                             >
-                              {hp.total === 0 ? "—" : <RateCellBody cell={hCell} extra={tempReviewOf?.([{ year: month.year, month: month.month }], unitId) ?? false} />}
+                              {hp.total === 0 ? (hp.notCounted ? "不列計" : "—") : <RateCellBody cell={hCell} extra={tempReviewOf?.([{ year: month.year, month: month.month }], unitId) ?? false} />}
                             </td>
                           );
                         })}
