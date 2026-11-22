@@ -109,7 +109,7 @@ export function splitOwners(raw: string): string[] {
     .filter((s) => s !== "");
 }
 
-/** 選項文字正規化：全形斜線→半形；「是/否」「正確／不正確」兩種寫法都認。 */
+/** 選項文字正規化：全形斜線→半形；「是/否」「正確/不正確」兩種寫法都認。 */
 export function parseOptionSetLabel(raw: string): OptionSet | null {
   const t = raw.trim().replace(/／/g, "/").replace(/\s+/g, "");
   if (t === "是/否" || t === "正確/不正確") return "yes-no";
@@ -117,9 +117,9 @@ export function parseOptionSetLabel(raw: string): OptionSet | null {
   return null;
 }
 
-/** 選項集→匯入／匯出用的「正確／不正確」文字。 */
+/** 選項集→匯入／匯出用的「正確/不正確」文字。 */
 export function optionSetToCorrectLabel(set: OptionSet): string {
-  return set === "yes-no" ? "正確／不正確" : "正確／不正確／不適用";
+  return set === "yes-no" ? "正確/不正確" : "正確/不正確/不適用";
 }
 
 /** 多值欄位：以全形／半形分號、頓號、逗號分隔。 */
@@ -412,7 +412,7 @@ export function validateAuditRows(
     if (!r.itemText.trim()) errors.push("題目未填");
     const optionSet = parseOptionSetLabel(r.optionSetRaw);
     if (!optionSet)
-      errors.push("選項須填「正確／不正確」或「正確／不正確／不適用」");
+      errors.push("選項須填「正確/不正確」或「正確/不正確/不適用」");
     if (errors.length > 0 || !optionSet)
       return { lineNo: r.lineNo, ok: false, errors, values: null };
     return {
@@ -467,7 +467,7 @@ export function auditTemplateRows(): string[][] {
       "QI-001",
       "執行前",
       "接觸病人前執行手部衛生",
-      "正確／不正確／不適用",
+      "正確/不正確/不適用",
       "查核接觸病人前是否執行手部衛生",
       "",
     ],
@@ -487,7 +487,7 @@ export interface SingleAuditQuestionInput {
 
 /**
  * 審查題目工作表（單一匯入與批次 4 表共用）：無組別／編號欄，分組留白＝未分組。
- * 選項認「正確／不正確」「正確／不正確／不適用」與舊的「是／否」兩組寫法。
+ * 選項認「正確/不正確」「正確/不正確/不適用」與舊的「是／否」兩組寫法。
  */
 export function parseSingleAuditQuestionsSheet(rows: string[][]): {
   headerErrors: string[];
@@ -524,7 +524,7 @@ export function parseSingleAuditQuestionsSheet(rows: string[][]): {
     const optionSet = parseOptionSetLabel(get("選項"));
     if (!itemText) errors.push(`第 ${i + 1} 列：題目未填`);
     if (!optionSet)
-      errors.push(`第 ${i + 1} 列：選項須填「正確／不正確」或「正確／不正確／不適用」`);
+      errors.push(`第 ${i + 1} 列：選項須填「正確/不正確」或「正確/不正確/不適用」`);
     if (!itemText || !optionSet) continue;
     data.push({
       lineNo: i + 1,
@@ -651,7 +651,7 @@ export function singleAuditQuestionsTemplateRows(): string[][] {
     [
       "置放前評估",
       "確認引流管固定位置正確，無扭曲、受壓",
-      "正確／不正確／不適用",
+      "正確/不正確/不適用",
       "查核引流管固定方式是否正確",
       "固定膠帶鬆脫；引流管扭曲",
     ],
@@ -683,6 +683,10 @@ const STEP6_ITEM: Record<string, string> = {
  * 閾值以步驟 5 獨立列（「閾值 N」對應子指標 N，N=1 為主閾值）；
  * 名稱、分子、分母、閾值缺一不可；整表留白＝略過（回傳 emptyTenSteps、
  * hasContent=false，不報錯）。閾值只認步驟 5 獨立列，4-N 列出現閾值即報錯。
+ * 規則（2026-11-22 定案）：不是全有、就是全空——整表全空可略過；
+ * 有任何內容時，除子指標 2（4-2＋閾值 2）可以全空略過外，其餘
+ * 10 steps 項目（步驟 1、2、3、4 標準依據、4-1、閾值 1、步驟 6 四欄、
+ * 步驟 7、8、9、10）都要有，缺了要擋下。
  */
 export function parseTenStepsSheet(rows: string[][]): {
   headerErrors: string[];
@@ -690,10 +694,14 @@ export function parseTenStepsSheet(rows: string[][]): {
   tenSteps: TenSteps;
   hasContent: boolean;
 } {
+  // 資料層只存有效的子指標：先從空陣列累積，整表留白時回傳
+  // emptyTenSteps（固定格式的 2 列空子指標＋2 列空閾值）。
   const tenSteps = emptyTenSteps();
+  tenSteps.step4.subIndicators = [];
+  tenSteps.step5.thresholds = [];
   const errors: string[] = [];
   if (rows.length === 0)
-    return { headerErrors: [], errors, tenSteps, hasContent: false };
+    return { headerErrors: [], errors, tenSteps: emptyTenSteps(), hasContent: false };
   const header = rows[0].map((c) => c.trim());
   if (header[0] !== "步驟" || header[1] !== "項目" || header[2] !== "內容")
     return {
@@ -721,7 +729,9 @@ export function parseTenStepsSheet(rows: string[][]): {
     const step = (rows[i][0] ?? "").trim();
     const item = (rows[i][1] ?? "").trim();
     const content = (rows[i][2] ?? "").trim();
-    if (!step && !item && !content) continue;
+    // 內容留白的列視為未填：固定格式的空列（4-1／4-2／閾值 1、2 等）
+    // 不算內容、不建子指標，整組全空就略過；匯出空指標再匯回也不報錯。
+    if (!content) continue;
     hasContent = true;
     const subMatch = /^4-(\d+)$/.exec(step);
     if (subMatch) {
@@ -772,9 +782,18 @@ export function parseTenStepsSheet(rows: string[][]): {
     errors.push(`第 ${i + 1} 列：步驟「${step}」／項目「${item}」無法辨識`);
   }
   const ordered = [...subMap.entries()].sort((a, b) => a[0] - b[0]);
+  let effectiveCount = 0;
+  const effectiveNs = new Set<number>();
   for (const [n, entry] of ordered) {
-    // 閾值只取步驟 5 獨立列
+    // 閾值只取步驟 5 獨立列；該組 4 欄（名稱／分子／分母／閾值）
+    // 全空就整組略過，不報錯；部分填寫缺欄才報錯（缺一不可）。
     const thresholdRaw = thresholds5.get(n);
+    const filled =
+      (entry.name ? 1 : 0) +
+      (entry.numerator ? 1 : 0) +
+      (entry.denominator ? 1 : 0) +
+      (thresholdRaw ? 1 : 0);
+    if (filled === 0) continue;
     const missing: string[] = [];
     if (!entry.name) missing.push("名稱");
     if (!entry.numerator) missing.push("分子");
@@ -784,6 +803,8 @@ export function parseTenStepsSheet(rows: string[][]): {
       errors.push(`子指標 ${n} 缺少：${missing.join("、")}（名稱、分子、分母、閾值缺一不可）`);
       continue;
     }
+    effectiveCount++;
+    effectiveNs.add(n);
     if (!thresholdRaw || !/^\d+$/.test(thresholdRaw)) {
       errors.push(`子指標 ${n} 閾值須為正整數`);
       continue;
@@ -804,6 +825,30 @@ export function parseTenStepsSheet(rows: string[][]): {
     if (!subMap.has(n))
       errors.push(`步驟 5 閾值 ${n} 沒有對應的子指標 ${n}（請先填 4-${n} 名稱／分子／分母）`);
   }
+  // 全有或全空：有任何內容時，除子指標 2 可以全空略過外，其餘
+  // 10 steps 項目都要有（步驟 1、2、3、4 標準依據、4-1、閾值 1、
+  // 步驟 6 四欄、步驟 7、8、9、10），缺了要擋下。
+  if (hasContent) {
+    const missingSteps: string[] = [];
+    if (!tenSteps.step1.trim()) missingSteps.push("步驟 1 負責單位");
+    if (!tenSteps.step2.trim()) missingSteps.push("步驟 2 照護範圍");
+    if (!tenSteps.step3.trim()) missingSteps.push("步驟 3 照護面");
+    if (!tenSteps.step4.basis.trim()) missingSteps.push("步驟 4 標準依據");
+    if (!tenSteps.step6.caseCount.trim()) missingSteps.push("步驟 6 個案數");
+    if (!tenSteps.step6.auditors.trim()) missingSteps.push("步驟 6 審核人員");
+    if (!tenSteps.step6.auditDate.trim()) missingSteps.push("步驟 6 審核日期");
+    if (!tenSteps.step6.auditMethod.trim()) missingSteps.push("步驟 6 審核方式");
+    if (!tenSteps.step7.trim()) missingSteps.push("步驟 7 評值");
+    if (!tenSteps.step8.trim()) missingSteps.push("步驟 8 採取行動");
+    if (!tenSteps.step9.trim()) missingSteps.push("步驟 9 評估活動之有效性");
+    if (!tenSteps.step10.trim()) missingSteps.push("步驟 10 溝通");
+    if (missingSteps.length > 0)
+      errors.push(`10 steps 缺少：${missingSteps.join("、")}`);
+  }
+  if (hasContent && effectiveCount === 0 && !errors.some((e) => e.includes("子指標 1")))
+    errors.push("10 steps 至少要有子指標 1（4-1 名稱／分子／分母）與閾值 1（步驟 5）");
+  if (hasContent && effectiveCount > 0 && !effectiveNs.has(1))
+    errors.push("10 steps 至少要有子指標 1（4-1 名稱／分子／分母）與閾值 1（步驟 5）");
   if (!hasContent) return { headerErrors: [], errors: [], tenSteps: emptyTenSteps(), hasContent: false };
   return { headerErrors: [], errors, tenSteps, hasContent };
 }
@@ -815,14 +860,14 @@ export function tenStepsTemplateRows(): string[][] {
     ["2", "照護範圍", "全院使用引流管之住院病人"],
     ["3", "照護面", "引流管照護正確性"],
     ["4", "標準依據", "引流管照護標準作業流程及臨床照護指引"],
-    ["4-1", "子指標 1 名稱", "引流管照護正確率"],
-    ["4-1", "子指標 1 分子", "引流管照護正確件數"],
-    ["4-1", "子指標 1 分母", "引流管照護總件數"],
-    ["4-2", "子指標 2 名稱", "引流管引流液記錄正確率"],
-    ["4-2", "子指標 2 分子", "引流管引流液記錄正確件數"],
-    ["4-2", "子指標 2 分母", "引流管照護總件數"],
-    ["5", "閾值 1（主閾值，對應子指標 1）", "90"],
-    ["5", "閾值 2（各細項閾值，對應子指標 2）", "90"],
+    ["4-1", "子指標 1 名稱", ""],
+    ["4-1", "子指標 1 分子", ""],
+    ["4-1", "子指標 1 分母", ""],
+    ["4-2", "子指標 2 名稱", ""],
+    ["4-2", "子指標 2 分子", ""],
+    ["4-2", "子指標 2 分母", ""],
+    ["5", "閾值 1（主閾值，對應子指標 1）", ""],
+    ["5", "閾值 2（各細項閾值，對應子指標 2）", ""],
     ["6", "個案數", "每月抽查 30 件"],
     ["6", "審核人員", "品管組審查員"],
     ["6", "審核日期", "每月 10 日前完成"],
@@ -907,28 +952,35 @@ export function buildIndicatorExportSheets(input: IndicatorExportInput): {
 }[] {
   const { groupName, code, name, threshold, owners, tenSteps, audit } = input;
   const yesNo = (v: boolean) => (v ? "是" : "否");
+  // 匯出設定表的說明欄：從範本的 auditSettingsTemplateRows() 帶回完整說明
+  const settingsDesc = new Map<string, string>(
+    auditSettingsTemplateRows()
+      .slice(1)
+      .map((r) => [r[0], r[2] ?? ""]),
+  );
+  const descOf = (item: string) => settingsDesc.get(item) ?? "";
   const settingsRows: string[][] = [
     ["項目", "值", "說明"],
-    ["題目分組（開關）", yesNo(audit.useQuestionGroups), ""],
-    ["分組計分（開關）", yesNo(audit.groupScoring), ""],
-    ["需要病人床號（開關）", yesNo(audit.requireBedNo), ""],
+    ["題目分組（開關）", yesNo(audit.useQuestionGroups), descOf("題目分組（開關）")],
+    ["分組計分（開關）", yesNo(audit.groupScoring), descOf("分組計分（開關）")],
+    ["需要病人床號（開關）", yesNo(audit.requireBedNo), descOf("需要病人床號（開關）")],
     [
       "受審者包含護理師以外的人員（開關）",
       yesNo(audit.includeNonNurseReviewee),
-      "",
+      descOf("受審者包含護理師以外的人員（開關）"),
     ],
-    ["顯示是否可進行審查（開關）", yesNo(audit.showReviewable), ""],
-    ["審查項目（開關）", yesNo(audit.useAuditItem), ""],
-    ["審查項目題目名稱", audit.useAuditItem ? audit.auditItemTitle : "", ""],
+    ["顯示是否可進行審查（開關）", yesNo(audit.showReviewable), descOf("顯示是否可進行審查（開關）")],
+    ["審查項目（開關）", yesNo(audit.useAuditItem), descOf("審查項目（開關）")],
+    ["審查項目題目名稱", audit.useAuditItem ? audit.auditItemTitle : "", descOf("審查項目題目名稱")],
     [
       "審查項目選項（以；分隔）",
       audit.useAuditItem ? audit.auditItems.join("；") : "",
-      "",
+      descOf("審查項目選項（以；分隔）"),
     ],
     [
       "非護理師受審者類別（以；分隔）",
       audit.nonNurseRevieweeOptions.join("；"),
-      "",
+      descOf("非護理師受審者類別（以；分隔）"),
     ],
   ];
   const stepRows: string[][] = [["步驟", "項目", "內容"]];
@@ -936,14 +988,18 @@ export function buildIndicatorExportSheets(input: IndicatorExportInput): {
   stepRows.push(["2", "照護範圍", tenSteps.step2]);
   stepRows.push(["3", "照護面", tenSteps.step3]);
   stepRows.push(["4", "標準依據", tenSteps.step4.basis]);
-  tenSteps.step4.subIndicators.forEach((sub, i) => {
+  // 固定格式：匯出時至少保留 4-1、4-2 與對應閾值列（不足 2 組時補空列）
+  const displaySubs = [...tenSteps.step4.subIndicators];
+  while (displaySubs.length < 2)
+    displaySubs.push({ name: "", numerator: "", denominator: "" });
+  displaySubs.forEach((sub, i) => {
     const n = i + 1;
     stepRows.push([`4-${n}`, `子指標 ${n} 名稱`, sub.name]);
     stepRows.push([`4-${n}`, `子指標 ${n} 分子`, sub.numerator]);
     stepRows.push([`4-${n}`, `子指標 ${n} 分母`, sub.denominator]);
   });
   // 閾值以步驟 5 獨立列：閾值 1 為主閾值，其餘為各細項閾值
-  tenSteps.step4.subIndicators.forEach((_, i) => {
+  displaySubs.forEach((_, i) => {
     const n = i + 1;
     const th = tenSteps.step5.thresholds[i]?.value;
     stepRows.push([
@@ -1010,7 +1066,7 @@ export function batchIndicatorTemplateSheets(): {
         [
           "置放前評估",
           "確認引流管固定位置正確，無扭曲、受壓",
-          "正確／不正確／不適用",
+          "正確/不正確/不適用",
           "查核引流管固定方式是否正確",
           "固定膠帶鬆脫；引流管扭曲",
         ],
@@ -1031,7 +1087,7 @@ export function singleAuditTemplateSheets(): {
         ["審核表匯入範本（單一指標審核表頁籤匯入用，匯入方式為「取代」）"],
         ["填寫規則：開關欄一律填「是」或「否」。"],
         ["審查題目工作表一列就是一道題目；分組欄留白＝未分組。"],
-        ["選項欄只填「正確／不正確」或「正確／不正確／不適用」。"],
+        ["選項欄只填「正確/不正確」或「正確/不正確/不適用」。"],
         ["多個值放在同一格時，一律以全形分號「；」分隔。"],
       ],
     },

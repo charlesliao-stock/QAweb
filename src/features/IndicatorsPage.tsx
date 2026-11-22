@@ -49,8 +49,10 @@ import {
   emptyAuditFormValue,
   emptyAuditQuestion,
   emptyTenSteps,
+  ensureTenStepsDefaultRows,
   filterIndicators,
   hasAuditQuestionFor,
+  hasTenStepsContent,
   indicatorCodeOf,
   indicatorDocId,
   isBasicCompleteFor,
@@ -199,9 +201,8 @@ interface IndicatorForm {
 }
 
 function emptyForm(): IndicatorForm {
+  // 固定格式：emptyTenSteps 預設直接保留 4-1、4-2 兩列空子指標與對應閾值列
   const steps = emptyTenSteps();
-  // 閾值與步驟四「指標」一一對應：無指標時無閾值列，新增指標時同步產生
-  steps.step5.thresholds = [];
   return {
     groupId: "",
     code: "",
@@ -1312,6 +1313,8 @@ export function IndicatorsPage({
         steps.step5.thresholds,
         steps.step4.subIndicators.length,
       );
+      // 固定格式：顯示層至少保留 4-1、4-2 兩列與對應閾值列
+      const displaySteps = ensureTenStepsDefaultRows(steps);
       let groupId = typeof data.groupId === "string" ? data.groupId : "";
       if (!groupId && typeof data.group === "string" && data.group) {
         const found = [...groupMap.entries()].find(
@@ -1331,7 +1334,7 @@ export function IndicatorsPage({
           typeof data.basicThreshold === "number" ? data.basicThreshold : "",
         owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
         status: STATUSES.includes(data.status) ? data.status : "草稿",
-        steps,
+        steps: displaySteps,
         questions,
         auditItems: audit.auditItems,
         questionGroups: audit.questionGroups,
@@ -1465,22 +1468,49 @@ export function IndicatorsPage({
   }
 
   function removeSubIndicator(index: number) {
-    setForm((prev) => ({
-      ...prev,
-      steps: {
-        ...prev.steps,
-        step4: {
-          ...prev.steps.step4,
-          subIndicators: prev.steps.step4.subIndicators.filter(
-            (_, i) => i !== index,
-          ),
+    setForm((prev) => {
+      // 固定格式：只剩 4-1、4-2 兩列時，刪除改為清空該列內容，不移除列
+      if (prev.steps.step4.subIndicators.length <= 2) {
+        return {
+          ...prev,
+          steps: {
+            ...prev.steps,
+            step4: {
+              ...prev.steps.step4,
+              subIndicators: prev.steps.step4.subIndicators.map((s, i) =>
+                i === index
+                  ? { name: "", numerator: "", denominator: "" }
+                  : s,
+              ),
+            },
+            step5: {
+              ...prev.steps.step5,
+              thresholds: prev.steps.step5.thresholds.map((t, i) =>
+                i === index ? { name: "", value: NaN } : t,
+              ),
+            },
+          },
+        };
+      }
+      return {
+        ...prev,
+        steps: {
+          ...prev.steps,
+          step4: {
+            ...prev.steps.step4,
+            subIndicators: prev.steps.step4.subIndicators.filter(
+              (_, i) => i !== index,
+            ),
+          },
+          step5: {
+            ...prev.steps.step5,
+            thresholds: prev.steps.step5.thresholds.filter(
+              (_, i) => i !== index,
+            ),
+          },
         },
-        step5: {
-          ...prev.steps.step5,
-          thresholds: prev.steps.step5.thresholds.filter((_, i) => i !== index),
-        },
-      },
-    }));
+      };
+    });
   }
 
   function updateThreshold(index: number, patch: Partial<NamedThreshold>) {
@@ -1531,7 +1561,61 @@ export function IndicatorsPage({
     if (thErr) return { message: thErr, tab: "basic" };
     if (form.owners.length === 0)
       return { message: "請選擇至少一位負責人", tab: "basic" };
-    // 10 Steps：v1.17 起取消所有必填
+    // 10 Steps：固定格式。整表全空可略過（草稿建立後補填）；有填寫時
+    // 不是全有、就是全空——除子指標 2（4-2＋閾值 2）可以全空略過外，
+    // 其餘項目（步驟 1、2、3、4 標準依據、4-1、閾值 1、步驟 6 四欄、
+    // 步驟 7、8、9、10）都要有，缺了要擋下；子指標 2 以上任一欄
+    // 有填就缺一不可（名稱、分子、分母、閾值）。
+    if (hasTenStepsContent(form.steps)) {
+      const missingSteps: string[] = [];
+      if (!form.steps.step1.trim()) missingSteps.push("步驟 1 負責單位");
+      if (!form.steps.step2.trim()) missingSteps.push("步驟 2 照護範圍");
+      if (!form.steps.step3.trim()) missingSteps.push("步驟 3 照護面");
+      if (!form.steps.step4.basis.trim()) missingSteps.push("步驟 4 標準依據");
+      if (!form.steps.step6.caseCount.trim()) missingSteps.push("步驟 6 個案數");
+      if (!form.steps.step6.auditors.trim()) missingSteps.push("步驟 6 審核人員");
+      if (!form.steps.step6.auditDate.trim()) missingSteps.push("步驟 6 審核日期");
+      if (!form.steps.step6.auditMethod.trim()) missingSteps.push("步驟 6 審核方式");
+      if (!form.steps.step7.trim()) missingSteps.push("步驟 7 評值");
+      if (!form.steps.step8.trim()) missingSteps.push("步驟 8 採取行動");
+      if (!form.steps.step9.trim()) missingSteps.push("步驟 9 評估活動之有效性");
+      if (!form.steps.step10.trim()) missingSteps.push("步驟 10 溝通");
+      if (missingSteps.length > 0)
+        return { message: `10 steps 缺少：${missingSteps.join("、")}`, tab: "steps" };
+      const subs = form.steps.step4.subIndicators;
+      const ths = form.steps.step5.thresholds;
+      for (let i = 0; i < subs.length; i++) {
+        const sub = subs[i];
+        const v = ths[i]?.value;
+        const thFilled = typeof v === "number" && Number.isFinite(v);
+        const filled =
+          (sub.name.trim() ? 1 : 0) +
+          (sub.numerator.trim() ? 1 : 0) +
+          (sub.denominator.trim() ? 1 : 0) +
+          (thFilled ? 1 : 0);
+        if (i > 0 && filled === 0) continue;
+        const missing: string[] = [];
+        if (!sub.name.trim()) missing.push("名稱");
+        if (!sub.numerator.trim()) missing.push("分子");
+        if (!sub.denominator.trim()) missing.push("分母");
+        if (!thFilled) missing.push("閾值");
+        if (missing.length > 0)
+          return {
+            message: `10 steps 子指標 ${i + 1}（4-${i + 1}）缺少：${missing.join("、")}`,
+            tab: "steps",
+          };
+        if (!Number.isInteger(v) || v < 1 || v > 100)
+          return {
+            message: `10 steps 閾值 ${i + 1} 須為 1–100 的整數`,
+            tab: "steps",
+          };
+      }
+      if (subs.length === 0)
+        return {
+          message: "10 steps 至少要有子指標 1（4-1 名稱／分子／分母）與閾值 1",
+          tab: "steps",
+        };
+    }
     for (const [i, q] of form.questions.entries()) {
       const where =
         form.useQuestionGroups && q.groupName
@@ -1623,31 +1707,34 @@ export function IndicatorsPage({
       const db = getFirebaseDb();
       // 閾值與步驟四「指標」一一對應：名稱取自指標名稱
       //（v1.17 起 10 Steps 取消必填；非有限值正規化為 0，避免寫入 NaN）
-      const thresholds = form.steps.step4.subIndicators.map((s, i) => {
-        const v = form.steps.step5.thresholds[i]?.value;
-        return {
-          name: s.name.trim(),
-          value: typeof v === "number" && Number.isFinite(v) ? v : 0,
-        };
-      });
+      // 子指標與閾值成對過濾：固定格式的空列不存入，只存有效的組
+      const effectivePairs = form.steps.step4.subIndicators
+        .map((sub, i) => ({
+          sub,
+          value: form.steps.step5.thresholds[i]?.value,
+        }))
+        .filter(
+          ({ sub, value }) =>
+            sub.name.trim() !== "" ||
+            sub.numerator.trim() !== "" ||
+            sub.denominator.trim() !== "" ||
+            (typeof value === "number" && Number.isFinite(value)),
+        );
+      const thresholds = effectivePairs.map(({ sub, value }) => ({
+        name: sub.name.trim(),
+        value: typeof value === "number" && Number.isFinite(value) ? value : 0,
+      }));
       const steps: TenSteps = {
         step1: form.steps.step1.trim(),
         step2: form.steps.step2.trim(),
         step3: form.steps.step3.trim(),
         step4: {
           basis: form.steps.step4.basis.trim(),
-          subIndicators: form.steps.step4.subIndicators
-            .filter(
-              (s) =>
-                s.name.trim() !== "" ||
-                s.numerator.trim() !== "" ||
-                s.denominator.trim() !== "",
-            )
-            .map((s) => ({
-              name: s.name.trim(),
-              numerator: s.numerator.trim(),
-              denominator: s.denominator.trim(),
-            })),
+          subIndicators: effectivePairs.map(({ sub }) => ({
+            name: sub.name.trim(),
+            numerator: sub.numerator.trim(),
+            denominator: sub.denominator.trim(),
+          })),
         },
         step5: { thresholds },
         step6: {
@@ -2775,24 +2862,9 @@ function batchRowHasContent(row: BatchRow): boolean {
   );
 }
 
-/** 10 steps 是否有任何內容（子指標、文字欄任一非空）。 */
+/** 10 steps 是否有任何實質內容（固定格式的空列不算）。 */
 function tenStepsHasContent(steps: TenSteps): boolean {
-  return Boolean(
-    steps.step1.trim() ||
-      steps.step2.trim() ||
-      steps.step3.trim() ||
-      steps.step4.basis.trim() ||
-      steps.step4.subIndicators.length > 0 ||
-      steps.step5.thresholds.length > 0 ||
-      steps.step6.caseCount.trim() ||
-      steps.step6.auditors.trim() ||
-      steps.step6.auditDate.trim() ||
-      steps.step6.auditMethod.trim() ||
-      steps.step7.trim() ||
-      steps.step8.trim() ||
-      steps.step9.trim() ||
-      steps.step10.trim(),
-  );
+  return hasTenStepsContent(steps);
 }
 
 interface ExistingAuditImport {
@@ -3746,25 +3818,33 @@ function BatchAddDialog({
           name: group.name.trim() || `分組 ${order + 1}`,
           order,
         }));
+      // 子指標與閾值成對過濾：固定格式的空列不存入，只存有效的組
+      const batchEffectivePairs = row.tenSteps.step4.subIndicators
+        .map((sub, i) => ({
+          sub,
+          value: row.tenSteps.step5.thresholds[i]?.value,
+        }))
+        .filter(
+          ({ sub, value }) =>
+            sub.name.trim() !== "" ||
+            sub.numerator.trim() !== "" ||
+            sub.denominator.trim() !== "" ||
+            (typeof value === "number" && Number.isFinite(value)),
+        );
       const steps: TenSteps = {
         ...row.tenSteps,
         step4: {
           basis: row.tenSteps.step4.basis.trim(),
-          subIndicators: row.tenSteps.step4.subIndicators.map((sub) => ({
+          subIndicators: batchEffectivePairs.map(({ sub }) => ({
             name: sub.name.trim(),
             numerator: sub.numerator.trim(),
             denominator: sub.denominator.trim(),
           })),
         },
         step5: {
-          thresholds: alignThresholds(
-            row.tenSteps.step5.thresholds,
-            row.tenSteps.step4.subIndicators.length,
-          ).map((t, i) => ({
-            name:
-              row.tenSteps.step4.subIndicators[i]?.name.trim() ||
-              t.name.trim(),
-            value: typeof t.value === "number" && Number.isFinite(t.value) ? t.value : 0,
+          thresholds: batchEffectivePairs.map(({ sub, value }) => ({
+            name: sub.name.trim(),
+            value: typeof value === "number" && Number.isFinite(value) ? value : 0,
           })),
         },
       };

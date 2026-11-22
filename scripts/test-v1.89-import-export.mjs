@@ -1,6 +1,6 @@
 /**
  * 審核表匯入／批次 4 表／匯出 zip（2026-11-22 定案）斷言測試：
- * - 選項文字認「正確／不正確」與舊「是／否」；OPTION_SET_LABELS 改用正確文字
+ * - 選項文字寫出端用半形「正確/不正確」，解析端全形、半形都認；OPTION_SET_LABELS 改用正確文字
  * - 非護理師預設只剩家屬／清潔人員；舊文件讀取時「其他」被清掉
  * - 審核表設定解析（5 開關＋審查項目＋非護理師類別）；「其他」報錯
  * - 單一審查題目解析（未分組留白、常見錯誤以；分隔）
@@ -88,22 +88,28 @@ function eq(name, actual, expected) {
 
 // ---------- 1. 選項文字 ----------
 {
-  eq("正確／不正確→yes-no", L.parseOptionSetLabel("正確／不正確"), "yes-no");
+  eq("正確／不正確（全形）→yes-no", L.parseOptionSetLabel("正確／不正確"), "yes-no");
+  eq("正確/不正確（半形）→yes-no", L.parseOptionSetLabel("正確/不正確"), "yes-no");
   eq(
-    "正確／不正確／不適用→yes-no-na",
+    "正確／不正確／不適用（全形）→yes-no-na",
     L.parseOptionSetLabel("正確／不正確／不適用"),
+    "yes-no-na",
+  );
+  eq(
+    "正確/不正確/不適用（半形）→yes-no-na",
+    L.parseOptionSetLabel("正確/不正確/不適用"),
     "yes-no-na",
   );
   eq("是/否仍認", L.parseOptionSetLabel("是/否"), "yes-no");
   eq("是/否/不適用仍認", L.parseOptionSetLabel("是/否/不適用"), "yes-no-na");
   eq("無效選項→null", L.parseOptionSetLabel("正確"), null);
-  eq("標籤 yes-no", L.OPTION_SET_LABELS["yes-no"], "正確／不正確");
-  eq("標籤 yes-no-na", L.OPTION_SET_LABELS["yes-no-na"], "正確／不正確／不適用");
-  eq("匯出標籤 yes-no", L.optionSetToCorrectLabel("yes-no"), "正確／不正確");
+  eq("標籤 yes-no（半形）", L.OPTION_SET_LABELS["yes-no"], "正確/不正確");
+  eq("標籤 yes-no-na（半形）", L.OPTION_SET_LABELS["yes-no-na"], "正確/不正確/不適用");
+  eq("匯出標籤 yes-no（半形）", L.optionSetToCorrectLabel("yes-no"), "正確/不正確");
   eq(
-    "匯出標籤 yes-no-na",
+    "匯出標籤 yes-no-na（半形）",
     L.optionSetToCorrectLabel("yes-no-na"),
-    "正確／不正確／不適用",
+    "正確/不正確/不適用",
   );
 }
 
@@ -196,6 +202,8 @@ function eq(name, actual, expected) {
   const rows = [
     ["步驟", "項目", "內容"],
     ["1", "負責單位", "病房組"],
+    ["2", "照護範圍", "全院"],
+    ["3", "照護面", "引流管照護正確性"],
     ["4", "標準依據", "照護指引"],
     ["4-1", "子指標 1 名稱", "引流管照護正確率"],
     ["4-1", "子指標 1 分子", "正確件數"],
@@ -206,7 +214,13 @@ function eq(name, actual, expected) {
     ["5", "閾值 1（主閾值，對應子指標 1）", "90"],
     ["5", "閾值 2（各細項閾值，對應子指標 2）", "85"],
     ["6", "個案數", "每月抽查 30 件"],
+    ["6", "審核人員", "品管組審查員"],
+    ["6", "審核日期", "每月 10 日前完成"],
+    ["6", "審核方式", "現場查核"],
     ["7", "評值", "每月彙整"],
+    ["8", "採取行動", "未達標提改善"],
+    ["9", "評估活動之有效性", "次月複查"],
+    ["10", "溝通", "品管會議報告"],
   ];
   const r = L.parseTenStepsSheet(rows);
   eq("10 steps 無錯誤", r.errors.length, 0);
@@ -218,7 +232,58 @@ function eq(name, actual, expected) {
   const blank = L.parseTenStepsSheet([["步驟", "項目", "內容"]]);
   eq("整表留白略過", blank.hasContent, false);
   eq("整表留白無錯誤", blank.errors.length, 0);
-  eq("整表留白無子指標", blank.tenSteps.step4.subIndicators.length, 0);
+  // 整表留白回傳 emptyTenSteps：固定格式的 2 列空子指標＋2 列空閾值，
+  // 但實質內容為空（有效子指標 0 個）
+  eq("整表留白內建空列數", blank.tenSteps.step4.subIndicators.length, 2);
+  eq(
+    "整表留白有效子指標 0 個",
+    blank.tenSteps.step4.subIndicators.filter(
+      (sub) => sub.name || sub.numerator || sub.denominator,
+    ).length,
+    0,
+  );
+  // 子指標 2 全空整組略過：只填子指標 1，子指標 2 列留白不報錯
+  // （其餘 10 steps 項目皆填滿，才符合「全有或全空」規則）
+  const skip2 = L.parseTenStepsSheet([
+    ["步驟", "項目", "內容"],
+    ["1", "負責單位", "病房組"],
+    ["2", "照護範圍", "全院"],
+    ["3", "照護面", "引流管照護正確性"],
+    ["4", "標準依據", "照護指引"],
+    ["4-1", "子指標 1 名稱", "照護正確率"],
+    ["4-1", "子指標 1 分子", "正確件數"],
+    ["4-1", "子指標 1 分母", "總件數"],
+    ["4-2", "子指標 2 名稱", ""],
+    ["4-2", "子指標 2 分子", ""],
+    ["4-2", "子指標 2 分母", ""],
+    ["5", "閾值 1（主閾值，對應子指標 1）", "90"],
+    ["5", "閾值 2（各細項閾值，對應子指標 2）", ""],
+    ["6", "個案數", "每月抽查 30 件"],
+    ["6", "審核人員", "品管組審查員"],
+    ["6", "審核日期", "每月 10 日前完成"],
+    ["6", "審核方式", "現場查核"],
+    ["7", "評值", "每月彙整"],
+    ["8", "採取行動", "未達標提改善"],
+    ["9", "評估活動之有效性", "次月複查"],
+    ["10", "溝通", "品管會議報告"],
+  ]);
+  eq("子指標 2 全空略過無錯誤", skip2.errors.length, 0);
+  eq("子指標 2 全空只留子指標 1", skip2.tenSteps.step4.subIndicators.length, 1);
+  // 只填子指標 1、其餘步驟留白：依「全有或全空」規則要報缺少其他步驟
+  const onlySub1 = L.parseTenStepsSheet([
+    ["步驟", "項目", "內容"],
+    ["4-1", "子指標 1 名稱", "照護正確率"],
+    ["4-1", "子指標 1 分子", "正確件數"],
+    ["4-1", "子指標 1 分母", "總件數"],
+    ["5", "閾值 1（主閾值，對應子指標 1）", "90"],
+  ]);
+  assert("只填子指標 1、缺其他步驟報錯", onlySub1.errors.some((e) => e.includes("10 steps 缺少")));
+  // 只填步驟 1 等其他內容、沒有子指標 1，要報錯
+  const onlyStep1 = L.parseTenStepsSheet([
+    ["步驟", "項目", "內容"],
+    ["1", "負責單位", "病房組"],
+  ]);
+  assert("只有其他步驟內容、無子指標 1 報錯", onlyStep1.errors.some((e) => e.includes("子指標 1")));
   const missing = L.parseTenStepsSheet([
     ["步驟", "項目", "內容"],
     ["4-1", "子指標 1 名稱", "照護正確率"],
@@ -273,18 +338,18 @@ function eq(name, actual, expected) {
   };
   const tenSteps = {
     step1: "病房組",
-    step2: "",
-    step3: "",
+    step2: "全院",
+    step3: "引流管照護正確性",
     step4: {
       basis: "照護指引",
       subIndicators: [{ name: "照護正確率", numerator: "正確件數", denominator: "總件數" }],
     },
     step5: { thresholds: [{ name: "照護正確率", value: 90 }] },
-    step6: { caseCount: "", auditors: "", auditDate: "", auditMethod: "" },
-    step7: "",
-    step8: "",
-    step9: "",
-    step10: "",
+    step6: { caseCount: "每月抽查 30 件", auditors: "品管組審查員", auditDate: "每月 10 日前完成", auditMethod: "現場查核" },
+    step7: "每月彙整",
+    step8: "未達標提改善",
+    step9: "次月複查",
+    step10: "品管會議報告",
   };
   const sheets = L.buildIndicatorExportSheets({
     groupName: "病房組",
@@ -300,7 +365,25 @@ function eq(name, actual, expected) {
   eq("基本資料編號", sheets[0].rows[1][1], "QI-002");
   eq("基本資料閾值", sheets[0].rows[1][3], "90");
   eq("匯出未分組留白", sheets[3].rows[2][0], "");
-  eq("匯出選項正確文字", sheets[3].rows[1][2], "正確／不正確／不適用");
+  eq("匯出選項正確文字（半形）", sheets[3].rows[1][2], "正確/不正確/不適用");
+  // 匯出設定表說明欄不再是空字串（從範本帶回）
+  eq(
+    "匯出設定說明欄有內容",
+    sheets[2].rows.slice(1).every((r) => (r[2] ?? "").trim() !== ""),
+    true,
+  );
+  // 匯出 10 steps：只有 1 個子指標時仍保留 4-2 與閾值 2 空列
+  const stepRowsExport = sheets[1].rows;
+  eq(
+    "匯出保留 4-2 空列",
+    stepRowsExport.some((r) => r[0] === "4-2" && r[1] === "子指標 2 名稱" && r[2] === ""),
+    true,
+  );
+  eq(
+    "匯出保留閾值 2 空列",
+    stepRowsExport.some((r) => r[0] === "5" && r[1] === "閾值 2（各細項閾值，對應子指標 2）" && r[2] === ""),
+    true,
+  );
   // round-trip：匯出的設定與題目再解析回來
   const settingsBack = L.parseAuditSettingsSheet(sheets[2].rows);
   eq("回解析設定無錯誤", settingsBack.errors.length, 0);

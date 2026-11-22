@@ -106,33 +106,81 @@ function eq(name, actual, expected) {
 {
   const rows = L.tenStepsTemplateRows();
   eq("樣板無 4-N 閾值列", rows.filter((r) => /^4-\d+$/.test(r[0]) && r[1].includes("閾值")).length, 0);
+  // 固定格式：樣板 4-1、4-2、閾值 1、閾值 2 為空白內建列（不是範例值）
   eq(
-    "樣板有閾值 1 列",
-    rows.some((r) => r[0] === "5" && r[1] === "閾值 1（主閾值，對應子指標 1）" && r[2] === "90"),
+    "樣板 4-1 內容留白",
+    rows.filter((r) => r[0] === "4-1").every((r) => r[2] === ""),
     true,
   );
   eq(
-    "樣板有閾值 2 列",
-    rows.some((r) => r[0] === "5" && r[1] === "閾值 2（各細項閾值，對應子指標 2）" && r[2] === "90"),
+    "樣板 4-2 內容留白",
+    rows.filter((r) => r[0] === "4-2").every((r) => r[2] === ""),
     true,
   );
-  const r = L.parseTenStepsSheet(rows);
-  eq("樣板解析無錯誤", r.errors.length, 0);
+  eq(
+    "樣板閾值列內容留白",
+    rows.filter((r) => r[0] === "5").every((r) => r[2] === ""),
+    true,
+  );
+  // 樣板原樣匯入：其他步驟有範例內容、子指標全空，要報錯（至少要有 4-1＋閾值 1）
+  const rBlank = L.parseTenStepsSheet(rows);
+  assert("樣板原樣匯入要求填 4-1", rBlank.errors.some((e) => e.includes("子指標 1")));
+  // 填入 4-1、4-2、閾值 1、閾值 2 後解析通過
+  const filled = rows.map((r) => [...r]);
+  const fill = (step, itemPart, value) => {
+    const row = filled.find((r) => r[0] === step && r[1].includes(itemPart));
+    if (row) row[2] = value;
+  };
+  fill("4-1", "名稱", "引流管照護正確率");
+  fill("4-1", "分子", "引流管照護正確件數");
+  fill("4-1", "分母", "引流管照護總件數");
+  fill("4-2", "名稱", "引流管引流液記錄正確率");
+  fill("4-2", "分子", "引流管引流液記錄正確件數");
+  fill("4-2", "分母", "引流管照護總件數");
+  fill("5", "閾值 1", "90");
+  fill("5", "閾值 2", "90");
+  const r = L.parseTenStepsSheet(filled);
+  eq("填入後解析無錯誤", r.errors.length, 0);
   eq("樣板子指標數", r.tenSteps.step4.subIndicators.length, 2);
   eq("樣板閾值 1", r.tenSteps.step5.thresholds[0].value, 90);
   eq("樣板閾值 2", r.tenSteps.step5.thresholds[1].value, 90);
   eq("樣板閾值名稱對子指標 2", r.tenSteps.step5.thresholds[1].name, "引流管引流液記錄正確率");
 
-  // 子指標 3 以此類推
+  // 子指標 3 以此類推（仍須有子指標 1＋閾值 1；其餘步驟皆填滿）
   const three = L.parseTenStepsSheet([
+    ["步驟", "項目", "內容"],
+    ["1", "負責單位", "病房組"],
+    ["2", "照護範圍", "全院"],
+    ["3", "照護面", "引流管照護正確性"],
+    ["4", "標準依據", "照護指引"],
+    ["4-1", "子指標 1 名稱", "第一項"],
+    ["4-1", "子指標 1 分子", "分子"],
+    ["4-1", "子指標 1 分母", "分母"],
+    ["5", "閾值 1（主閾值，對應子指標 1）", "90"],
+    ["4-3", "子指標 3 名稱", "第三項"],
+    ["4-3", "子指標 3 分子", "分子"],
+    ["4-3", "子指標 3 分母", "分母"],
+    ["5", "閾值 3（各細項閾值，對應子指標 3）", "80"],
+    ["6", "個案數", "每月抽查 30 件"],
+    ["6", "審核人員", "品管組審查員"],
+    ["6", "審核日期", "每月 10 日前完成"],
+    ["6", "審核方式", "現場查核"],
+    ["7", "評值", "每月彙整"],
+    ["8", "採取行動", "未達標提改善"],
+    ["9", "評估活動之有效性", "次月複查"],
+    ["10", "溝通", "品管會議報告"],
+  ]);
+  eq("子指標 3 解析無錯誤", three.errors.length, 0);
+  eq("子指標 3 閾值", three.tenSteps.step5.thresholds[1].value, 80);
+  // 只有子指標 3、沒有子指標 1，要報錯
+  const only3 = L.parseTenStepsSheet([
     ["步驟", "項目", "內容"],
     ["4-3", "子指標 3 名稱", "第三項"],
     ["4-3", "子指標 3 分子", "分子"],
     ["4-3", "子指標 3 分母", "分母"],
     ["5", "閾值 3（各細項閾值，對應子指標 3）", "80"],
   ]);
-  eq("子指標 3 解析無錯誤", three.errors.length, 0);
-  eq("子指標 3 閾值", three.tenSteps.step5.thresholds[0].value, 80);
+  assert("只有子指標 3、無子指標 1 報錯", only3.errors.some((e) => e.includes("子指標 1")));
 
   // 缺步驟 5 閾值＝子指標缺閾值
   const noTh = L.parseTenStepsSheet([
@@ -179,11 +227,11 @@ function eq(name, actual, expected) {
   );
   eq("舊格式 4-N 閾值不寫入", legacy.tenSteps.step5.thresholds.length, 0);
 
-  // 匯出寫步驟 5 列、round-trip 回來一致
+  // 匯出寫步驟 5 列、round-trip 回來一致（10 steps 全項皆填，符合全有規則）
   const tenSteps = {
     step1: "病房組",
-    step2: "",
-    step3: "",
+    step2: "全院",
+    step3: "引流管照護正確性",
     step4: {
       basis: "照護指引",
       subIndicators: [
@@ -197,11 +245,11 @@ function eq(name, actual, expected) {
         { name: "記錄正確率", value: 85 },
       ],
     },
-    step6: { caseCount: "", auditors: "", auditDate: "", auditMethod: "" },
-    step7: "",
-    step8: "",
-    step9: "",
-    step10: "",
+    step6: { caseCount: "每月抽查 30 件", auditors: "品管組審查員", auditDate: "每月 10 日前完成", auditMethod: "現場查核" },
+    step7: "每月彙整",
+    step8: "未達標提改善",
+    step9: "次月複查",
+    step10: "品管會議報告",
   };
   const sheets = L.buildIndicatorExportSheets({
     groupName: "病房組",

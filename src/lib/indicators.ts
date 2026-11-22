@@ -26,8 +26,8 @@ export const DEFAULT_NON_NURSE_REVIEWEE_OPTIONS: string[] = [
 
 /** 選項集顯示名稱（審核表題目編輯用下拉；作答仍存「是／否」） */
 export const OPTION_SET_LABELS: Record<OptionSet, string> = {
-  "yes-no": "正確／不正確",
-  "yes-no-na": "正確／不正確／不適用",
+  "yes-no": "正確/不正確",
+  "yes-no-na": "正確/不正確/不適用",
 };
 
 /** 選項集對應的作答選項文字（依序，即 radio 順序） */
@@ -279,6 +279,94 @@ export function alignThresholds(
   return list;
 }
 
+export function emptySubIndicator(): SubIndicator {
+  return { name: "", numerator: "", denominator: "" };
+}
+
+export function emptyThreshold(): NamedThreshold {
+  return { name: "", value: NaN };
+}
+
+/**
+ * 10 steps 是否有任何實質內容（固定格式的空列不算）：
+ * 步驟 1-3、4 標準依據、6-10 任一非空，或任一子指標名稱／分子／
+ * 分母非空、任一閾值為有限數字。
+ */
+export function hasTenStepsContent(steps: TenSteps): boolean {
+  if (
+    steps.step1.trim() ||
+    steps.step2.trim() ||
+    steps.step3.trim() ||
+    steps.step4.basis.trim() ||
+    steps.step6.caseCount.trim() ||
+    steps.step6.auditors.trim() ||
+    steps.step6.auditDate.trim() ||
+    steps.step6.auditMethod.trim() ||
+    steps.step7.trim() ||
+    steps.step8.trim() ||
+    steps.step9.trim() ||
+    steps.step10.trim()
+  )
+    return true;
+  return steps.step4.subIndicators.some((sub, i) => {
+    const th = steps.step5.thresholds[i]?.value;
+    return (
+      sub.name.trim() !== "" ||
+      sub.numerator.trim() !== "" ||
+      sub.denominator.trim() !== "" ||
+      (typeof th === "number" && Number.isFinite(th))
+    );
+  });
+}
+
+/**
+ * 剔除全空的子指標組（名稱／分子／分母／閾值皆未填）：資料層只存
+ * 有效的子指標，顯示層再用 ensureTenStepsDefaultRows 補齊空列。
+ */
+export function stripEmptySubIndicatorPairs(steps: TenSteps): TenSteps {
+  const pairs = steps.step4.subIndicators.map((sub, i) => ({
+    sub,
+    th: steps.step5.thresholds[i],
+  }));
+  const kept = pairs.filter(({ sub, th }) => {
+    const thValue = th?.value;
+    return (
+      sub.name.trim() !== "" ||
+      sub.numerator.trim() !== "" ||
+      sub.denominator.trim() !== "" ||
+      (typeof thValue === "number" && Number.isFinite(thValue))
+    );
+  });
+  return {
+    ...steps,
+    step4: {
+      ...steps.step4,
+      subIndicators: kept.map(({ sub }) => ({ ...sub })),
+    },
+    step5: {
+      thresholds: kept.map(({ th }) =>
+        th ? { ...th } : { name: "", value: NaN },
+      ),
+    },
+  };
+}
+
+/**
+ * 固定格式：顯示層至少保留 4-1、4-2 兩列子指標與對應的閾值列
+ * （空列）。資料層的空組先剔除再補齊，3 個以上子指標不受影響。
+ */
+export function ensureTenStepsDefaultRows(steps: TenSteps): TenSteps {
+  const cleaned = stripEmptySubIndicatorPairs(steps);
+  const subs = [...cleaned.step4.subIndicators];
+  while (subs.length < 2) subs.push(emptySubIndicator());
+  const thresholds = alignThresholds(cleaned.step5.thresholds, subs.length);
+  return {
+    ...cleaned,
+    step4: { ...cleaned.step4, subIndicators: subs },
+    step5: { thresholds },
+  };
+}
+
 export interface TenSteps {
   step1: string;
   step2: string;
@@ -302,8 +390,9 @@ export function emptyTenSteps(): TenSteps {
     step1: "",
     step2: "",
     step3: "",
-    step4: { basis: "", subIndicators: [] },
-    step5: { thresholds: [] },
+    // 固定格式：預設直接保留 4-1、4-2 兩列空子指標與對應的閾值列
+    step4: { basis: "", subIndicators: [emptySubIndicator(), emptySubIndicator()] },
+    step5: { thresholds: [emptyThreshold(), emptyThreshold()] },
     step6: { caseCount: "", auditors: "", auditDate: "", auditMethod: "" },
     step7: "",
     step8: "",
@@ -378,7 +467,7 @@ export function normalizeTenSteps(raw: unknown, legacy?: unknown): TenSteps {
     base.step8 = asString(r.step8);
     base.step9 = asString(r.step9);
     base.step10 = asString(r.step10);
-    return base;
+    return stripEmptySubIndicatorPairs(base);
   }
   // 舊格式：steps 為 {標題: 內容} 物件
   if (legacy && typeof legacy === "object") {
@@ -392,7 +481,7 @@ export function normalizeTenSteps(raw: unknown, legacy?: unknown): TenSteps {
     base.step9 = asString(l["評估活動之有效性"]);
     base.step10 = asString(l["溝通"]);
   }
-  return base;
+  return stripEmptySubIndicatorPairs(base);
 }
 
 /** 第一筆為主閾值（v1.17 起僅作 fallback；達標判定改吃基本資料閾值） */
@@ -400,7 +489,8 @@ export function primaryThreshold(
   ind: { tenSteps?: unknown } | null | undefined,
 ): number {
   const ts = normalizeTenSteps(ind?.tenSteps);
-  return ts.step5.thresholds[0]?.value ?? 0;
+  const v = ts.step5.thresholds[0]?.value;
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
 /**
