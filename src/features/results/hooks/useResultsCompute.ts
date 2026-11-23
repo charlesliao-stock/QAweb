@@ -6,7 +6,7 @@ import { type ScheduleSpanGroup, scheduleIntervalsInRange, groupSchedulesForRows
 import { scheduleDocId } from "../../../lib/scheduling";
 import type { IndicatorOpt, UnitMode, MatrixRow, CellValue } from "../model/types";
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
-import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow, separateOptsFromIndicator, isSeparateScoringRowKey } from "../../../lib/analysisRates";
+import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow, separateOptsFromIndicator, isSeparateScoringRowKey, separateBreakdownRowsPerson, separateBreakdownRowsUnit } from "../../../lib/analysisRates";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { scheduledIndicatorIdsForUnit } from "../model/defaults";
 import { recordDocToAnalysis } from "../../../lib/summaryStore";
@@ -824,6 +824,28 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     mode: UnitMode,
     sectionKey: string,
   ): PassRate {
+    // 分開計分列（2026-11-23）：不走題組解析（resolveDrillSection 只認
+    // 題目分組／逐題 key），直接以該組子集算整體率，與
+    // matrixScoringDetails／personScoringBreakdownRows 同口徑。
+    // 已封存格子沒有類別／審查項目拆分，sectionChartSeries 的封存分支
+    // 仍回 null（該欄無點），只在逐筆路徑出點。
+    if (isSeparateScoringRowKey(sectionKey)) {
+      const separate = separateOptsFromIndicator(indicator);
+      if (!separate) return { pass: 0, total: 0, rate: null };
+      const rows =
+        mode === "unit"
+          ? separateBreakdownRowsUnit(periodRecords, [column], indicator.threshold, separate)
+          : separateBreakdownRowsPerson(periodRecords, indicator.threshold, separate);
+      const row = rows.find((r) => r.key === sectionKey);
+      return row
+        ? {
+            pass: row.yes,
+            total: row.valid,
+            rate: row.rate,
+            ...(row.notCounted ? { notCounted: true as const } : {}),
+          }
+        : { pass: 0, total: 0, rate: null };
+    }
     const section = resolveDrillSection(indicator.questions, sectionKey, periodRecords);
     if (!section) return { pass: 0, total: 0, rate: null };
     if (mode === "unit") {

@@ -127,7 +127,8 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                   )}
                   <div className="score-breakdown">
                     {indSummary.scoringRows.map((row) => {
-                      // 分開計分列（2026-11-22）：只呈現，不支援下探／曲線／選項明細。
+                      // 分開計分列（2026-11-23）：整列不可點（不支援下探），
+                      // 但曲線圖按鈕開放；選項明細不開。
                       const isSeparateRow =
                         row.key.startsWith("reviewee-") ||
                         row.key.startsWith("audititem-");
@@ -161,7 +162,7 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                           }
                         >
                           <span>{row.isTotal ? indSel.name : row.label}</span>
-                          {!row.isTotal && !isSeparateRow && (
+                          {!row.isTotal && (
                             <span className="analysis-indicator-actions">
                               <button
                                 type="button"
@@ -178,8 +179,8 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
                               >
                                 <TrendingUp size={16} />
                               </button>
-                              {/* v1.53.0：歷史分組無現行題目，選項明細為空列，故不顯示文件圖示 */}
-                              {!row.key.startsWith("historical-") && (
+                              {/* v1.53.0：歷史分組無現行題目，選項明細為空列，故不顯示文件圖示；分開計分列不開選項明細 */}
+                              {!isSeparateRow && !row.key.startsWith("historical-") && (
                                 <button
                                   type="button"
                                   className="icon-button"
