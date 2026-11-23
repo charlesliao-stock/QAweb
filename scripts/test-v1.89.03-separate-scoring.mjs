@@ -1,8 +1,8 @@
 /**
  * 分開計分斷言測試（2026-11-22，函式驗證，無需 emulator）：
  * 1. 受審者「分開計分」開關：掛在非護理師開關下，預設開；審查項目
- *    「分開計分」開關：掛在審查項目開關下，預設關。兩開關經審核表設定
- *    工作表匯入／匯出往返一致。
+ *    不分開計分（2026-11-23 移除 auditItemSeparateScoring，舊檔該列忽略），
+ *    只分開統計。受審者開關經審核表設定工作表匯入／匯出往返一致。
  * 2. 結果分析分開計分列：人次／單位兩種口徑，總列＋各組列並存，各組
  *    各自判達閾值；兩開關都開時各自獨立、不交叉。
  * 3. 結果匯入範本：受審者類別欄只在開非護理師時加、審核項目欄在其後；
@@ -40,7 +40,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/separate-scoring-test.ts",
   `export { parseAuditSettingsSheet, auditSettingsTemplateRows, buildIndicatorExportSheets, parseResultSheet, validateResultSheet, resultTemplateRows, importIdentityDocId, importIndicatorEmptyHint } from "${ROOT}/src/lib/import";
-export { personScoringBreakdownRows, unitScoringBreakdownRows, separateOptsFromIndicator, isSeparateScoringRowKey, revieweeGroupOf } from "${ROOT}/src/lib/analysisRates";
+export { personScoringBreakdownRows, unitScoringBreakdownRows, separateOptsFromIndicator, isSeparateScoringRowKey, revieweeGroupOf, auditItemStatsOptsFromIndicator, auditItemStatsPerson, auditItemStatsUnit, auditItemFilterOptions, auditItemMatches } from "${ROOT}/src/lib/analysisRates";
 export { recordDocToAnalysis } from "${ROOT}/src/lib/summaryStore";
 export { normalizeAuditFormValue, emptyAuditFormValue } from "${ROOT}/src/lib/indicators";`,
 );
@@ -58,7 +58,7 @@ await build({
 const lib = createRequire("/tmp/separate-scoring-test.cjs")("/tmp/separate-scoring-test.cjs");
 
 // --- 1. 審核表設定：分開計分開關解析與預設 ---
-check("審核表設定：兩分開計分開關明確值可解析", () => {
+check("審核表設定：受審者分開計分開關明確值可解析；舊版審查項目分開計分列忽略不報錯", () => {
   const { errors, value } = lib.parseAuditSettingsSheet([
     ["項目", "值", "說明"],
     ["題目分組（開關）", "否", ""],
@@ -73,10 +73,10 @@ check("審核表設定：兩分開計分開關明確值可解析", () => {
   if (errors.length > 0) throw new Error(`解析報錯：${errors.join("；")}`);
   if (value.revieweeSeparateScoring !== false)
     throw new Error("受審者分開計分應為否");
-  if (value.auditItemSeparateScoring !== true)
-    throw new Error("審查項目分開計分應為是");
+  if ("auditItemSeparateScoring" in value)
+    throw new Error("審查項目分開計分開關已移除，解析後不應有此欄位");
 });
-check("審核表設定：未填時受審者分開計分預設開、審查項目分開計分預設關", () => {
+check("審核表設定：未填時受審者分開計分預設開；審查項目無分開計分開關", () => {
   const { errors, value } = lib.parseAuditSettingsSheet([
     ["項目", "值", "說明"],
     ["受審者包含護理師以外的人員（開關）", "是", ""],
@@ -88,14 +88,13 @@ check("審核表設定：未填時受審者分開計分預設開、審查項目�
   if (errors.length > 0) throw new Error(`解析報錯：${errors.join("；")}`);
   if (value.revieweeSeparateScoring !== true)
     throw new Error("受審者分開計分預設應為開");
-  if (value.auditItemSeparateScoring !== false)
-    throw new Error("審查項目分開計分預設應為關");
+  if ("auditItemSeparateScoring" in value)
+    throw new Error("審查項目分開計分開關已移除");
 });
-check("審核表設定範本含兩分開計分列；匯出→解析往返一致", () => {
+check("審核表設定範本含受審者分開計分列、不含審查項目分開計分列；匯出→解析往返一致", () => {
   const rows = lib.auditSettingsTemplateRows();
-  for (const item of ["受審者分開計分（開關）", "審查項目分開計分（開關）"]) {
-    if (!rows.some((r) => r[0] === item)) throw new Error(`範本缺 ${item}`);
-  }
+  if (!rows.some((r) => r[0] === "受審者分開計分（開關）")) throw new Error("範本缺受審者分開計分（開關）");
+  if (rows.some((r) => r[0] === "審查項目分開計分（開關）")) throw new Error("範本不應再有審查項目分開計分（開關）");
   const sheets = lib.buildIndicatorExportSheets({
     groupName: "品管組",
     code: "QI-001",
@@ -117,7 +116,6 @@ check("審核表設定範本含兩分開計分列；匯出→解析往返一致"
       useAuditItem: true,
       auditItemTitle: "引流管種類",
       auditItems: ["JP", "Hemovac"],
-      auditItemSeparateScoring: true,
       questions: [],
       questionGroups: [],
     },
@@ -128,15 +126,18 @@ check("審核表設定範本含兩分開計分列；匯出→解析往返一致"
   if (errors.length > 0) throw new Error(`匯出設定表解析報錯：${errors.join("；")}`);
   if (value.revieweeSeparateScoring !== false)
     throw new Error("匯出後受審者分開計分應為否");
-  if (value.auditItemSeparateScoring !== true)
-    throw new Error("匯出後審查項目分開計分應為是");
+  if ("auditItemSeparateScoring" in value)
+    throw new Error("匯出後不應有審查項目分開計分欄位");
 });
-check("normalizeAuditFormValue：舊資料缺分開計分欄位時補預設", () => {
+check("normalizeAuditFormValue：舊資料缺分開計分欄位時補預設；審查項目開關已移除", () => {
   const v = lib.normalizeAuditFormValue({});
   if (v.revieweeSeparateScoring !== true)
     throw new Error("舊資料受審者分開計分應補開");
-  if (v.auditItemSeparateScoring !== false)
-    throw new Error("舊資料審查項目分開計分應補關");
+  if ("auditItemSeparateScoring" in v)
+    throw new Error("審查項目分開計分開關已移除");
+  const withOld = lib.normalizeAuditFormValue({ auditItemSeparateScoring: true });
+  if ("auditItemSeparateScoring" in withOld)
+    throw new Error("舊資料的審查項目分開計分開關應被清掉");
   const off = lib.normalizeAuditFormValue({ auditFormVersion: 2, revieweeSeparateScoring: false });
   if (off.revieweeSeparateScoring !== false)
     throw new Error("明確關閉的受審者分開計分不應被補回開");
@@ -180,16 +181,18 @@ const PERSON_RECS = [
 const SEP_OPTS = {
   revieweeSeparate: true,
   revieweeOptions: ["家屬", "清潔人員"],
-  auditItemSeparate: true,
-  auditItems: ["JP", "Hemovac"],
-  auditItemTitle: "引流管種類",
 };
+const AUDIT_ITEM_OPTS = lib.auditItemStatsOptsFromIndicator({
+  useAuditItem: true,
+  auditItemTitle: "引流管種類",
+  auditItems: ["JP", "Hemovac"],
+});
 function rowByKey(rows, key) {
   const row = rows.find((r) => r.key === key);
   if (!row) throw new Error(`缺列 ${key}（現有：${rows.map((r) => r.key).join("、")}）`);
   return row;
 }
-check("人次口徑：總列＋受審者各組＋審查項目各組並存，各組各自判達閾值", () => {
+check("人次口徑：總列＋受審者各組並存，各組各自判達閾值；審查項目不列計分列", () => {
   const rows = lib.personScoringBreakdownRows(PERSON_RECS, [Q1], 80, SEP_OPTS);
   const total = rowByKey(rows, "indicator-total");
   if (!eq([total.yes, total.valid, total.rate], [2, 5, 40]))
@@ -203,24 +206,27 @@ check("人次口徑：總列＋受審者各組＋審查項目各組並存，各�
   const cleaner = rowByKey(rows, "reviewee-清潔人員");
   if (!eq([cleaner.yes, cleaner.valid, cleaner.rate], [0, 1, 0]))
     throw new Error(`清潔人員組實為 ${cleaner.yes}/${cleaner.valid}/${cleaner.rate}`);
-  const jp = rowByKey(rows, "audititem-JP");
-  if (!eq([jp.yes, jp.valid, jp.rate], [2, 3, 66.7]))
-    throw new Error(`JP 組實為 ${jp.yes}/${jp.valid}/${jp.rate}`);
-  const hemo = rowByKey(rows, "audititem-Hemovac");
-  if (!eq([hemo.yes, hemo.valid, hemo.rate], [0, 2, 0]))
-    throw new Error(`Hemovac 組實為 ${hemo.yes}/${hemo.valid}/${hemo.rate}`);
-  if (!rows.some((r) => r.label === "引流管種類：JP"))
-    throw new Error("審查項目列標籤未用題目名稱");
-});
-check("人次口徑：只開受審者分開計分時不出現審查項目列", () => {
-  const rows = lib.personScoringBreakdownRows(PERSON_RECS, [Q1], 80, {
-    ...SEP_OPTS,
-    auditItemSeparate: false,
-  });
   if (rows.some((r) => r.key.startsWith("audititem-")))
-    throw new Error("審查項目分開計分關時不應出現審查項目列");
-  if (!rows.some((r) => r.key === "reviewee-家屬"))
-    throw new Error("受審者分開計分列不應消失");
+    throw new Error("審查項目不分開計分，不應出現審查項目計分列");
+});
+check("審查項目分開統計：人次口徑各項目只算統計（全部／JP／Hemovac）", () => {
+  const all = lib.auditItemStatsPerson(PERSON_RECS, 80, "all");
+  if (!eq([all.pass, all.total, all.rate], [2, 5, 40]))
+    throw new Error(`全部實為 ${all.pass}/${all.total}/${all.rate}`);
+  const jp = lib.auditItemStatsPerson(PERSON_RECS, 80, "JP");
+  if (!eq([jp.pass, jp.total, jp.rate], [2, 3, 66.7]))
+    throw new Error(`JP 實為 ${jp.pass}/${jp.total}/${jp.rate}`);
+  const hemo = lib.auditItemStatsPerson(PERSON_RECS, 80, "Hemovac");
+  if (!eq([hemo.pass, hemo.total, hemo.rate], [0, 2, 0]))
+    throw new Error(`Hemovac 實為 ${hemo.pass}/${hemo.total}/${hemo.rate}`);
+  // 全部＝各項目疊加合併：人次與達標人次皆為各項目之和。
+  if (all.total !== jp.total + hemo.total || all.pass !== jp.pass + hemo.pass)
+    throw new Error("全部應為各項目疊加合併");
+  const opts = lib.auditItemFilterOptions(PERSON_RECS, AUDIT_ITEM_OPTS);
+  if (!eq(opts.map((o) => o.value), ["all", "JP", "Hemovac"]))
+    throw new Error(`切換選項實為 ${opts.map((o) => o.value).join("、")}`);
+  if (!lib.auditItemMatches("JP", PERSON_RECS[0]) || lib.auditItemMatches("JP", PERSON_RECS[3]))
+    throw new Error("auditItemMatches 判斷錯誤");
 });
 check("人次口徑：未開分開計分時不出現分開計分列", () => {
   const rows = lib.personScoringBreakdownRows(PERSON_RECS, [Q1], 80, undefined);
@@ -249,20 +255,34 @@ check("單位口徑：分開計分列以達標單位期間數計", () => {
   if (!eq([family.yes, family.valid, family.rate], [1, 1, 100]))
     throw new Error(`單位口徑家屬組實為 ${family.yes}/${family.valid}/${family.rate}`);
 });
-check("separateOptsFromIndicator：受審者缺值預設開、審查項目缺值預設關", () => {
+check("separateOptsFromIndicator：受審者缺值預設開；審查項目不經此路徑", () => {
   const opts = lib.separateOptsFromIndicator({
     includeNonNurseReviewee: true,
     nonNurseRevieweeOptions: ["家屬"],
     useAuditItem: true,
     auditItems: ["JP"],
   });
-  if (!opts || opts.revieweeSeparate !== true || opts.auditItemSeparate !== false)
+  if (!opts || opts.revieweeSeparate !== true || "auditItemSeparate" in opts)
     throw new Error(`選項實為 ${JSON.stringify(opts)}`);
   const none = lib.separateOptsFromIndicator({
     includeNonNurseReviewee: false,
     useAuditItem: false,
   });
-  if (none !== undefined) throw new Error("兩開關皆關時應回 undefined");
+  if (none !== undefined) throw new Error("受審者分開計分關時應回 undefined");
+  const stats = lib.auditItemStatsOptsFromIndicator({ useAuditItem: true, auditItemTitle: "引流管種類", auditItems: ["JP"] });
+  if (!stats || !eq(stats.items, ["JP"]) || stats.title !== "引流管種類")
+    throw new Error(`審查項目統計選項實為 ${JSON.stringify(stats)}`);
+  if (lib.auditItemStatsOptsFromIndicator({ useAuditItem: false }) !== undefined)
+    throw new Error("未開審查項目時統計選項應為 undefined");
+});
+check("審查項目分開統計：單位口徑各項目只算統計", () => {
+  const cols = [{ months: [{ year: 2026, month: 10 }] }];
+  const all = lib.auditItemStatsUnit(PERSON_RECS, cols, 80, "all");
+  if (!eq([all.pass, all.total, all.rate], [0, 2, 0]))
+    throw new Error(`單位口徑全部實為 ${all.pass}/${all.total}/${all.rate}`);
+  const jp = lib.auditItemStatsUnit(PERSON_RECS, cols, 80, "JP");
+  if (!eq([jp.pass, jp.total, jp.rate], [0, 1, 0]))
+    throw new Error(`單位口徑 JP 實為 ${jp.pass}/${jp.total}/${jp.rate}`);
 });
 check("revieweeGroupOf：舊紀錄缺類別視為護理師；「其他」取手動文字", () => {
   if (lib.revieweeGroupOf({}) !== "護理師") throw new Error("缺值應視為護理師");

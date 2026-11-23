@@ -18,6 +18,7 @@ import { effectiveThreshold, normalizeQuestions, stripInternalIdPrefix } from ".
 import type { AnalysisRecord } from "./analysisRates";
 import {
   buildReviewSummary,
+  separateKeysFromIndicator,
   summaryDocId,
   type ReviewSummary,
 } from "./reviewSummary";
@@ -106,6 +107,12 @@ function storedFromDoc(id: string, d: Record<string, unknown>): StoredSummary | 
     noSnapshotCount: Number(d.noSnapshotCount ?? 0),
     recordCount: Number(d.recordCount ?? 0),
     hasGroups: d.hasGroups === true,
+    separateKeys: Array.isArray((d.separateKeys as Record<string, unknown> | undefined)?.reviewee) || Array.isArray((d.separateKeys as Record<string, unknown> | undefined)?.auditItems)
+      ? {
+          reviewee: ((d.separateKeys as { reviewee?: unknown }).reviewee as string[] | undefined ?? []).map(String),
+          auditItems: ((d.separateKeys as { auditItems?: unknown }).auditItems as string[] | undefined ?? []).map(String),
+        }
+      : undefined,
     cells: d.cells as ReviewSummary["cells"],
     generatedBy: String(d.generatedBy ?? ""),
     generatedByName: String(d.generatedByName ?? ""),
@@ -189,6 +196,17 @@ export async function archiveInterval(
     records,
     questions,
     threshold,
+    // 封存 v2：記下封存當時的分類清單；日後新增分類時舊摘要須重新封存。
+    separateKeys: separateKeysFromIndicator({
+      includeNonNurseReviewee: indData.includeNonNurseReviewee === true,
+      nonNurseRevieweeOptions: Array.isArray(indData.nonNurseRevieweeOptions)
+        ? indData.nonNurseRevieweeOptions.map(String)
+        : [],
+      useAuditItem: indData.useAuditItem === true,
+      auditItems: Array.isArray(indData.auditItems)
+        ? indData.auditItems.map(String)
+        : [],
+    }),
   });
   const id = summaryDocId(target.indicatorId, target.category, target.period, target.start);
   await setDoc(doc(db, SUMMARY_COLLECTION, id), {

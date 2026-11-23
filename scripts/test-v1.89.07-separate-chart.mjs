@@ -5,13 +5,14 @@
  *    每組各一條曲線、各自判達閾值；全「否／無病人使用」的組該欄
  *    不列計（rate null，曲線跳過該點）。
  * 2. useResultsCompute.ts 的 sectionCellValue 對分開計分 key
- *    （reviewee-…／audititem-…）走分開計分子集，不再經
- *    resolveDrillSection 回 null。
+ *    （reviewee-…）走分開計分子集，不再經 resolveDrillSection 回 null；
+ *    審查項目不分開計分，改以 auditItemStatsPerson／Unit 做分開統計
+ *    （全部／各項目切換，同一時間只一條曲線）。
  * 3. IndicatorTab.tsx 分開計分列開放曲線圖按鈕，整列仍不可點
  *    （不開下探），選項明細仍不開。
  * 4. 總分列口徑不變。
- * 已封存格子沒有類別／審查項目拆分，sectionChartSeries 的封存分支
- * 仍回 null（該欄無點），只在逐筆路徑出點——本次不改。
+ * 封存 v2：格子自帶受審者／審查項目拆分，sectionChartSeries 的封存分支
+ * 可直接出分開計分列與審查項目總列的點；分組列與項目交叉仍需原始紀錄。
  */
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,7 +40,7 @@ const { build } = await import(
 );
 writeFileSync(
   "/tmp/separate-chart-test.ts",
-  `export { personScoringBreakdownRows, unitScoringBreakdownRows, separateBreakdownRowsPerson, separateBreakdownRowsUnit, separateOptsFromIndicator, isSeparateScoringRowKey } from "${ROOT}/src/lib/analysisRates";`,
+  `export { personScoringBreakdownRows, unitScoringBreakdownRows, separateBreakdownRowsPerson, separateBreakdownRowsUnit, separateOptsFromIndicator, isSeparateScoringRowKey, auditItemStatsPerson, auditItemStatsUnit } from "${ROOT}/src/lib/analysisRates";`,
 );
 await build({
   entryPoints: ["/tmp/separate-chart-test.ts"],
@@ -90,9 +91,6 @@ const RECS = [
 const SEP_OPTS = {
   revieweeSeparate: true,
   revieweeOptions: ["家屬", "清潔人員"],
-  auditItemSeparate: true,
-  auditItems: ["JP", "Hemovac"],
-  auditItemTitle: "引流管種類",
 };
 const COL_OCT = { months: [{ year: 2026, month: 10 }] };
 const COL_NOV = { months: [{ year: 2026, month: 11 }] };
@@ -124,11 +122,18 @@ check("人次口徑：受審者各組逐欄曲線點有數值、每月不同", (
   if (!eq([sectionRatePerson(RECS, COL_OCT, "reviewee-清潔人員"), sectionRatePerson(RECS, COL_NOV, "reviewee-清潔人員")], [0, 100]))
     throw new Error("清潔人員曲線不符");
 });
-check("人次口徑：審查項目各組逐欄曲線點有數值", () => {
-  if (!eq([sectionRatePerson(RECS, COL_OCT, "audititem-JP"), sectionRatePerson(RECS, COL_NOV, "audititem-JP")], [66.7, 66.7]))
-    throw new Error("JP 曲線不符");
-  if (!eq([sectionRatePerson(RECS, COL_OCT, "audititem-Hemovac"), sectionRatePerson(RECS, COL_NOV, "audititem-Hemovac")], [0, 100]))
-    throw new Error("Hemovac 曲線不符");
+check("人次口徑：審查項目分開統計逐欄曲線點有數值（只算統計、不判達標）", () => {
+  const jpOct = lib.auditItemStatsPerson(inMonths(RECS, COL_OCT), 80, "JP");
+  const jpNov = lib.auditItemStatsPerson(inMonths(RECS, COL_NOV), 80, "JP");
+  if (!eq([jpOct.rate, jpNov.rate], [66.7, 66.7]))
+    throw new Error(`JP 曲線實為 ${jpOct.rate}/${jpNov.rate}`);
+  const heOct = lib.auditItemStatsPerson(inMonths(RECS, COL_OCT), 80, "Hemovac");
+  const heNov = lib.auditItemStatsPerson(inMonths(RECS, COL_NOV), 80, "Hemovac");
+  if (!eq([heOct.rate, heNov.rate], [0, 100]))
+    throw new Error(`Hemovac 曲線實為 ${heOct.rate}/${heNov.rate}`);
+  const allOct = lib.auditItemStatsPerson(inMonths(RECS, COL_OCT), 80, "all");
+  if (!eq([allOct.pass, allOct.total, allOct.rate], [2, 5, 40]))
+    throw new Error(`全部曲線 10 月實為 ${allOct.pass}/${allOct.total}/${allOct.rate}`);
 });
 check("單位口徑：受審者／審查項目各組逐欄曲線點有數值", () => {
   if (!eq([sectionRateUnit(RECS, COL_OCT, "reviewee-護理師"), sectionRateUnit(RECS, COL_NOV, "reviewee-護理師")], [0, 100]))
@@ -137,10 +142,14 @@ check("單位口徑：受審者／審查項目各組逐欄曲線點有數值", (
     throw new Error("單位口徑家屬曲線不符");
   if (!eq([sectionRateUnit(RECS, COL_OCT, "reviewee-清潔人員"), sectionRateUnit(RECS, COL_NOV, "reviewee-清潔人員")], [0, 100]))
     throw new Error("單位口徑清潔人員曲線不符");
-  if (!eq([sectionRateUnit(RECS, COL_OCT, "audititem-JP"), sectionRateUnit(RECS, COL_NOV, "audititem-JP")], [0, 0]))
-    throw new Error("單位口徑 JP 曲線不符");
-  if (!eq([sectionRateUnit(RECS, COL_OCT, "audititem-Hemovac"), sectionRateUnit(RECS, COL_NOV, "audititem-Hemovac")], [0, 100]))
-    throw new Error("單位口徑 Hemovac 曲線不符");
+  const jpOct = lib.auditItemStatsUnit(inMonths(RECS, COL_OCT), [COL_OCT], 80, "JP");
+  const jpNov = lib.auditItemStatsUnit(inMonths(RECS, COL_NOV), [COL_NOV], 80, "JP");
+  if (!eq([jpOct.rate, jpNov.rate], [0, 0]))
+    throw new Error(`單位口徑 JP 曲線實為 ${jpOct.rate}/${jpNov.rate}`);
+  const heOct = lib.auditItemStatsUnit(inMonths(RECS, COL_OCT), [COL_OCT], 80, "Hemovac");
+  const heNov = lib.auditItemStatsUnit(inMonths(RECS, COL_NOV), [COL_NOV], 80, "Hemovac");
+  if (!eq([heOct.rate, heNov.rate], [0, 100]))
+    throw new Error(`單位口徑 Hemovac 曲線實為 ${heOct.rate}/${heNov.rate}`);
 });
 check("人次口徑：曲線點與分開計分列全期間口徑一致（同一組子集）", () => {
   // 全期間護理師 1/3 達標＝33.3；逐欄 33.3（10 月）與 100（11 月）為
@@ -166,17 +175,21 @@ check("總分列口徑不變", () => {
   if (!eq([total.yes, total.valid, total.rate], [5, 9, 55.6]))
     throw new Error(`總列實為 ${total.yes}/${total.valid}/${total.rate}`);
 });
-check("sectionCellValue：分開計分 key 走分開計分子集（原始碼檢查）", () => {
+check("sectionCellValue：分開計分 key 走分開計分子集、紀錄先按審查項目過濾（原始碼檢查）", () => {
   const src = readFileSync(resolve(ROOT, "src/features/results/hooks/useResultsCompute.ts"), "utf8");
   const idxSeparate = src.indexOf("isSeparateScoringRowKey(sectionKey)");
-  const idxResolve = src.indexOf("resolveDrillSection(indicator.questions, sectionKey, periodRecords)");
+  const idxResolve = src.indexOf("resolveDrillSection(indicator.questions, sectionKey, filteredRecords)");
   if (idxSeparate < 0) throw new Error("sectionCellValue 缺分開計分分支");
   if (idxResolve < 0 || idxSeparate > idxResolve)
     throw new Error("分開計分分支應在 resolveDrillSection 之前");
-  if (!src.includes("separateBreakdownRowsPerson(periodRecords, indicator.threshold, separate)"))
-    throw new Error("人次口徑未用 separateBreakdownRowsPerson");
-  if (!src.includes("separateBreakdownRowsUnit(periodRecords, [column], indicator.threshold, separate)"))
+  if (!src.includes("filterRecordsByAuditItem(periodRecords, indicator.id"))
+    throw new Error("sectionCellValue 未先按審查項目過濾紀錄");
+  if (!src.includes("separateBreakdownRowsPerson(filteredRecords, indicator.threshold, separate)"))
+    throw new Error("人次口徑未用 separateBreakdownRowsPerson（過濾後紀錄）");
+  if (!src.includes("separateBreakdownRowsUnit(filteredRecords, [column], indicator.threshold, separate)"))
     throw new Error("單位口徑未用 separateBreakdownRowsUnit（或未傳 separate）");
+  if (!src.includes("passRateFromCellsForBreakdown(hcs, \"auditItem\", itemFilter)"))
+    throw new Error("封存分支未以格子拆分出審查項目總列");
 });
 check("IndicatorTab：分開計分列有曲線按鈕、整列仍不可點、選項明細仍不開（原始碼檢查）", () => {
   const src = readFileSync(resolve(ROOT, "src/features/results/tabs/IndicatorTab.tsx"), "utf8");

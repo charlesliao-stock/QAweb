@@ -72,7 +72,7 @@ import {
   type StoredSummary,
 } from "../lib/summaryStore";
 import { endedIntervalsOf } from "../lib/archiveReminder";
-import { SUMMARY_SCHEMA_VERSION, isSummaryStale, summaryDocId } from "../lib/reviewSummary";
+import { SUMMARY_SCHEMA_VERSION, isSummaryStale, isSummaryBreakdownStale, separateKeysFromIndicator, summaryDocId } from "../lib/reviewSummary";
 import {
   approveEditRequest,
   loadPendingEditRequests,
@@ -149,6 +149,12 @@ interface IndicatorLite {
   status: string;
   /** 目前生效閾值（判斷封存摘要是否過期） */
   threshold: number;
+  /** 受審者包含護理師以外的人員（封存分類比對用） */
+  includeNonNurseReviewee?: boolean;
+  nonNurseRevieweeOptions?: string[];
+  /** 審查項目開關與選項（封存分類比對用） */
+  useAuditItem?: boolean;
+  auditItems?: string[];
 }
 
 interface RecordRow {
@@ -199,6 +205,8 @@ interface ActiveRow {
   indicatorName: string;
   /** 指標目前生效閾值 */
   indicatorThreshold: number;
+  /** 封存當時的分類清單（受審者類別／審查項目）；與摘要比對，分類變更即須重新封存 */
+  indicatorSeparateKeys: { reviewee: string[]; auditItems: string[] };
   groupId: string;
   groupName: string;
   /** v1.46.0：進度三態（進行中／已結束／待完成） */
@@ -474,6 +482,12 @@ export function AuditPage({
             groupId: typeof v.groupId === "string" ? v.groupId : "",
             status: typeof v.status === "string" ? v.status : "",
             threshold: effectiveThreshold(v),
+            includeNonNurseReviewee: v.includeNonNurseReviewee === true,
+            nonNurseRevieweeOptions: Array.isArray(v.nonNurseRevieweeOptions)
+              ? v.nonNurseRevieweeOptions.map(String)
+              : [],
+            useAuditItem: v.useAuditItem === true,
+            auditItems: Array.isArray(v.auditItems) ? v.auditItems.map(String) : [],
           });
         });
         const groupName = new Map<string, string>();
@@ -932,6 +946,7 @@ export function AuditPage({
             indicatorCode: ind.code,
             indicatorName: ind.name,
             indicatorThreshold: ind.threshold,
+            indicatorSeparateKeys: separateKeysFromIndicator(ind),
             groupId: ind.groupId,
             groupName: groupName.get(ind.groupId) ?? "未分類",
             state,
@@ -1961,14 +1976,19 @@ export function AuditPage({
                   {r.state === "ended" && r.endedTargets.length > 0 && (() => {
                     const overdue = r.canArchive && r.endedTargets.some((e) => e.overdue && !summaries.has(e.id));
                     const pend = pendingReqs.some((q) => r.endedTargets.some((e) => q.archiveIds.includes(e.id)));
-                    const stale = r.endedTargets.some((e) => {
+                    const staleThreshold = r.endedTargets.some((e) => {
                       const summary = summaries.get(e.id);
                       return !!summary && isSummaryStale(summary, r.indicatorThreshold);
                     });
+                    const staleBreakdown = r.endedTargets.some((e) => {
+                      const summary = summaries.get(e.id);
+                      return !!summary && isSummaryBreakdownStale(summary, r.indicatorSeparateKeys);
+                    });
+                    const stale = staleThreshold || staleBreakdown;
                     if (!overdue && !pend && !stale) return null;
                     return (
                       <p className={`audit-review-card-alert${overdue || stale ? " is-warning" : ""}`}>
-                        {[overdue ? "逾期未封存" : "", pend ? "有待審修改" : "", stale ? "摘要已過期（閾值已變更），請重新封存" : ""]
+                        {[overdue ? "逾期未封存" : "", pend ? "有待審修改" : "", staleThreshold ? "摘要已過期（閾值已變更），請重新封存" : "", staleBreakdown ? "摘要分類已變更，請重新封存" : ""]
                           .filter(Boolean)
                           .join("・")}
                       </p>
@@ -2149,10 +2169,15 @@ export function AuditPage({
                               const pend = pendingReqs.some((q) =>
                                 r.endedTargets.some((e) => q.archiveIds.includes(e.id)),
                               );
-                              const stale = r.endedTargets.some((e) => {
+                              const staleThreshold = r.endedTargets.some((e) => {
                                 const sm = summaries.get(e.id);
                                 return !!sm && isSummaryStale(sm, r.indicatorThreshold);
                               });
+                              const staleBreakdown = r.endedTargets.some((e) => {
+                                const sm = summaries.get(e.id);
+                                return !!sm && isSummaryBreakdownStale(sm, r.indicatorSeparateKeys);
+                              });
+                              const stale = staleThreshold || staleBreakdown;
                               if (!overdue && !pend && !stale) return null;
                               return (
                                 <span
@@ -2162,7 +2187,8 @@ export function AuditPage({
                                   {[
                                     overdue ? "逾期未封存" : "",
                                     pend ? "有待審修改" : "",
-                                    stale ? "摘要已過期（閾值已變更），請重新封存" : "",
+                                    staleThreshold ? "摘要已過期（閾值已變更），請重新封存" : "",
+                                    staleBreakdown ? "摘要分類已變更，請重新封存" : "",
                                   ]
                                     .filter(Boolean)
                                     .join("・")}

@@ -2,7 +2,7 @@ import { DrillModal } from "../components/DrillModal";
 import type { ResultsView } from "../hooks/useResultsAnalysis";
 
 export function DrillViewBlock({ ctx }: { ctx: ResultsView }) {
-  const { drill, setDrill, ensureHistory, ensureMonths, cellsOfInd, historyBusy, historyNote, recordIndex, indOf, unitNameOf, drillCapaSpans, hasTempReview, hideEmptyMonths, setHideEmptyMonths } = ctx;
+  const { drill, setDrill, ensureHistory, ensureMonths, cellsOfInd, historyBusy, historyNote, recordIndex, indOf, unitNameOf, drillCapaSpans, hasTempReview, hideEmptyMonths, setHideEmptyMonths, auditItemFilterFor, auditItemFilterLabelFor } = ctx;
 
   return <>{drill && !drill.pickMonths && (
         <DrillModal
@@ -31,6 +31,8 @@ export function DrillViewBlock({ ctx }: { ctx: ResultsView }) {
           onNeedHistory={ensureHistory}
           onNeedMonths={ensureMonths}
           summaryCellsFor={cellsOfInd}
+          auditItemFilter={auditItemFilterFor(drill.indicatorId)}
+          auditItemFilterLabel={auditItemFilterLabelFor(drill.indicatorId)}
           historyBusy={historyBusy}
           historyNote={historyNote}
           recordIndex={recordIndex}

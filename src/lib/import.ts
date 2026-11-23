@@ -559,7 +559,6 @@ export interface AuditSettingsValue {
   includeNonNurseReviewee: boolean;
   nonNurseRevieweeOptions: string[];
   revieweeSeparateScoring: boolean;
-  auditItemSeparateScoring: boolean;
   showReviewable: boolean;
 }
 
@@ -573,9 +572,8 @@ export function emptyAuditSettingsValue(): AuditSettingsValue {
     auditItems: [],
     includeNonNurseReviewee: false,
     nonNurseRevieweeOptions: [],
-    // 分開計分（2026-11-22）：受審者預設開、審查項目預設關。
+    // 分開計分（2026-11-22）：受審者預設開；審查項目不分開計分、只分開統計。
     revieweeSeparateScoring: true,
-    auditItemSeparateScoring: false,
     showReviewable: false,
   };
 }
@@ -619,8 +617,9 @@ export function parseAuditSettingsSheet(rows: string[][]): {
       boolOf(item, raw, "includeNonNurseReviewee");
     else if (item.startsWith("受審者分開計分"))
       boolOf(item, raw, "revieweeSeparateScoring");
-    else if (item.startsWith("審查項目分開計分"))
-      boolOf(item, raw, "auditItemSeparateScoring");
+    else if (item.startsWith("審查項目分開計分")) {
+      // 舊版設定已移除（審查項目不分開計分、只分開統計）：舊檔此列忽略，不報錯。
+    }
     else if (item.startsWith("顯示是否可進行審查"))
       boolOf(item, raw, "showReviewable");
     else if (item === "審查項目" || item.startsWith("審查項目（開關）"))
@@ -659,7 +658,6 @@ export function auditSettingsTemplateRows(): string[][] {
     ["審查項目（開關）", "是", "「是」：審核表第 2 題出現審查項目"],
     ["審查項目題目名稱", "引流管種類", "審查項目開關開時必填"],
     ["審查項目選項（以；分隔）", "JP；Pigtail；Hemovac", "手動輸入，每一項為獨立選項"],
-    ["審查項目分開計分（開關）", "否", "「是」：每個審查項目各一組，各組各自判達閾值，總分也同時呈現；預設關"],
     ["非護理師受審者類別（以；分隔）", "家屬；清潔人員", "手動輸入，不含「其他」"],
   ];
 }
@@ -1005,7 +1003,6 @@ export function buildIndicatorExportSheets(input: IndicatorExportInput): {
       audit.useAuditItem ? audit.auditItems.join("；") : "",
       descOf("審查項目選項（以；分隔）"),
     ],
-    ["審查項目分開計分（開關）", yesNo(audit.auditItemSeparateScoring), descOf("審查項目分開計分（開關）")],
     [
       "非護理師受審者類別（以；分隔）",
       audit.nonNurseRevieweeOptions.join("；"),

@@ -25,8 +25,6 @@ export interface IndicatorOpt {
   useAuditItem: boolean;
   /** 審查項目題目名稱（分開計分列標籤用） */
   auditItemTitle: string;
-  /** 審查項目分開計分開關（預設關；須先開審查項目） */
-  auditItemSeparateScoring: boolean;
   /** 顯示是否可進行審查開關（2026-11-22）：開時匯入範本多一欄
    * 「是否可進行審查」（受審者類別／審核項目欄之後、第一題之前） */
   showReviewable: boolean;
@@ -83,6 +81,10 @@ export interface ChartModalData {
   /** v1.53.0：分組曲線（sectionKey：group-…／question-…／historical-…）；無值＝整支指標 */
   sectionKey?: string;
   sectionLabel?: string;
+  /** 審查項目分開統計（2026-11-23）：重開曲線時沿用的範圍標籤 */
+  scopeLabel?: string;
+  /** 審查項目分開統計（2026-11-23）：重開曲線時沿用的期間欄（RowSpan） */
+  spans?: import("../../../lib/analysisSpans").RowSpan[];
 }
 
 /** v1.53.0：分組參照（分組子列／分組明細列的 key＋顯示名稱） */
@@ -103,6 +105,8 @@ export interface DocModalData {
   /** v1.53.0：分組選項明細（只列該組題目）；無值＝整支指標 */
   sectionKey?: string;
   sectionLabel?: string;
+  /** 審查項目分開統計（2026-11-23）：重開選項明細時沿用的範圍標籤 */
+  scopeLabel?: string;
 }
 
 /** 下探狀態：L1 單位矩陣（l2UnitId 為 null）；L2 人員各選項結果（l2UnitId 有值） */

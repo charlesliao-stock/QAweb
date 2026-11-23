@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { recordsForIndex } from "../../../lib/resultsMatrix";
 import { firstMonthLabel, type RowSpan } from "../../../lib/analysisSpans";
-import { unitPeriodPassRateFromCells, passRateFromCells, cellsInMonths, unitPassRateFromCells, columnThresholdFromCells, unitScoringRowsFromCells, personScoringRowsFromCells, questionSummariesFromCells } from "../../../lib/reviewSummary";
+import { unitPeriodPassRateFromCells, passRateFromCells, cellsInMonths, unitPassRateFromCells, columnThresholdFromCells, unitScoringRowsFromCells, personScoringRowsFromCells, questionSummariesFromCells, passRateFromCellsForBreakdown, unitPassRateFromCellsForBreakdown, unitPeriodPassRateFromCellsForBreakdown } from "../../../lib/reviewSummary";
 import { columnTempNote } from "../../../lib/tempChartNote";
-import { formatPassRate, optionDetailRows, unitPeriodPassRate, passRateOf, unitPassRate, recordsInMonths, type PassRate, columnThresholdOf, unitScoringBreakdownRows, personScoringBreakdownRows, questionErrorRowsFromSummaries, questionErrorRows, collectConsolidatedRecordNotes, separateOptsFromIndicator, isSeparateScoringRowKey } from "../../../lib/analysisRates";
+import { formatPassRate, optionDetailRows, unitPeriodPassRate, passRateOf, unitPassRate, recordsInMonths, type PassRate, columnThresholdOf, unitScoringBreakdownRows, personScoringBreakdownRows, questionErrorRowsFromSummaries, questionErrorRows, collectConsolidatedRecordNotes, separateOptsFromIndicator, isSeparateScoringRowKey, AUDIT_ITEM_FILTER_ALL } from "../../../lib/analysisRates";
 import type { ResultsCtx } from "./useResultsCtx";
 
 export function useResultsAnalysis(prev: ResultsCtx) {
-  const { selIndicator, selUnitI, recordIndex, allMonths, indOf, hybridByInd, spansForIndicator, visibleColumns, archiveCtx, appliedColumns, tempTaskIds, tempTaskKeys, drill, capaSpansForIndicator, indUnit, errorUnit, errorUnitCode } = prev;
+  const { selIndicator, selUnitI, recordIndex, allMonths, indOf, hybridByInd, spansForIndicator, visibleColumns, archiveCtx, appliedColumns, tempTaskIds, tempTaskKeys, drill, capaSpansForIndicator, indUnit, errorUnit, errorUnitCode, auditItemFilters, auditItemOptsFor, auditItemOptionsFor, auditItemFilterFor, auditItemFilterLabelFor, filterRecordsByAuditItem } = prev;
 
   /** v1.88.33 Q3：指標模式選了單位時，摘要／曲線／細項皆只看該單位（"all"＝全部）。 */
   const indUnitCode = selUnitI === "all" ? undefined : selUnitI === "NA" ? "" : selUnitI;
@@ -74,16 +74,28 @@ export function useResultsAnalysis(prev: ResultsCtx) {
   const indSummary = useMemo(() => {
     if (!indSel) return null;
     const th = indSel.threshold;
+    // 審查項目分開統計（2026-11-23）：該指標的切換狀態（"all"＝全部）。
+    const itemFilter = auditItemFilterFor(selIndicator);
+    const itemFiltered = itemFilter !== AUDIT_ITEM_FILTER_ALL;
+    const itemLabel = auditItemFilterLabelFor(selIndicator);
     if (hybridCells) {
       const cells = hybridCells;
-      const unitPr = unitPeriodPassRateFromCells(cells, indSpans, th);
-      const merged = passRateFromCells(cells);
+      const unitPr = itemFiltered
+        ? unitPeriodPassRateFromCellsForBreakdown(cells, indSpans, th, "auditItem", itemFilter)
+        : unitPeriodPassRateFromCells(cells, indSpans, th);
+      const merged = itemFiltered
+        ? passRateFromCellsForBreakdown(cells, "auditItem", itemFilter)
+        : passRateFromCells(cells);
       const perColumn = indSpans.map((column) => {
         const cs = cellsInMonths(cells, column.months);
         return {
           column,
           cs,
-          pr: indUnit === "unit" ? unitPassRateFromCells(cs, th) : passRateFromCells(cs),
+          pr: itemFiltered
+            ? indUnit === "unit"
+              ? unitPassRateFromCellsForBreakdown(cs, th, "auditItem", itemFilter)
+              : passRateFromCellsForBreakdown(cs, "auditItem", itemFilter)
+            : indUnit === "unit" ? unitPassRateFromCells(cs, th) : passRateFromCells(cs),
         };
       });
       const pts = perColumn.filter((point) => point.pr.rate != null);
@@ -95,10 +107,23 @@ export function useResultsAnalysis(prev: ResultsCtx) {
         ),
       );
       // 新模板 2026-11-22：「否／無病人使用」算已審查件數（total），不計入計分（merged）
-      const reviewedTotal = cells.reduce(
-        (n, c) => n + (c.reviewedTotal ?? c.total),
-        0,
+      const reviewedTotal = itemFiltered
+        ? cells.reduce(
+            (n, c) => n + (c.separate?.auditItem?.[itemFilter]?.reviewed ?? 0),
+            0,
+          )
+        : cells.reduce(
+            (n, c) => n + (c.reviewedTotal ?? c.total),
+            0,
+          );
+      // 封存 v2：格子自帶受審者分開計分拆分；舊版（v1）摘要無拆分，
+      // 分開計分列需重新封存或載入原始紀錄。
+      const hasSeparateInCells = cells.some(
+        (c) =>
+          (c.separate && Object.keys(c.separate.reviewee).length > 0) ||
+          (c.separate && Object.keys(c.separate.auditItem).length > 0),
       );
+      const separate = separateOptsFromIndicator(indSel);
       return {
         unitCount: new Set(cells.map((c) => c.unitId)).size,
         total: reviewedTotal,
@@ -116,34 +141,45 @@ export function useResultsAnalysis(prev: ResultsCtx) {
         ),
         chartCols: pts.map((point) => point.column),
         optionRows: [] as ReturnType<typeof optionDetailRows>,
-        // 分開計分（2026-11-22）：已封存摘要的格子沒有受審者類別／審查項目
-      // 拆分，無法從格子重算；需「載入原始紀錄」後才顯示分開計分列。
-      separateRowsUnavailable: Boolean(separateOptsFromIndicator(indSel)),
-      scoringRows: !indSel.groupScoring
-          ? []
-          : indUnit === "unit"
-            ? unitScoringRowsFromCells(cells, indSel.questions, indSpans, th)
-            : personScoringRowsFromCells(cells, indSel.questions),
+        // 審查項目已篩選時，封存格無法把分組／分開計分列與項目交叉，
+        // 計分明細只留總列（該項目的統計），其餘列需載入原始紀錄。
+        scoringRowsItemFiltered: itemFiltered,
+        separateRowsUnavailable: itemFiltered
+          ? true
+          : Boolean(separate) && !hasSeparateInCells,
+        scoringRows: itemFiltered
+          ? [{ key: "indicator-total", label: "", yes: merged.pass, valid: merged.total, rate: merged.rate, isTotal: true, ...(merged.notCounted ? { notCounted: true as const } : {}) }]
+          : !indSel.groupScoring
+            ? []
+            : indUnit === "unit"
+              ? unitScoringRowsFromCells(cells, indSel.questions, indSpans, th, separate)
+              : personScoringRowsFromCells(cells, indSel.questions, separate),
+        auditItemOpts: auditItemOptsFor(selIndicator),
+        auditItemOptions: auditItemOptionsFor(selIndicator),
+        auditItemFilter: itemFilter,
+        auditItemFilterLabel: itemLabel,
       };
     }
-    const unitIds = new Set(indRecs.map((record) => record.unitId));
-    const unitPr = unitPeriodPassRate(indRecs, indSpans, th);
-    const merged = passRateOf(indRecs, th);
+    // 逐筆路徑：先以所選審查項目過濾紀錄，摘要／曲線／計分明細／選項明細皆為該項目統計。
+    const filteredRecs = filterRecordsByAuditItem(indRecs, selIndicator);
+    const unitIds = new Set(filteredRecs.map((record) => record.unitId));
+    const unitPr = unitPeriodPassRate(filteredRecs, indSpans, th);
+    const merged = passRateOf(filteredRecs, th);
     const perColumn =
       indUnit === "unit"
-        ? indSpans.map((column) => ({ column, pr: unitPassRate(recordsInMonths(indRecs, column.months), th) }))
-        : indSpans.map((column) => ({ column, pr: passRateOf(recordsInMonths(indRecs, column.months), th) }));
+        ? indSpans.map((column) => ({ column, pr: unitPassRate(recordsInMonths(filteredRecs, column.months), th) }))
+        : indSpans.map((column) => ({ column, pr: passRateOf(recordsInMonths(filteredRecs, column.months), th) }));
     const pts = perColumn.filter(
       (point): point is { column: RowSpan; pr: PassRate } & { pr: { rate: number } } => point.pr.rate != null,
     );
-    const optionRows = optionDetailRows(indRecs, indSel.questions);
+    const optionRows = optionDetailRows(filteredRecs, indSel.questions);
     // 分開計分（2026-11-22）：分組計分關時也顯示（總列＋各組列）；分組計分
     // 開時總列＋分組列＋分開計分列並存。
     const separate = separateOptsFromIndicator(indSel);
     const allScoringRows =
       indUnit === "unit"
-        ? unitScoringBreakdownRows(indRecs, indSel.questions, indSpans, th, separate)
-        : personScoringBreakdownRows(indRecs, indSel.questions, th, separate);
+        ? unitScoringBreakdownRows(filteredRecs, indSel.questions, indSpans, th, separate)
+        : personScoringBreakdownRows(filteredRecs, indSel.questions, th, separate);
     const scoringRows = indSel.groupScoring
       ? allScoringRows
       : allScoringRows.filter(
@@ -152,15 +188,15 @@ export function useResultsAnalysis(prev: ResultsCtx) {
     // v1.59.0：曲線圖加審標註（與 chartSeries 同一判別：該欄紀錄對上加審任務月鍵）
     const chartNotes = pts.map((point) =>
       columnTempNote(
-        recordsInMonths(indRecs, point.column.months),
+        recordsInMonths(filteredRecs, point.column.months),
         tempTaskKeys,
         point.column.months.length,
       ),
     );
     return {
-      unitCount: unitIds.size, total: indRecs.length, unitPr, personPr: merged,
+      unitCount: unitIds.size, total: filteredRecs.length, unitPr, personPr: merged,
       // v1.44.0：結果分析不再讀預存摘要；明細只含本人單位範圍，不提供全院彙總。
-      ownPersonPr: merged, ownTotal: indRecs.length,
+      ownPersonPr: merged, ownTotal: filteredRecs.length,
       chartValues: pts.map((point) => point.pr.rate as number),
       // v1.88.45：曲線一個區間一個點，X 軸標籤為區間第一個月。
       chartLabels: pts.map((point) => firstMonthLabel(point.column)),
@@ -168,7 +204,7 @@ export function useResultsAnalysis(prev: ResultsCtx) {
       chartNotes,
       chartThresholds: pts.map((point) =>
         indUnit === "person"
-          ? columnThresholdOf(recordsInMonths(indRecs, point.column.months), th)
+          ? columnThresholdOf(recordsInMonths(filteredRecs, point.column.months), th)
           : th > 0 ? th : null,
       ),
       chartCols: pts.map((point) => point.column),
@@ -178,9 +214,16 @@ export function useResultsAnalysis(prev: ResultsCtx) {
       scoringRows,
       // 逐筆路徑一定有原始紀錄，分開計分列可直接算出。
       separateRowsUnavailable: false,
+      scoringRowsItemFiltered: false,
+      auditItemOpts: auditItemOptsFor(selIndicator),
+      auditItemOptions: auditItemOptionsFor(selIndicator),
+      auditItemFilter: itemFilter,
+      auditItemFilterLabel: itemLabel,
     };
-  }, [indRecs, indSel, indUnit, indSpans, tempTaskKeys, hybridCells]);
+  }, [indRecs, indSel, indUnit, indSpans, tempTaskKeys, hybridCells, auditItemFilters]);
 
+  // 審查項目分開統計：錯誤題目分析也依所選項目過濾（封存路徑無原始紀錄時
+  // 仍為全部；逐筆路徑以過濾後紀錄計算）。
   const errorAnalysisRows = hybridCells
     ? questionErrorRowsFromSummaries(
         questionSummariesFromCells(
@@ -188,9 +231,12 @@ export function useResultsAnalysis(prev: ResultsCtx) {
         ),
       )
     : questionErrorRows(
-        errorUnit === "all"
-          ? indRecs
-          : indRecs.filter((record) => record.unitId === errorUnitCode),
+        filterRecordsByAuditItem(
+          errorUnit === "all"
+            ? indRecs
+            : indRecs.filter((record) => record.unitId === errorUnitCode),
+          selIndicator ?? "",
+        ),
       );
 
   /**
@@ -199,12 +245,14 @@ export function useResultsAnalysis(prev: ResultsCtx) {
    */
   const indNotes = useMemo(() => {
     if (!indSel || hybridCells) return [];
-    const source =
+    const source = filterRecordsByAuditItem(
       errorUnit === "all"
         ? indRecs
-        : indRecs.filter((record) => record.unitId === errorUnitCode);
+        : indRecs.filter((record) => record.unitId === errorUnitCode),
+      selIndicator ?? "",
+    );
     return collectConsolidatedRecordNotes(source, indSel.questions);
-  }, [indRecs, indSel, errorUnit, errorUnitCode, hybridCells]);
+  }, [indRecs, indSel, errorUnit, errorUnitCode, hybridCells, auditItemFilters]);
 
   return {
     indSel,

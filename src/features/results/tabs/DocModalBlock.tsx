@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
 import { OptionDetailTable } from "../components/small";
+import { AuditItemFilterSelect } from "../components/AuditItemFilterSelect";
 import type { ResultsView } from "../hooks/useResultsAnalysis";
 
 export function DocModalBlock({ ctx }: { ctx: ResultsView }) {
-  const { docModal, setDocModal, indOf, openDrill, allPeriodColumn } = ctx;
+  const { docModal, setDocModal, indOf, openDrill, openDoc, allPeriodColumn, auditItemOptsFor, auditItemOptionsFor, auditItemFilterFor, setAuditItemFilter } = ctx;
 
   return <>{docModal && (
         <div
@@ -30,6 +31,32 @@ export function DocModalBlock({ ctx }: { ctx: ResultsView }) {
                 <X size={16} />
               </button>
             </div>
+            {(() => {
+              const itemOpts = auditItemOptsFor(docModal.indicatorId);
+              if (!itemOpts) return null;
+              return (
+                <div className="results-matrix-toggle">
+                  <AuditItemFilterSelect
+                    options={auditItemOptionsFor(docModal.indicatorId)}
+                    value={auditItemFilterFor(docModal.indicatorId)}
+                    onChange={(v) => {
+                      setAuditItemFilter(docModal.indicatorId, v);
+                      openDoc(
+                        docModal.indicatorId,
+                        docModal.unitId,
+                        docModal.scopeLabel ?? "全部單位",
+                        docModal.mode,
+                        docModal.sectionKey
+                          ? { key: docModal.sectionKey, label: docModal.sectionLabel ?? "" }
+                          : undefined,
+                        v,
+                      );
+                    }}
+                    label={itemOpts.title}
+                  />
+                </div>
+              );
+            })()}
             <OptionDetailTable
               rows={docModal.rows}
               threshold={indOf.get(docModal.indicatorId)?.threshold}

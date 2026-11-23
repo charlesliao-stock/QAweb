@@ -144,12 +144,111 @@ export interface SeparateBreakdownOptions {
   revieweeSeparate?: boolean;
   /** 非護理師類別清單（顯示順序；護理師永遠第一組） */
   revieweeOptions?: string[];
-  /** 審查項目分開計分開關（須先開「審查項目」） */
-  auditItemSeparate?: boolean;
+}
+
+/** 審查項目分開統計（不分開計分）：各項目只算統計，不各自判達閾值。 */
+export interface AuditItemStatsOptions {
   /** 審查項目清單（顯示順序） */
-  auditItems?: string[];
+  items: string[];
   /** 審查項目題目名稱（列標籤用；缺值＝「審查項目」） */
+  title?: string;
+}
+
+/** 審查項目篩選值："all"＝全部；"__empty__"＝未填審查項目；其餘＝項目名稱。 */
+export type AuditItemFilter = string;
+export const AUDIT_ITEM_FILTER_ALL = "all";
+export const AUDIT_ITEM_FILTER_EMPTY = "__empty__";
+
+/** 該筆紀錄是否屬於所選審查項目（"all"＝全部）。 */
+export function auditItemMatches(item: AuditItemFilter, r: AnalysisRecord): boolean {
+  if (item === AUDIT_ITEM_FILTER_ALL) return true;
+  const v = (r.auditItem ?? "").trim();
+  if (item === AUDIT_ITEM_FILTER_EMPTY) return v === "";
+  return v === item;
+}
+
+/** 審查項目篩選選項：全部＋清單項目＋紀錄裡有、清單裡沒有的值＋未填組。 */
+export function auditItemFilterOptions(
+  records: AnalysisRecord[],
+  opts: AuditItemStatsOptions,
+): { value: string; label: string }[] {
+  const title = (opts.title ?? "").trim() || "審查項目";
+  const out: { value: string; label: string }[] = [
+    { value: AUDIT_ITEM_FILTER_ALL, label: "全部" },
+  ];
+  const seen = new Set<string>();
+  for (const item of opts.items.map((x) => x.trim()).filter(Boolean)) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push({ value: item, label: item });
+  }
+  let hasEmpty = false;
+  for (const r of records) {
+    const item = (r.auditItem ?? "").trim();
+    if (item === "") {
+      hasEmpty = true;
+      continue;
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push({ value: item, label: item });
+    }
+  }
+  if (hasEmpty) out.push({ value: AUDIT_ITEM_FILTER_EMPTY, label: `${title}：未填審查項目` });
+  return out;
+}
+
+/** 由指標設定推出審查項目統計選項：開「審查項目」才有；否則回 undefined。 */
+export function auditItemStatsOptsFromIndicator(ind: {
+  useAuditItem?: boolean;
   auditItemTitle?: string;
+  auditItems?: string[];
+}): AuditItemStatsOptions | undefined {
+  if (ind.useAuditItem !== true) return undefined;
+  return {
+    items: ind.auditItems ?? [],
+    title: ind.auditItemTitle,
+  };
+}
+
+/** 審查項目統計（人次口徑）：該項目子集的達標人次／總人次／率（只算統計）。 */
+export function auditItemStatsPerson(
+  records: AnalysisRecord[],
+  threshold: number,
+  item: AuditItemFilter,
+): PassRate {
+  return passRateOf(records.filter((r) => auditItemMatches(item, r)), threshold);
+}
+
+/** 審查項目統計（單位口徑）：該項目子集的達標單位期間數／單位期間數／率。 */
+export function auditItemStatsUnit(
+  records: AnalysisRecord[],
+  columns: { months: { year: number; month: number }[] }[],
+  threshold: number,
+  item: AuditItemFilter,
+): PassRate {
+  const subset = records.filter((r) => auditItemMatches(item, r));
+  const scored = scoredRecords(subset);
+  let pass = 0;
+  let valid = 0;
+  for (const column of columns) {
+    for (const unitRecords of groupByUnit(
+      recordsInMonths(scored, column.months),
+    ).values()) {
+      const pr = passRateOf(unitRecords, threshold);
+      if (pr.total === 0) continue;
+      valid += 1;
+      if (isUnitPassing(pr.rate, threshold)) pass += 1;
+    }
+  }
+  return {
+    pass,
+    total: valid,
+    rate: valid > 0 ? round1((pass / valid) * 100) : null,
+    ...(subset.length > 0 && scored.length === 0
+      ? { notCounted: true as const }
+      : {}),
+  };
 }
 
 function separateGroupKeys(
@@ -189,46 +288,6 @@ function separateGroupKeys(
       }
     }
   }
-  if (opts.auditItemSeparate) {
-    const title = (opts.auditItemTitle ?? "").trim() || "審查項目";
-    const listed = (opts.auditItems ?? [])
-      .map((x) => x.trim())
-      .filter(Boolean);
-    const seen = new Set<string>();
-    for (const item of listed) {
-      if (seen.has(item)) continue;
-      seen.add(item);
-      out.push({
-        key: `audititem-${item}`,
-        label: `${title}：${item}`,
-        match: (r) => (r.auditItem ?? "").trim() === item,
-      });
-    }
-    // 清單外的值（例如舊紀錄）也各列一組；未填者併為一組。
-    let hasEmpty = false;
-    for (const r of records) {
-      const item = (r.auditItem ?? "").trim();
-      if (item === "") {
-        hasEmpty = true;
-        continue;
-      }
-      if (!seen.has(item)) {
-        seen.add(item);
-        out.push({
-          key: `audititem-${item}`,
-          label: `${title}：${item}`,
-          match: (x) => (x.auditItem ?? "").trim() === item,
-        });
-      }
-    }
-    if (hasEmpty) {
-      out.push({
-        key: "audititem-__empty__",
-        label: `${title}：未填審查項目`,
-        match: (r) => (r.auditItem ?? "").trim() === "",
-      });
-    }
-  }
   return out;
 }
 
@@ -259,35 +318,27 @@ export function separateBreakdownRowsPerson(
 }
 
 /**
- * 由指標設定推出分開計分選項：任一分開計分開關開著（且父開關開著）才回
+ * 由指標設定推出分開計分選項：受審者分開計分開關開著（且父開關開著）才回
  * 選項，否則回 undefined（結果分析只顯示總分／分組列）。
+ * 審查項目不分開計分（只分開統計，見 auditItemStatsOptsFromIndicator）。
  */
 export function separateOptsFromIndicator(ind: {
   includeNonNurseReviewee?: boolean;
   nonNurseRevieweeOptions?: string[];
   revieweeSeparateScoring?: boolean;
-  useAuditItem?: boolean;
-  auditItemTitle?: string;
-  auditItemSeparateScoring?: boolean;
-  auditItems?: string[];
 }): SeparateBreakdownOptions | undefined {
   const revieweeSeparate =
     ind.includeNonNurseReviewee === true && ind.revieweeSeparateScoring !== false;
-  const auditItemSeparate =
-    ind.useAuditItem === true && ind.auditItemSeparateScoring === true;
-  if (!revieweeSeparate && !auditItemSeparate) return undefined;
+  if (!revieweeSeparate) return undefined;
   return {
     revieweeSeparate,
     revieweeOptions: ind.nonNurseRevieweeOptions ?? [],
-    auditItemSeparate,
-    auditItems: ind.auditItems ?? [],
-    auditItemTitle: ind.auditItemTitle,
   };
 }
 
-/** 是否為分開計分列（受審者／審查項目；總列與分組列不是）。 */
+/** 是否為分開計分列（受審者；總列與分組列不是；審查項目不列計分列）。 */
 export function isSeparateScoringRowKey(key: string): boolean {
-  return key.startsWith("reviewee-") || key.startsWith("audititem-");
+  return key.startsWith("reviewee-");
 }
 export function separateBreakdownRowsUnit(
   records: AnalysisRecord[],
@@ -866,6 +917,14 @@ export function resolveDrillSection(
   if (found) {
     return {
       ids: [...found.ids],
+      kind: questions.some((q) => Boolean(q.groupId)) ? "group" : "question",
+    };
+  }
+  // 審查項目分開統計（2026-11-23）：audititem- key 代表某一審查項目，
+  // 下探／曲線以全部題目計（項目篩選由呼叫端以 record.auditItem 過濾紀錄）。
+  if (key.startsWith("audititem-")) {
+    return {
+      ids: questions.map((q) => q.id),
       kind: questions.some((q) => Boolean(q.groupId)) ? "group" : "question",
     };
   }

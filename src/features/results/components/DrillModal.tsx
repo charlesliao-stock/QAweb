@@ -8,7 +8,7 @@ import { staffLabel } from "../../../lib/mask";
 import type { CapaCase, CapaSettings } from "../../capa/model";
 import { loadCapaCasesByIndicator, loadCapaSettings } from "../../capa/store";
 import { fmtYm, fmtYmd } from "../../../lib/ym";
-import { resolveDrillSection, unitsForDrill, sectionUnitPassRateOf, sectionPassRateOf, passRateOf, unitPassRate, type PassRate, personOptionRows, transposePersonOptionRows } from "../../../lib/analysisRates";
+import { resolveDrillSection, unitsForDrill, sectionUnitPassRateOf, sectionPassRateOf, passRateOf, unitPassRate, type PassRate, personOptionRows, transposePersonOptionRows, auditItemMatches, AUDIT_ITEM_FILTER_ALL } from "../../../lib/analysisRates";
 import type { AuditQuestion } from "../../../lib/indicators";
 import { type CapaTrigger, detectCapaTrigger } from "../../../lib/capaTrigger";
 import { mergeNoteParts } from "../../../lib/import";
@@ -28,6 +28,8 @@ export function DrillModal({
   onNeedHistory,
   onNeedMonths,
   summaryCellsFor,
+  auditItemFilter,
+  auditItemFilterLabel,
   historyBusy,
   historyNote,
   recordIndex,
@@ -48,6 +50,9 @@ export function DrillModal({
   onNeedHistory: (indicatorId: string, beforeKey: number, n: number) => Promise<void>;
   onNeedMonths: (indicatorId: string, months: { year: number; month: number }[]) => Promise<void>;
   summaryCellsFor: (indicatorId: string, months: { year: number; month: number }[], unitId?: string) => ArchiveCell[] | null;
+  /** 審查項目分開統計：下探詳細資料依所選項目過濾（"all"／未傳＝全部） */
+  auditItemFilter?: string;
+  auditItemFilterLabel?: string;
   historyBusy: boolean;
   historyNote: string;
   recordIndex: RecordIndex;
@@ -60,6 +65,13 @@ export function DrillModal({
 }) {
   const ind = indOf.get(drill.indicatorId);
   const th = ind?.threshold ?? 0;
+  // 審查項目分開統計：下探的原始紀錄依所選項目過濾；篩選時不走封存摘要
+  // （格子無法與審查項目交叉），改讀原始紀錄。
+  const itemFilter = auditItemFilter ?? AUDIT_ITEM_FILTER_ALL;
+  const frec = (recs: import("../../../lib/analysisRates").AnalysisRecord[]) =>
+    itemFilter === AUDIT_ITEM_FILTER_ALL
+      ? recs
+      : recs.filter((r) => auditItemMatches(itemFilter, r));
   const col = drill.column;
   // v1.73.0：L2 的期間月份——點歷史月份格子時只看該月，否則為選定的期間欄
   const l2Months = drill.l2Months ?? col.months;
@@ -112,12 +124,12 @@ export function DrillModal({
   // v1.50.0：分組／逐題／選項篩選——只顯示該分組／該題的個人結果
   const section = useMemo(() => {
     if (!drill.sectionKey || !ind) return null;
-    const scopeRecs = recordsForIndex(
+    const scopeRecs = frec(recordsForIndex(
       recordIndex,
       drill.indicatorId,
       [...col.months, ...(drill.l2Months ?? [])],
       drill.scopeUnitId,
-    );
+    ));
     return resolveDrillSection(ind.questions, drill.sectionKey, scopeRecs);
   }, [recordIndex, drill.indicatorId, drill.sectionKey, drill.scopeUnitId, drill.l2Months, col, ind]);
   const filterIds = useMemo(() => {
@@ -151,12 +163,12 @@ export function DrillModal({
     if (!ind) return [] as AuditQuestion[];
     if (!filterIds) return ind.questions;
     const known = new Map(ind.questions.map((q) => [q.id, q]));
-    const scopeRecs = recordsForIndex(
+    const scopeRecs = frec(recordsForIndex(
       recordIndex,
       drill.indicatorId,
       l2Months,
       drill.scopeUnitId,
-    );
+    ));
     const list: AuditQuestion[] = [];
     for (const id of filterIds) {
       const q = known.get(id);
@@ -183,8 +195,11 @@ export function DrillModal({
   // L1：指標有封存摘要且未做分組／逐題篩選時，直接用摘要格（單位×月份）——不讀原始紀錄。
   // 有篩選（分組／逐題）或指標無摘要時，才用原始紀錄。
   const l1Summary = useMemo(
-    () => (filterIds ? null : summaryCellsFor(drill.indicatorId, col.months, drill.scopeUnitId)),
-    [filterIds, summaryCellsFor, drill.indicatorId, col.months, drill.scopeUnitId],
+    () =>
+      filterIds || itemFilter !== AUDIT_ITEM_FILTER_ALL
+        ? null
+        : summaryCellsFor(drill.indicatorId, col.months, drill.scopeUnitId),
+    [filterIds, itemFilter, summaryCellsFor, drill.indicatorId, col.months, drill.scopeUnitId],
   );
   // 分組／逐題篩選下探 L1 摘要不足，才補讀原始紀錄（指標無摘要時原始紀錄本就已載入，no-op）
   useEffect(() => {
@@ -195,7 +210,7 @@ export function DrillModal({
       const ids = new Set(l1Summary.filter((c) => c.total > 0).map((c) => c.unitId));
       return [...ids].sort((a, b) => a.localeCompare(b, "zh-Hant"));
     }
-    const recs = recordsForIndex(recordIndex, drill.indicatorId, col.months, drill.scopeUnitId);
+    const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, col.months, drill.scopeUnitId));
     return unitsForDrill(recs, col.months);
   }, [l1Summary, recordIndex, drill.indicatorId, drill.scopeUnitId, col]);
   const l1Cells = useMemo(() => {
@@ -204,7 +219,7 @@ export function DrillModal({
       const pr = l1Summary
         ? passRateFromCells(l1Summary.filter((c) => c.unitId === unitId))
         : (() => {
-            const recs = recordsForIndex(recordIndex, drill.indicatorId, col.months, unitId);
+            const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, col.months, unitId));
             return filterIds && filterKind
               ? drill.mode === "unit"
                 ? sectionUnitPassRateOf(recs, filterIds, th)
@@ -230,7 +245,7 @@ export function DrillModal({
   // span 層級未審月份判定（與組別／單位矩陣 visibleColumns 同規則）
   const monthHasData = useCallback(
     (months: { year: number; month: number }[]) => {
-      if (recordsForIndex(recordIndex, drill.indicatorId, months, drill.scopeUnitId).length > 0) return true;
+      if (frec(recordsForIndex(recordIndex, drill.indicatorId, months, drill.scopeUnitId)).length > 0) return true;
       const cells = summaryCellsFor(drill.indicatorId, months, drill.scopeUnitId);
       return (cells ?? []).some((c) => c.total > 0);
     },
@@ -243,7 +258,7 @@ export function DrillModal({
   // 人次模式列：期間內受審人員（去重、按職編排序）
   const personRows = useMemo(() => {
     if (!monthly || drill.mode !== "person") return [];
-    const recs = recordsForIndex(recordIndex, drill.indicatorId, col.months, drill.scopeUnitId);
+    const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, col.months, drill.scopeUnitId));
     return drillPersonRows(recs);
   }, [monthly, drill.mode, recordIndex, drill.indicatorId, drill.scopeUnitId, col.months]);
   /**
@@ -259,7 +274,7 @@ export function DrillModal({
     personEmpNo?: string,
   ): CellValue => {
     const months = [month];
-    const recsAll = recordsForIndex(recordIndex, drill.indicatorId, months, unitId);
+    const recsAll = frec(recordsForIndex(recordIndex, drill.indicatorId, months, unitId));
     const recs = personEmpNo ? recsAll.filter((r) => r.personEmpNo === personEmpNo) : recsAll;
     const titleOf = (pr: PassRate, unitLabel: string) =>
       pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} ${unitLabel}`;
@@ -307,14 +322,14 @@ export function DrillModal({
     const need = Math.max(1, capaSettings.indicatorOverrides[drill.indicatorId] ?? capaSettings.defaultTriggerPeriods);
     const rateOf = (months: { year: number; month: number }[], unitId: string): PassRate => {
       if (filterIds && filterKind) {
-        const recs = recordsForIndex(recordIndex, drill.indicatorId, months, unitId);
+        const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, months, unitId));
         return drill.mode === "unit"
           ? sectionUnitPassRateOf(recs, filterIds, th)
           : sectionPassRateOf(recs, filterIds, filterKind, th);
       }
       const cells = summaryCellsFor(drill.indicatorId, months, unitId);
       if (cells) return passRateFromCells(cells.filter((c) => c.unitId === unitId));
-      return passRateOf(recordsForIndex(recordIndex, drill.indicatorId, months, unitId), th);
+      return passRateOf(frec(recordsForIndex(recordIndex, drill.indicatorId, months, unitId)), th);
     };
     for (const unitId of l1Units) {
       const trig = detectCapaTrigger(
@@ -352,12 +367,12 @@ export function DrillModal({
   const l2Active = drill.l2UnitId != null || drill.l2All === true;
   const l2Rows = useMemo(() => {
     if (!l2Active) return [];
-    const recs = recordsForIndex(
+    const recs = frec(recordsForIndex(
       recordIndex,
       drill.indicatorId,
       l2Months,
       drill.l2UnitId ?? drill.scopeUnitId,
-    );
+    ));
     const rows = personOptionRows(recs, th);
     // 人次模式逐月格下探：L2 只看該人員該月
     const scoped = drill.l2PersonEmpNo
@@ -433,6 +448,7 @@ export function DrillModal({
                 : monthly
                   ? `${col.label}・${drill.mode === "person" ? "各人員每月審查結果（點選格子看該人員審查結果）" : "各單位每月審查結果（點選格子看被審人員）"}${filterLabel ? `・${filterLabel}` : ""}`
                   : `${col.label}・各單位審查結果（點選格子看被審人員）${filterLabel ? `・${filterLabel}` : ""}`}
+              {itemFilter !== AUDIT_ITEM_FILTER_ALL && `・審查項目：${auditItemFilterLabel ?? itemFilter}`}
             </p>
           </div>
           <button
@@ -578,7 +594,7 @@ export function DrillModal({
                           {unitId === "" ? "NA" : `${unitId}・${unitNameOf.get(unitId) ?? ""}`}
                         </td>
                         {showRecentResults && historyMonths.map((month) => {
-                          const recs = recordsForIndex(recordIndex, drill.indicatorId, [{ year: month.year, month: month.month }], unitId);
+                          const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, [{ year: month.year, month: month.month }], unitId));
                           // 與選定月相同的內容：套用同一分組／題目篩選與閾值
                           const hp = filterIds && filterKind
                             ? drill.mode === "unit"

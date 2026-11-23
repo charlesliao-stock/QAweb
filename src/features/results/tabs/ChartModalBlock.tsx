@@ -1,10 +1,11 @@
 import { X } from "lucide-react";
 import { TrendChart } from "../../../components/TrendChart";
+import { AuditItemFilterSelect } from "../components/AuditItemFilterSelect";
 import { capaInColumn } from "../model/format";
 import type { ResultsView } from "../hooks/useResultsAnalysis";
 
 export function ChartModalBlock({ ctx }: { ctx: ResultsView }) {
-  const { chartModal, setChartModal, chartModalCapaCases, openDrill } = ctx;
+  const { chartModal, setChartModal, chartModalCapaCases, openDrill, openChart, auditItemOptsFor, auditItemOptionsFor, auditItemFilterFor, setAuditItemFilter } = ctx;
 
   return <>{chartModal && (
         <div
@@ -31,6 +32,35 @@ export function ChartModalBlock({ ctx }: { ctx: ResultsView }) {
                 <X size={16} />
               </button>
             </div>
+            {(() => {
+              const itemOpts = auditItemOptsFor(chartModal.indicatorId);
+              if (!itemOpts) return null;
+              return (
+                <div className="results-matrix-toggle">
+                  <AuditItemFilterSelect
+                    options={auditItemOptionsFor(chartModal.indicatorId)}
+                    value={auditItemFilterFor(chartModal.indicatorId)}
+                    onChange={(v) => {
+                      setAuditItemFilter(chartModal.indicatorId, v);
+                      // 切換後以同一範圍重開曲線（同一時間只一條線；直接帶新值，
+                      // 避開 state 非同步，否則重開仍用舊篩選）。
+                      openChart(
+                        chartModal.indicatorId,
+                        chartModal.unitId,
+                        chartModal.mode,
+                        chartModal.scopeLabel ?? "全部單位",
+                        chartModal.sectionKey
+                          ? { key: chartModal.sectionKey, label: chartModal.sectionLabel ?? "" }
+                          : undefined,
+                        chartModal.spans,
+                        v,
+                      );
+                    }}
+                    label={itemOpts.title}
+                  />
+                </div>
+              );
+            })()}
             {chartModal.values.length === 0 ? (
               <div className="chart-empty">尚無資料</div>
             ) : (

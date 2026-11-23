@@ -17,6 +17,7 @@ import {
   columnThresholdOf,
   isPassing,
   isUnitPassing,
+  revieweeGroupOf,
   round1,
   scoringSections,
   type AnalysisRecord,
@@ -25,7 +26,17 @@ import {
 } from "./analysisRates";
 import type { AuditQuestion } from "./indicators";
 
-export const SUMMARY_SCHEMA_VERSION = 1;
+export const SUMMARY_SCHEMA_VERSION = 2;
+
+/** 封存格內某一分類的計數（可相加）：分開計分／分開統計用。 */
+export interface SummaryBreakdownCount {
+  /** 可計分人次（排除「否／無病人使用」） */
+  total: number;
+  /** 達閾值人次（紀錄 rate ≥ 排程快照閾值） */
+  pass: number;
+  /** 總審查件數（含「否／無病人使用」） */
+  reviewed: number;
+}
 
 export interface SummarySectionCount {
   label: string;
@@ -68,6 +79,15 @@ export interface SummaryCell {
     indicatorVersion: string;
     questionOptions: SummaryQuestionCount[];
   }[];
+  /**
+   * 分開計分／分開統計拆分（schema v2）：每格按受審者類別與審查項目
+   * 分別計數；缺值＝舊版（v1）摘要，無拆分，需重新封存。
+   * 鍵：受審者＝類別名稱；審查項目＝項目名稱，未填者為 "__empty__"。
+   */
+  separate?: {
+    reviewee: Record<string, SummaryBreakdownCount>;
+    auditItem: Record<string, SummaryBreakdownCount>;
+  };
 }
 
 export type SummaryStatus = "valid" | "pending_review";
@@ -84,6 +104,15 @@ export interface ReviewSummary {
   noSnapshotCount: number;
   recordCount: number;
   hasGroups: boolean;
+  /**
+   * 封存當時的分類清單（schema v2）：受審者類別（護理師＋非護理師選項）
+   * 與審查項目選項。日後指標新增分組／類別／項目時，舊摘要的清單與
+   * 現行不符，即須重新封存（見 isSummaryBreakdownStale）。
+   */
+  separateKeys?: {
+    reviewee: string[];
+    auditItems: string[];
+  };
   cells: SummaryCell[];
 }
 
@@ -120,6 +149,46 @@ export function isSummaryStale(
   );
 }
 
+/**
+ * 摘要分類已過期（需重新封存）：舊版 schema（v1，無分類拆分），或
+ * 封存當時的分類清單與現行指標設定不符（日後新增題目分組／受審者類別／
+ * 審查項目時，舊摘要沒有新分類的拆分）。現行無分類需求（兩清單皆空）
+ * 時不算過期。
+ */
+export function isSummaryBreakdownStale(
+  s: Pick<ReviewSummary, "schemaVersion" | "separateKeys">,
+  expected: { reviewee: string[]; auditItems: string[] },
+): boolean {
+  const wantReviewee = [...expected.reviewee];
+  const wantItems = [...expected.auditItems];
+  if (wantReviewee.length === 0 && wantItems.length === 0) return false;
+  if (s.schemaVersion !== SUMMARY_SCHEMA_VERSION) return true;
+  const stored = s.separateKeys;
+  if (!stored) return true;
+  const same = (a: string[], b: string[]) =>
+    a.length === b.length && a.every((x) => b.includes(x));
+  return !same(stored.reviewee ?? [], wantReviewee) || !same(stored.auditItems ?? [], wantItems);
+}
+
+/** 由指標設定推出封存當時的分類清單（受審者＋審查項目）。 */
+export function separateKeysFromIndicator(ind: {
+  includeNonNurseReviewee?: boolean;
+  nonNurseRevieweeOptions?: string[];
+  useAuditItem?: boolean;
+  auditItems?: string[];
+}): { reviewee: string[]; auditItems: string[] } {
+  return {
+    reviewee:
+      ind.includeNonNurseReviewee === true
+        ? ["護理師", ...(ind.nonNurseRevieweeOptions ?? []).map((x) => x.trim()).filter((x) => x !== "" && x !== "護理師")]
+        : [],
+    auditItems:
+      ind.useAuditItem === true
+        ? (ind.auditItems ?? []).map((x) => x.trim()).filter(Boolean)
+        : [],
+  };
+}
+
 type Counts = { yes: number; no: number };
 function countsOf(record: AnalysisRecord, ids: Set<string>): Counts {
   let yes = 0;
@@ -144,6 +213,8 @@ export function buildReviewSummary(opts: {
   records: AnalysisRecord[];
   questions: AuditQuestion[];
   threshold: number;
+  /** 封存當時的分類清單（未傳時由紀錄現有的類別／項目推導）。 */
+  separateKeys?: { reviewee: string[]; auditItems: string[] };
 }): ReviewSummary {
   const { records, questions, threshold } = opts;
   const hasGroups = questions.some((q) => Boolean(q.groupId));
@@ -153,6 +224,8 @@ export function buildReviewSummary(opts: {
   let noSnapshotCount = 0;
   const thr = (r: AnalysisRecord) =>
     typeof r.thresholdAtSchedule === "number" ? r.thresholdAtSchedule : threshold;
+  const derivedReviewee = new Set<string>();
+  const derivedItems = new Set<string>();
 
   for (const r of records) {
     if (typeof r.thresholdAtSchedule !== "number") noSnapshotCount += 1;
@@ -177,6 +250,29 @@ export function buildReviewSummary(opts: {
     // 新模板 2026-11-22：「否／無病人使用」算已審查件數（reviewedTotal），
     // 不計入可計分人次（total）與達標人次（pass）。
     cell.reviewedTotal = (cell.reviewedTotal ?? 0) + 1;
+    // 分開計分／分開統計拆分（schema v2）：受審者類別與審查項目分別計數；
+    // 「否」紀錄只計 reviewed，不計 total／pass。
+    const bumpSeparate = (
+      map: Record<string, SummaryBreakdownCount>,
+      key: string,
+      scored: boolean,
+      passing: boolean,
+    ) => {
+      const c = (map[key] ??= { total: 0, pass: 0, reviewed: 0 });
+      c.reviewed += 1;
+      if (scored) {
+        c.total += 1;
+        if (passing) c.pass += 1;
+      }
+    };
+    if (!cell.separate) cell.separate = { reviewee: {}, auditItem: {} };
+    const revieweeKey = revieweeGroupOf(r);
+    const auditItemKey = (r.auditItem ?? "").trim() || "__empty__";
+    derivedReviewee.add(revieweeKey);
+    if (auditItemKey !== "__empty__") derivedItems.add(auditItemKey);
+    const passingNow = r.reviewable !== false && isPassing(r.rate, thr(r));
+    bumpSeparate(cell.separate.reviewee, revieweeKey, r.reviewable !== false, passingNow);
+    bumpSeparate(cell.separate.auditItem, auditItemKey, r.reviewable !== false, passingNow);
     if (r.reviewable === false) continue;
     cell.total += 1;
     if (typeof r.thresholdAtSchedule === "number") {
@@ -264,6 +360,10 @@ export function buildReviewSummary(opts: {
     noSnapshotCount,
     recordCount: records.length,
     hasGroups,
+    separateKeys: opts.separateKeys ?? {
+      reviewee: [...derivedReviewee],
+      auditItems: [...derivedItems],
+    },
     cells: [...cells.values()].sort(
       (a, b) => a.year - b.year || a.month - b.month || a.unitId.localeCompare(b.unitId),
     ),
@@ -381,10 +481,169 @@ function sectionRowsOrder(
   return out;
 }
 
+/** 封存格內某一分類的人次率（同 passRateOf；key＝類別／項目名稱，"__empty__"＝未填，"all"＝全部＝各鍵加總）。 */
+export function passRateFromCellsForBreakdown(
+  cells: SummaryCell[],
+  kind: "reviewee" | "auditItem",
+  key: string,
+): PassRate {
+  let total = 0;
+  let pass = 0;
+  let reviewed = 0;
+  const add = (b: SummaryBreakdownCount | undefined) => {
+    if (!b) return;
+    total += b.total;
+    pass += b.pass;
+    reviewed += b.reviewed;
+  };
+  for (const c of cells) {
+    const map = c.separate?.[kind];
+    if (!map) continue;
+    if (key === "all") {
+      for (const b of Object.values(map)) add(b);
+    } else {
+      add(map[key]);
+    }
+  }
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(reviewed > 0 && total === 0 ? { notCounted: true as const } : {}),
+  };
+}
+
+/** 封存格內某一分類的單位率（同 unitPassRate；單一期間欄；"all"＝總率）。 */
+export function unitPassRateFromCellsForBreakdown(
+  cells: SummaryCell[],
+  threshold: number,
+  kind: "reviewee" | "auditItem",
+  key: string,
+): PassRate {
+  if (key === "all") return unitPassRateFromCells(cells, threshold);
+  let pass = 0;
+  let total = 0;
+  let reviewedOnlyUnits = 0;
+  for (const cs of pooledByUnit(cells).values()) {
+    const pr = passRateFromCellsForBreakdown(cs, kind, key);
+    if (pr.total === 0) {
+      if (pr.notCounted) reviewedOnlyUnits += 1;
+      continue;
+    }
+    total += 1;
+    if (isUnitPassing(pr.rate, threshold)) pass += 1;
+  }
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(total === 0 && reviewedOnlyUnits > 0
+      ? { notCounted: true as const }
+      : {}),
+  };
+}
+
+/** 封存格內某一分類的 unit-period 彙總（同 unitPeriodPassRate；"all"＝總率）。 */
+export function unitPeriodPassRateFromCellsForBreakdown(
+  cells: SummaryCell[],
+  columns: { months: MonthRef[] }[],
+  threshold: number,
+  kind: "reviewee" | "auditItem",
+  key: string,
+): PassRate {
+  if (key === "all") return unitPeriodPassRateFromCells(cells, columns, threshold);
+  let pass = 0;
+  let total = 0;
+  for (const col of columns) {
+    const r = unitPassRateFromCellsForBreakdown(cellsInMonths(cells, col.months), threshold, kind, key);
+    pass += r.pass;
+    total += r.total;
+  }
+  const reviewed = cells.reduce(
+    (n, c) => n + (c.separate?.[kind]?.[key]?.reviewed ?? 0),
+    0,
+  );
+  return {
+    pass,
+    total,
+    rate: total > 0 ? round1((pass / total) * 100) : null,
+    ...(reviewed > 0 && total === 0 ? { notCounted: true as const } : {}),
+  };
+}
+
+function separateRowsFromCellsPerson(
+  cells: SummaryCell[],
+  opts: import("./analysisRates").SeparateBreakdownOptions,
+): ScoringBreakdownRow[] {
+  if (!opts.revieweeSeparate) return [];
+  const groups = ["護理師", ...(opts.revieweeOptions ?? []).map((x) => x.trim()).filter((x) => x !== "" && x !== "護理師")];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const g of groups) {
+    if (seen.has(g)) continue;
+    seen.add(g);
+    keys.push(g);
+  }
+  for (const c of cells)
+    for (const k of Object.keys(c.separate?.reviewee ?? {}))
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+  return keys.map((group) => {
+    const pr = passRateFromCellsForBreakdown(cells, "reviewee", group);
+    return {
+      key: `reviewee-${group}`,
+      label: `受審者：${group}`,
+      yes: pr.pass,
+      valid: pr.total,
+      rate: pr.rate,
+      isTotal: false,
+      ...(pr.notCounted ? { notCounted: true as const } : {}),
+    };
+  });
+}
+
+function separateRowsFromCellsUnit(
+  cells: SummaryCell[],
+  columns: { months: MonthRef[] }[],
+  threshold: number,
+  opts: import("./analysisRates").SeparateBreakdownOptions,
+): ScoringBreakdownRow[] {
+  if (!opts.revieweeSeparate) return [];
+  const groups = ["護理師", ...(opts.revieweeOptions ?? []).map((x) => x.trim()).filter((x) => x !== "" && x !== "護理師")];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const g of groups) {
+    if (seen.has(g)) continue;
+    seen.add(g);
+    keys.push(g);
+  }
+  for (const c of cells)
+    for (const k of Object.keys(c.separate?.reviewee ?? {}))
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+  return keys.map((group) => {
+    const pr = unitPeriodPassRateFromCellsForBreakdown(cells, columns, threshold, "reviewee", group);
+    return {
+      key: `reviewee-${group}`,
+      label: `受審者：${group}`,
+      yes: pr.pass,
+      valid: pr.total,
+      rate: pr.rate,
+      isTotal: false,
+      ...(pr.notCounted ? { notCounted: true as const } : {}),
+    };
+  });
+}
+
 /** 人次模式分組／逐題（同 personScoringBreakdownRows） */
 export function personScoringRowsFromCells(
   cells: SummaryCell[],
   questions: AuditQuestion[],
+  separate?: import("./analysisRates").SeparateBreakdownOptions,
 ): ScoringBreakdownRow[] {
   const total = passRateFromCells(cells);
   const hasGroups = questions.some((q) => Boolean(q.groupId));
@@ -406,6 +665,7 @@ export function personScoringRowsFromCells(
       isTotal: false,
     });
   }
+  if (separate) rows.push(...separateRowsFromCellsPerson(cells, separate));
   return rows;
 }
 
@@ -415,6 +675,7 @@ export function unitScoringRowsFromCells(
   questions: AuditQuestion[],
   columns: { months: MonthRef[] }[],
   threshold: number,
+  separate?: import("./analysisRates").SeparateBreakdownOptions,
 ): ScoringBreakdownRow[] {
   const total = unitPeriodPassRateFromCells(cells, columns, threshold);
   const rows: ScoringBreakdownRow[] = [
@@ -449,6 +710,7 @@ export function unitScoringRowsFromCells(
       isTotal: false,
     });
   }
+  if (separate) rows.push(...separateRowsFromCellsUnit(cells, columns, threshold, separate));
   return rows;
 }
 

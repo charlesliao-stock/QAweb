@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { TrendChart } from "../../../components/TrendChart";
 import { UnitBelowPanel } from "../components/small";
+import { AuditItemFilterSelect } from "../components/AuditItemFilterSelect";
 import { capaInColumn } from "../model/format";
 import { loadCapaCasesByIndicator } from "../../capa/store";
 import type { CapaCase } from "../../capa/model";
@@ -33,6 +34,11 @@ export function RowDetailPanel({
     selUnit,
     openDrill,
     unitCapaCases,
+    auditItemOptsFor,
+    auditItemOptionsFor,
+    auditItemFilterFor,
+    auditItemFilterLabelFor,
+    setAuditItemFilter,
   } = ctx;
   const panel = rowPanel?.scope === scope ? rowPanel : null;
   const indicatorId = panel?.indicatorId ?? "";
@@ -85,12 +91,29 @@ export function RowDetailPanel({
   const title = panel.sectionKey
     ? `${ind.code}・${ind.name}・${panel.sectionLabel} 曲線圖`
     : `${ind.code}・${ind.name} 曲線圖`;
+  const itemOpts = auditItemOptsFor(ind.id);
+  const itemFilter = auditItemFilterFor(ind.id);
   return (
     <UnitBelowPanel
       title={title}
-      subtitle={`${periodDesc}・${unitLabel}・單元：${mode === "unit" ? "單位（達閾值單位數／總單位數）" : "人次（合併）"}${panel.sectionKey ? `・分組：${panel.sectionLabel}` : ""}`}
+      subtitle={`${periodDesc}・${unitLabel}・單元：${mode === "unit" ? "單位（達閾值單位數／總單位數）" : "人次（合併）"}${panel.sectionKey ? `・分組：${panel.sectionLabel}` : ""}${itemFilter !== "all" ? `・審查項目：${auditItemFilterLabelFor(ind.id)}` : ""}`}
       onClose={() => setRowPanel(null)}
     >
+      {itemOpts && (
+        <div className="results-matrix-toggle">
+          <AuditItemFilterSelect
+            options={auditItemOptionsFor(ind.id)}
+            value={itemFilter}
+            onChange={(v) => setAuditItemFilter(ind.id, v)}
+            label={itemOpts.title}
+          />
+        </div>
+      )}
+      {itemFilter !== "all" && panel.sectionKey && (
+        <p className="settings-note" role="status">
+          分組曲線與審查項目交叉需載入原始紀錄；已封存月份目前只顯示該項目的總曲線。
+        </p>
+      )}
       {s.values.length === 0 ? (
         <div className="chart-empty">尚無資料</div>
       ) : (

@@ -6,7 +6,7 @@ import { collection, getDocs, query, where } from "../../../lib/db";
 import type { IndicatorOpt } from "../model/types";
 import { indicatorCodeOf, effectiveThreshold, normalizeQuestions } from "../../../lib/indicators";
 import { type AnalysisGranularity, type AnalysisPeriodColumn, expandMonthRangeColumns, calendarYearsOf } from "../../../lib/analysisPeriod";
-import { type SummaryCell as ArchiveCell, SUMMARY_SCHEMA_VERSION, isSummaryStale } from "../../../lib/reviewSummary";
+import { type SummaryCell as ArchiveCell, SUMMARY_SCHEMA_VERSION, isSummaryStale, isSummaryBreakdownStale, separateKeysFromIndicator } from "../../../lib/reviewSummary";
 import { ymKeyOf, shiftYm, pad2 } from "../../../lib/ym";
 import type { AnalysisRecord } from "../../../lib/analysisRates";
 import { type CachedYears, getCachedYears, setCachedYear, mergeYearDocs, invalidateCachedYears } from "../../../lib/resultsCache";
@@ -91,7 +91,6 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
             useAuditItem: data.useAuditItem === true,
             auditItemTitle:
               typeof data.auditItemTitle === "string" ? data.auditItemTitle : "",
-            auditItemSeparateScoring: data.auditItemSeparateScoring === true,
             showReviewable: data.showReviewable === true,
             questions: normalizeQuestions(data.questions).questions,
           });
@@ -214,6 +213,10 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
         uncovered: { year: number; month: number }[];
         archivedCells: ArchiveCell[];
         staleLabels: string[];
+        /** 分類已變更（題目分組／受審者類別／審查項目新增或異動），需重新封存 */
+        breakdownStaleLabels: string[];
+        /** 舊版（v1）封存摘要：無分類拆分，已改讀原始紀錄，需重新封存 */
+        legacyLabels: string[];
       }
     >();
     if (planTargets.length === 0 || !archiveCtx) return out;
@@ -246,6 +249,21 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
           if (scope.kind === "staff" && !visibleUnitCodes.has(c.unitId)) continue;
           archivedCells.push(c);
         }
+      const labelOf = (sm: { start: { year: number; month: number }; end: { year: number; month: number } }) =>
+        `${opt.name}（${sm.start.year}/${sm.start.month}~${sm.end.year}/${sm.end.month}）`;
+      // 舊版摘要：與所查月份重疊的 v1 摘要（schema 不符，已不列入封存計畫、
+      // 該月改讀原始紀錄）。
+      const legacyLabels = [...archiveCtx.summaries.values()]
+        .filter((sm) => sm.indicatorId === id && sm.schemaVersion !== SUMMARY_SCHEMA_VERSION)
+        .filter((sm) => {
+          let cur = { year: sm.start.year, month: sm.start.month };
+          while (cur.year * 12 + cur.month <= sm.end.year * 12 + sm.end.month) {
+            if (wanted.has(ymKeyOf(cur.year, cur.month))) return true;
+            cur = shiftYm(cur.year, cur.month, 1);
+          }
+          return false;
+        })
+        .map(labelOf);
       out.set(id, {
         coveredKeys,
         uncovered: allMonths.filter((x) => !owner.has(`${x.year}-${x.month}`)),
@@ -253,10 +271,12 @@ export function useResultsQuery(prev: ReturnType<typeof useResultsState> & Retur
         staleLabels: list
           .filter((sm) => isSummaryStale(sm, opt.threshold))
           .filter((sm) => [...owner.values()].includes(sm.id))
-          .map(
-            (sm) =>
-              `${opt.name}（${sm.start.year}/${sm.start.month}~${sm.end.year}/${sm.end.month}）`,
-          ),
+          .map(labelOf),
+        breakdownStaleLabels: list
+          .filter((sm) => isSummaryBreakdownStale(sm, separateKeysFromIndicator(opt)))
+          .filter((sm) => [...owner.values()].includes(sm.id))
+          .map(labelOf),
+        legacyLabels,
       });
     }
     return out;

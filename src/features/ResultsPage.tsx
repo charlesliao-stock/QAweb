@@ -40,7 +40,7 @@ import { DrillViewBlock } from "./results/tabs/DrillViewBlock";
 
 export function ResultsPage(props: ResultsPageProps) {
   const ctx = useResultsCtx(props);
-  const { can, isAdmin, allMonths, indOf, indUnit, tab, section, setSection, applied, perIndMode, rawHint, summaryPlan, summaryPlans, staleSummaryLabels, unconfirmed, loading, fetchedAt, indexFallback, indexFallbackDismissed, setIndexFallbackDismissed, setRawHint, setRawFull, setCauseDrill, unitNameOf, causeDrill, scopedRecords } = ctx;
+  const { can, isAdmin, allMonths, indOf, indUnit, tab, section, setSection, applied, perIndMode, rawHint, summaryPlan, summaryPlans, staleSummaryLabels, breakdownStaleLabels, legacySummaryLabels, unconfirmed, loading, fetchedAt, indexFallback, indexFallbackDismissed, setIndexFallbackDismissed, setRawHint, setRawFull, setCauseDrill, unitNameOf, causeDrill, scopedRecords } = ctx;
 
   // 指標總覽帶入：預選該指標、起迄用結果分析預設
   // （Q5 系統設定：學年度 8 月～本月，年度 1 月～本月；等 statsCycle 讀進來才定）。
@@ -109,8 +109,8 @@ export function ResultsPage(props: ResultsPageProps) {
         <p className="settings-note" role="status">
           {perIndMode
             ? tab === "indicator" && summaryPlan
-              ? `資料來源：${summaryPlan.coveredKeys.length} 個月讀取封存摘要，${summaryPlan.uncovered.length} 個月讀取原始紀錄（未封存／進行中）。`
-              : `資料來源：${summaryPlans.size} 支指標已封存的月份讀取摘要，其餘月份讀取原始紀錄；選項明細、下探與原因詞庫需載入原始紀錄。`
+              ? `資料來源：${summaryPlan.coveredKeys.length} 個月讀取封存摘要（已含受審者／審查項目分類拆分，不需再按載入原始紀錄），${summaryPlan.uncovered.length} 個月讀取原始紀錄（未封存／進行中）。`
+              : `資料來源：${summaryPlans.size} 支指標已封存的月份讀取摘要（已含受審者／審查項目分類拆分），其餘月份讀取原始紀錄；選項明細、下探與原因詞庫需載入原始紀錄。`
             : rawHint}
         </p>
       )}
@@ -119,6 +119,20 @@ export function ResultsPage(props: ResultsPageProps) {
           封存摘要已過期：以下摘要封存後指標閾值已變更，目前顯示的是封存當時的結果，請召集人／執行幹事至品管審查稽核重新封存：
           {staleSummaryLabels.slice(0, 8).join("、")}
           {staleSummaryLabels.length > 8 ? `…等 ${staleSummaryLabels.length} 個摘要` : ""}
+        </p>
+      )}
+      {breakdownStaleLabels.length > 0 && (
+        <p className="settings-note" style={{ color: "#b3372f", fontWeight: 600 }} role="alert">
+          封存摘要分類已變更：以下摘要封存後新增／異動了題目分組、受審者類別或審查項目，目前顯示的是封存當時的分類，請召集人／執行幹事至品管審查稽核重新封存，重新封存後才有新分類的拆分：
+          {breakdownStaleLabels.slice(0, 8).join("、")}
+          {breakdownStaleLabels.length > 8 ? `…等 ${breakdownStaleLabels.length} 個摘要` : ""}
+        </p>
+      )}
+      {legacySummaryLabels.length > 0 && (
+        <p className="settings-note" style={{ color: "#b3372f", fontWeight: 600 }} role="alert">
+          舊版封存摘要：以下摘要為舊版（無受審者／審查項目分類拆分），本月已改讀原始紀錄，請召集人／執行幹事至品管審查稽核重新封存，重新封存後即可直接顯示分類：
+          {legacySummaryLabels.slice(0, 8).join("、")}
+          {legacySummaryLabels.length > 8 ? `…等 ${legacySummaryLabels.length} 個摘要` : ""}
         </p>
       )}
       {unconfirmed.length > 0 && (

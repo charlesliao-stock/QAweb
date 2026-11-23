@@ -1,6 +1,6 @@
 import { useAuth } from "../../../lib/auth";
 import { usePermissions } from "../../../lib/usePermissions";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import type { IndicatorOpt, GroupOpt, UnitOpt, TabId, ResultsSection, UnitMode, SectionRef, ChartModalData, DocModalData, DrillState } from "../model/types";
 import { defaultRangeForCycle, type StatsCycle } from "../model/defaults";
 import type { AnalysisRecord } from "../../../lib/analysisRates";
@@ -134,6 +134,17 @@ export function useResultsState() {
     section?: SectionRef;
     spans?: RowSpan[];
   } | null>(null);
+  /**
+   * 審查項目分開統計（2026-11-23）：每支指標各自的篩選值（"all"＝全部、
+   * "__empty__"＝未填審查項目、其餘＝項目名稱）；未設定＝全部。
+   * 曲線圖、詳細資料、矩陣格皆依此篩選。
+   */
+  const [auditItemFilters, setAuditItemFilters] = useState<Record<string, string>>({});
+  const setAuditItemFilter = useCallback(
+    (indicatorId: string, value: string) =>
+      setAuditItemFilters((prev) => ({ ...prev, [indicatorId]: value })),
+    [],
+  );
   /** v1.88.33 Q5：系統設定讀進來後才決定預設起月（只套用一次、尚未查詢前）。 */
   const rangeDefaultApplied = useRef(false);
   useEffect(() => {
@@ -268,6 +279,8 @@ export function useResultsState() {
     groupUnit,
     setChartModal,
     pendingChart,
+    auditItemFilters,
+    setAuditItemFilter,
     loading,
     setDrill,
     setDocModal,

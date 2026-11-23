@@ -4,11 +4,12 @@ import { TrendingUp, FileText } from "lucide-react";
 import { TrendChart } from "../../../components/TrendChart";
 import { capaInColumn } from "../model/format";
 import { OptionDetailTable, QuestionErrorTable, UnitModeToggle } from "../components/small";
+import { AuditItemFilterSelect } from "../components/AuditItemFilterSelect";
 import { staffLabel } from "../../../lib/mask";
 import type { ResultsView } from "../hooks/useResultsAnalysis";
 
 export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
-  const { section, tab, applied, loading, indSel, indSummary, isNurseLeader, openDrill, selIndicator, allPeriodColumn, indUnit, setUnitMode, indUnitCode, openChart, openDoc, periodDesc, indCapaCases, summaryPlan, setRawHint, setRawFull, errorUnit, errorAnalysisRows, indNotes } = ctx;
+  const { section, tab, applied, loading, indSel, indSummary, isNurseLeader, openDrill, selIndicator, allPeriodColumn, indUnit, setUnitMode, indUnitCode, openChart, openDoc, periodDesc, indCapaCases, summaryPlan, setRawHint, setRawFull, errorUnit, errorAnalysisRows, indNotes, setAuditItemFilter } = ctx;
 
   return <>{section === "analysis" && tab === "indicator" && (
         <>
@@ -28,6 +29,14 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
             <>
               <div className="results-matrix-toggle">
                 <UnitModeToggle mode={indUnit} onChange={setUnitMode} />
+                {indSummary.auditItemOpts && (
+                  <AuditItemFilterSelect
+                    options={indSummary.auditItemOptions}
+                    value={indSummary.auditItemFilter}
+                    onChange={(v) => setAuditItemFilter(selIndicator, v)}
+                    label={indSummary.auditItemOpts.title}
+                  />
+                )}
               </div>
               <div className="analysis-stats">
                 <SummaryCell
@@ -120,9 +129,14 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
               )}
               {(indSummary.scoringRows.length > 0 || indSummary.separateRowsUnavailable) && (
                 <section className="panel score-breakdown-panel" aria-label="指標計分明細">
-                  {indSummary.separateRowsUnavailable && (
+                  {indSummary.scoringRowsItemFiltered && (
                     <p className="settings-note" role="status">
-                      分開計分列（受審者／審查項目）需原始紀錄才能計算；已封存月份目前只顯示總分與分組列，請按「載入原始紀錄」後查看。
+                      已按審查項目「{indSummary.auditItemFilterLabel}」篩選；分組／分開計分列無法與審查項目交叉，封存月份目前只顯示該項目的總列，請按「載入原始紀錄」後查看完整分類。
+                    </p>
+                  )}
+                  {!indSummary.scoringRowsItemFiltered && indSummary.separateRowsUnavailable && (
+                    <p className="settings-note" role="status">
+                      分開計分列（受審者）需重新封存或載入原始紀錄後查看；已封存月份目前只顯示總分與分組列，請按「載入原始紀錄」後查看。
                     </p>
                   )}
                   <div className="score-breakdown">
@@ -211,7 +225,7 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
               <section className="panel">
                 <SectionTitle
                   title="通過率"
-                  note={`${indSel.code}・${indSel.name}・${periodDesc}・單元：${indUnit === "unit" ? "單位（達閾值單位數／總單位數）" : "人次（合併）"}${isNurseLeader && indUnit !== "unit" ? "・僅顯示本單位資料" : ""}`}
+                  note={`${indSel.code}・${indSel.name}・${periodDesc}・單元：${indUnit === "unit" ? "單位（達閾值單位數／總單位數）" : "人次（合併）"}${isNurseLeader && indUnit !== "unit" ? "・僅顯示本單位資料" : ""}${indSummary.auditItemFilter !== "all" ? `・審查項目：${indSummary.auditItemFilterLabel}` : ""}`}
                 />
                 {indSummary.chartValues.length === 0 ? (
                   <div className="chart-empty">尚無資料</div>
@@ -241,7 +255,7 @@ export function IndicatorTab({ ctx }: { ctx: ResultsView }) {
               <section className="panel">
                 <SectionTitle
                   title="指標選項審查明細"
-                  note={`${indSel.code}・${indSel.name}・${periodDesc}・共 ${indSummary.total} 人次`}
+                  note={`${indSel.code}・${indSel.name}・${periodDesc}・共 ${indSummary.total} 人次${indSummary.auditItemFilter !== "all" ? `・審查項目：${indSummary.auditItemFilterLabel}` : ""}`}
                 />
                 {summaryPlan ? (
                   <p className="settings-note">

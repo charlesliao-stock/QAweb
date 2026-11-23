@@ -11,7 +11,7 @@ import type { useResultsQuery } from "./useResultsQuery";
 import type { useResultsCompute } from "./useResultsCompute";
 
 export function useResultsActions(prev: ReturnType<typeof useResultsState> & ReturnType<typeof useResultsScope> & ReturnType<typeof useResultsQuery> & ReturnType<typeof useResultsCompute>) {
-  const { requireRaw, setPendingChart, indOf, spansForIndicator, visibleColumns, sectionChartSeries, chartSeries, setChartModal, periodDesc, pendingChart, rawFull, loading, isNurseLeader, visibleUnitCodes, cellValue, setDrill, allMonths, recordIndex, sectionOptionRows, setDocModal } = prev;
+  const { requireRaw, setPendingChart, indOf, spansForIndicator, visibleColumns, sectionChartSeries, chartSeries, setChartModal, periodDesc, pendingChart, rawFull, loading, isNurseLeader, visibleUnitCodes, cellValue, setDrill, allMonths, recordIndex, sectionOptionRows, setDocModal, auditItemFilterFor, auditItemFilterLabelFor, filterRecordsByAuditItem } = prev;
 
   function openChart(
     indicatorId: string,
@@ -20,6 +20,7 @@ export function useResultsActions(prev: ReturnType<typeof useResultsState> & Ret
     scopeLabel: string,
     section?: SectionRef,
     spans?: RowSpan[],
+    auditItemOverride?: string,
   ) {
     if (requireRaw(indicatorId)) {
       // v1.88.19：第一次點只觸發載入，記下待開的圖，原始紀錄載完自動彈出
@@ -31,15 +32,19 @@ export function useResultsActions(prev: ReturnType<typeof useResultsState> & Ret
     const chartSpans =
       spans ?? spansForIndicator(indicatorId, visibleColumns.flatMap((c) => c.months), unitId);
     const { values, labels, tips, cols, notes, thresholds } = section
-      ? sectionChartSeries(indicatorId, unitId, mode, section.key, chartSpans)
-      : chartSeries(indicatorId, unitId, mode, chartSpans);
+      ? sectionChartSeries(indicatorId, unitId, mode, section.key, chartSpans, auditItemOverride)
+      : chartSeries(indicatorId, unitId, mode, chartSpans, auditItemOverride);
+    // 審查項目分開統計：曲線已依所選項目篩選（同一時間只一條線），標題註明。
+    const itemFilter = auditItemFilterFor(indicatorId, auditItemOverride);
+    const itemSuffix =
+      itemFilter === "all" ? "" : `・審查項目：${auditItemFilterLabelFor(indicatorId, auditItemOverride)}`;
     setChartModal({
       title: section
         ? `${ind.code}・${ind.name}・${section.label} 達閾值率曲線`
         : `${ind.code}・${ind.name} 達閾值率曲線`,
       subtitle: `${periodDesc}・${scopeLabel}・${
         mode === "unit" ? "單位（達閾值單位數／總單位數）" : "人次（合併）"
-      }${section ? `・分組：${section.label}` : ""}`,
+      }${section ? `・分組：${section.label}` : ""}${itemSuffix}`,
       values,
       labels,
       tips,
@@ -52,6 +57,8 @@ export function useResultsActions(prev: ReturnType<typeof useResultsState> & Ret
       unitId,
       sectionKey: section?.key,
       sectionLabel: section?.label,
+      scopeLabel,
+      spans: chartSpans,
     });
   }
 
@@ -124,26 +131,36 @@ export function useResultsActions(prev: ReturnType<typeof useResultsState> & Ret
     scopeLabel: string,
     mode: UnitMode,
     section?: SectionRef,
+    auditItemOverride?: string,
   ) {
     if (requireRaw(indicatorId)) return;
     const ind = indOf.get(indicatorId);
     if (!ind) return;
-    // A3：查表取該指標全部期間的紀錄（可再限單位）。
-    const recs = recordsForIndex(recordIndex, indicatorId, allMonths, unitId);
+    // A3：查表取該指標全部期間的紀錄（可再限單位）；審查項目分開統計：
+    // 選項明細依所選項目過濾。
+    const recs = filterRecordsByAuditItem(
+      recordsForIndex(recordIndex, indicatorId, allMonths, unitId),
+      indicatorId,
+      auditItemOverride,
+    );
     const rows = section
       ? sectionOptionRows(optionDetailRows(recs, ind.questions), ind.questions, section.key, recs)
       : optionDetailRows(recs, ind.questions);
+    const itemFilter = auditItemFilterFor(indicatorId, auditItemOverride);
+    const itemSuffix =
+      itemFilter === "all" ? "" : `・審查項目：${auditItemFilterLabelFor(indicatorId, auditItemOverride)}`;
     setDocModal({
       title: section
         ? `${ind.code}・${ind.name}・${section.label} 各選項得分狀況`
         : `${ind.code}・${ind.name} 各選項得分狀況`,
-      subtitle: `${periodDesc}・${scopeLabel}・共 ${recs.length} 人次${section ? `・分組：${section.label}` : ""}`,
+      subtitle: `${periodDesc}・${scopeLabel}・共 ${recs.length} 人次${section ? `・分組：${section.label}` : ""}${itemSuffix}`,
       rows,
       indicatorId,
       unitId,
       mode,
       sectionKey: section?.key,
       sectionLabel: section?.label,
+      scopeLabel,
     });
   }
 

@@ -6,13 +6,13 @@ import { type ScheduleSpanGroup, scheduleIntervalsInRange, groupSchedulesForRows
 import { scheduleDocId } from "../../../lib/scheduling";
 import type { IndicatorOpt, UnitMode, MatrixRow, CellValue } from "../model/types";
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
-import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow, separateOptsFromIndicator, isSeparateScoringRowKey, separateBreakdownRowsPerson, separateBreakdownRowsUnit } from "../../../lib/analysisRates";
+import { recordsInMonths, type AnalysisRecord, unitPassRate, passRateOf, type PassRate, unitScoringBreakdownRows, personScoringBreakdownRows, columnThresholdOf, formatPassRate, resolveDrillSection, sectionPassRateOf, type OptionDetailRow, separateOptsFromIndicator, isSeparateScoringRowKey, separateBreakdownRowsPerson, separateBreakdownRowsUnit, auditItemStatsOptsFromIndicator, auditItemFilterOptions, auditItemMatches, AUDIT_ITEM_FILTER_ALL, AUDIT_ITEM_FILTER_EMPTY, type AuditItemFilter, type AuditItemStatsOptions } from "../../../lib/analysisRates";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { scheduledIndicatorIdsForUnit } from "../model/defaults";
 import { recordDocToAnalysis } from "../../../lib/summaryStore";
 import { fetchIndicatorMonths, dbIndexedQueryApi, fetchYearDocs } from "../../../lib/indexedRecords";
 import { collection } from "../../../lib/db";
-import { type SummaryCell as ArchiveCell, buildReviewSummary, cellsInMonths, unitPassRateFromCells, passRateFromCells, unitScoringRowsFromCells, personScoringRowsFromCells, columnThresholdFromCells } from "../../../lib/reviewSummary";
+import { type SummaryCell as ArchiveCell, buildReviewSummary, cellsInMonths, unitPassRateFromCells, passRateFromCells, unitScoringRowsFromCells, personScoringRowsFromCells, columnThresholdFromCells, passRateFromCellsForBreakdown, unitPassRateFromCellsForBreakdown } from "../../../lib/reviewSummary";
 import type { CapaCase } from "../../capa/model";
 import { loadCapaCasesByUnit, loadCapaCasesByIndicator } from "../../capa/store";
 import { unarchivedOverdue } from "../../../lib/archiveReminder";
@@ -22,7 +22,53 @@ import type { useResultsScope } from "./useResultsScope";
 import type { useResultsQuery } from "./useResultsQuery";
 
 export function useResultsCompute(prev: ReturnType<typeof useResultsState> & ReturnType<typeof useResultsScope> & ReturnType<typeof useResultsQuery>) {
-  const { tempTaskIds, tempTaskKeys, appliedColumns, archiveCtx, scopedRecords, allMonths, records, scope, visibleUnitCodes, reviewerTaskUnitCodes, tasks, summaryPlans, indicators, units, selUnit, tab, applied, errorUnit, selIndicator, groups, user, selGroup, selGroup2, selGroupU, selIndU, setSelGroupU, setSelIndU, selIndG, selUnitG, setSelIndG, hideEmptyMonths, unitUnit, groupUnit, startMonth, endMonth, interval } = prev;
+  const { tempTaskIds, tempTaskKeys, appliedColumns, archiveCtx, scopedRecords, allMonths, records, scope, visibleUnitCodes, reviewerTaskUnitCodes, tasks, summaryPlans, indicators, units, selUnit, tab, applied, errorUnit, selIndicator, groups, user, selGroup, selGroup2, selGroupU, selIndU, setSelGroupU, setSelIndU, selIndG, selUnitG, setSelIndG, hideEmptyMonths, unitUnit, groupUnit, startMonth, endMonth, interval, auditItemFilters } = prev;
+
+  /**
+   * 審查項目分開統計（2026-11-23）：該指標的統計選項（開「審查項目」才有）。
+   */
+  function auditItemOptsFor(indicatorId: string): AuditItemStatsOptions | undefined {
+    const ind = indOf.get(indicatorId);
+    return ind ? auditItemStatsOptsFromIndicator(ind) : undefined;
+  }
+
+  /** 該指標的審查項目切換選項（全部＋各項目；未開審查項目＝空陣列）。 */
+  function auditItemOptionsFor(indicatorId: string): { value: string; label: string }[] {
+    const opts = auditItemOptsFor(indicatorId);
+    if (!opts) return [];
+    const recs = recordsForIndex(recordIndex, indicatorId, allMonths);
+    return auditItemFilterOptions(recs, opts);
+  }
+
+  /** 該指標目前有效的審查項目篩選值（未設定／不在選項內＝全部；override 供曲線彈窗切換時直接帶新值，避開 state 非同步）。 */
+  function auditItemFilterFor(indicatorId: string, override?: AuditItemFilter): AuditItemFilter {
+    const stored = override ?? auditItemFilters[indicatorId];
+    if (!stored || stored === AUDIT_ITEM_FILTER_ALL) return AUDIT_ITEM_FILTER_ALL;
+    const opts = auditItemOptsFor(indicatorId);
+    if (!opts) return AUDIT_ITEM_FILTER_ALL;
+    if (stored === AUDIT_ITEM_FILTER_EMPTY) return stored;
+    return opts.items.map((x) => x.trim()).includes(stored) ? stored : AUDIT_ITEM_FILTER_ALL;
+  }
+
+  /** 該指標目前篩選值的顯示文字（"all"＝「全部」）。 */
+  function auditItemFilterLabelFor(indicatorId: string, override?: AuditItemFilter): string {
+    const filter = auditItemFilterFor(indicatorId, override);
+    if (filter === AUDIT_ITEM_FILTER_ALL) return "全部";
+    if (filter === AUDIT_ITEM_FILTER_EMPTY) return "未填審查項目";
+    return filter;
+  }
+
+  /** 以該指標的審查項目篩選過濾紀錄（"all"＝不過濾）。 */
+  function filterRecordsByAuditItem(
+    recs: AnalysisRecord[],
+    indicatorId: string,
+    override?: AuditItemFilter,
+  ): AnalysisRecord[] {
+    const filter = auditItemFilterFor(indicatorId, override);
+    return filter === AUDIT_ITEM_FILTER_ALL
+      ? recs
+      : recs.filter((r) => auditItemMatches(filter, r));
+  }
 
   const hasTempReview = (
     indicatorId: string,
@@ -669,6 +715,16 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     () => [...new Set([...summaryPlans.values()].flatMap((p) => p.staleLabels))],
     [summaryPlans],
   );
+  /** 封存摘要分類已變更（需重新封存才有新分類拆分） */
+  const breakdownStaleLabels = useMemo(
+    () => [...new Set([...summaryPlans.values()].flatMap((p) => p.breakdownStaleLabels))],
+    [summaryPlans],
+  );
+  /** 舊版（v1）封存摘要（無分類拆分，該月已改讀原始紀錄，需重新封存） */
+  const legacySummaryLabels = useMemo(
+    () => [...new Set([...summaryPlans.values()].flatMap((p) => p.legacyLabels))],
+    [summaryPlans],
+  );
 
   /** v1.65.1：分析範圍內、已結束超過一個月仍未封存的區間（尚待確認封存） */
   const unconfirmed = useMemo(() => {
@@ -689,20 +745,32 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     col: AnalysisPeriodColumn,
     unitId: string | undefined,
     mode: UnitMode,
+    auditItemOverride?: AuditItemFilter,
   ): CellValue {
     const ind = indOf.get(indicatorId);
     const th = ind?.threshold ?? 0;
     const hcs = cellsOfInd(indicatorId, col.months, unitId);
+    const itemFilter = auditItemFilterFor(indicatorId, auditItemOverride);
+    const itemLabel = itemFilter === AUDIT_ITEM_FILTER_ALL ? "" : `（審查項目：${auditItemFilterLabelFor(indicatorId)}）`;
     if (hcs) {
       if (mode === "unit") {
-        const ur = unitPassRateFromCells(hcs, th);
-        return { ...ur, title: ur.notCounted ? "不列計" : ur.rate == null ? "無資料" : `達閾值 ${ur.pass}／${ur.total} 單位` };
+        const ur =
+          itemFilter === AUDIT_ITEM_FILTER_ALL
+            ? unitPassRateFromCells(hcs, th)
+            : unitPassRateFromCellsForBreakdown(hcs, th, "auditItem", itemFilter);
+        return { ...ur, title: ur.notCounted ? "不列計" : ur.rate == null ? "無資料" : `達閾值 ${ur.pass}／${ur.total} 單位${itemLabel}` };
       }
-      const pr = passRateFromCells(hcs);
-      return { ...pr, title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次` };
+      const pr =
+        itemFilter === AUDIT_ITEM_FILTER_ALL
+          ? passRateFromCells(hcs)
+          : passRateFromCellsForBreakdown(hcs, "auditItem", itemFilter);
+      return { ...pr, title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次${itemLabel}` };
     }
     // A3：查表取該指標該期間欄（可再限單位）的紀錄，不再全量 filter。
-    const recs = recordsForIndex(recordIndex, indicatorId, col.months, unitId);
+    const recs = filterRecordsByAuditItem(
+      recordsForIndex(recordIndex, indicatorId, col.months, unitId),
+      indicatorId,
+    );
     if (mode === "unit") {
       const ur = unitPassRate(recs, th);
       return {
@@ -712,13 +780,13 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
             ? "不列計"
             : ur.rate == null
               ? "無資料"
-              : `達閾值 ${ur.pass}／${ur.total} 單位`,
+              : `達閾值 ${ur.pass}／${ur.total} 單位${itemLabel}`,
       };
     }
     const pr = passRateOf(recs, th);
     return {
       ...pr,
-      title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次`,
+      title: pr.notCounted ? "不列計" : pr.total === 0 ? "無資料" : `達閾值 ${pr.pass}／${pr.total} 人次${itemLabel}`,
     };
   }
 
@@ -775,6 +843,7 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     unitId: string | undefined,
     mode: UnitMode,
     spans?: RowSpan[],
+    auditItemOverride?: AuditItemFilter,
   ): { values: number[]; labels: string[]; tips: string[]; cols: AnalysisPeriodColumn[]; notes: (string | null)[]; thresholds: (number | null)[] } {
     const values: number[] = [];
     const labels: string[] = [];
@@ -784,7 +853,7 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     const thresholds: (number | null)[] = [];
     const curTh = indOf.get(indicatorId)?.threshold ?? 0;
     for (const col of spans ?? appliedColumns) {
-      const c = cellValue(indicatorId, col, unitId, mode);
+      const c = cellValue(indicatorId, col, unitId, mode, auditItemOverride);
       if (c.rate != null) {
         const hcs = cellsOfInd(indicatorId, col.months, unitId);
         const colRecs = hcs ? [] : recordsForIndex(recordIndex, indicatorId, col.months, unitId);
@@ -823,19 +892,21 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     periodRecords: AnalysisRecord[],
     mode: UnitMode,
     sectionKey: string,
+    auditItemOverride?: AuditItemFilter,
   ): PassRate {
     // 分開計分列（2026-11-23）：不走題組解析（resolveDrillSection 只認
     // 題目分組／逐題 key），直接以該組子集算整體率，與
     // matrixScoringDetails／personScoringBreakdownRows 同口徑。
-    // 已封存格子沒有類別／審查項目拆分，sectionChartSeries 的封存分支
-    // 仍回 null（該欄無點），只在逐筆路徑出點。
+    // 審查項目分開統計：先以所選項目過濾紀錄，再算該組子集（逐筆路徑
+    // 可同時按受審者類別與審查項目交叉篩選）。
+    const filteredRecords = filterRecordsByAuditItem(periodRecords, indicator.id, auditItemOverride);
     if (isSeparateScoringRowKey(sectionKey)) {
       const separate = separateOptsFromIndicator(indicator);
       if (!separate) return { pass: 0, total: 0, rate: null };
       const rows =
         mode === "unit"
-          ? separateBreakdownRowsUnit(periodRecords, [column], indicator.threshold, separate)
-          : separateBreakdownRowsPerson(periodRecords, indicator.threshold, separate);
+          ? separateBreakdownRowsUnit(filteredRecords, [column], indicator.threshold, separate)
+          : separateBreakdownRowsPerson(filteredRecords, indicator.threshold, separate);
       const row = rows.find((r) => r.key === sectionKey);
       return row
         ? {
@@ -846,16 +917,16 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
           }
         : { pass: 0, total: 0, rate: null };
     }
-    const section = resolveDrillSection(indicator.questions, sectionKey, periodRecords);
+    const section = resolveDrillSection(indicator.questions, sectionKey, filteredRecords);
     if (!section) return { pass: 0, total: 0, rate: null };
     if (mode === "unit") {
-      const row = unitScoringBreakdownRows(periodRecords, indicator.questions, [column], indicator.threshold)
+      const row = unitScoringBreakdownRows(filteredRecords, indicator.questions, [column], indicator.threshold)
         .find((r) => r.key === sectionKey);
       return row
         ? { pass: row.yes, total: row.valid, rate: row.rate }
         : { pass: 0, total: 0, rate: null };
     }
-    return sectionPassRateOf(periodRecords, section.ids, section.kind, indicator.threshold);
+    return sectionPassRateOf(filteredRecords, section.ids, section.kind, indicator.threshold);
   }
 
   /** v1.53.0：分組曲線圖數列（每組一張單線圖；一點一合併格，見 chartSeries；只取有資料的格；v1.59.0 附加審標註） */
@@ -865,6 +936,7 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     mode: UnitMode,
     sectionKey: string,
     spans?: RowSpan[],
+    auditItemOverride?: AuditItemFilter,
   ): { values: number[]; labels: string[]; tips: string[]; cols: AnalysisPeriodColumn[]; notes: (string | null)[]; thresholds: (number | null)[] } {
     const ind = indOf.get(indicatorId);
     const values: number[] = [];
@@ -879,13 +951,31 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
       const recs = hcs ? [] : recordsForIndex(recordIndex, indicatorId, col.months, unitId);
       let pr: PassRate;
       if (hcs) {
-        const rows =
-          mode === "unit"
-            ? unitScoringRowsFromCells(hcs, ind.questions, [col], ind.threshold)
-            : personScoringRowsFromCells(hcs, ind.questions);
-        const row = rows.find((r) => r.key === sectionKey);
-        pr = row ? { pass: row.yes, total: row.valid, rate: row.rate } : { pass: 0, total: 0, rate: null };
-      } else pr = sectionCellValue(ind, col, recs, mode, sectionKey);
+        const itemFilter = auditItemFilterFor(indicatorId, auditItemOverride);
+        if (itemFilter !== AUDIT_ITEM_FILTER_ALL) {
+          // 封存 v2：總列可按審查項目拆分出點；分組／逐題列與受審者分開計分列
+          // 無法與審查項目交叉，該欄無點（需載入原始紀錄才能交叉）。
+          if (sectionKey === "indicator-total") {
+            pr =
+              mode === "unit"
+                ? unitPassRateFromCellsForBreakdown(hcs, ind.threshold, "auditItem", itemFilter)
+                : passRateFromCellsForBreakdown(hcs, "auditItem", itemFilter);
+          } else {
+            pr = { pass: 0, total: 0, rate: null };
+          }
+        } else {
+          // 封存 v2：格子自帶受審者分開計分拆分，分開計分列可直接出點。
+          const separate = separateOptsFromIndicator(ind);
+          const rows =
+            mode === "unit"
+              ? unitScoringRowsFromCells(hcs, ind.questions, [col], ind.threshold, separate)
+              : personScoringRowsFromCells(hcs, ind.questions, separate);
+          const row = rows.find((r) => r.key === sectionKey);
+          pr = row
+            ? { pass: row.yes, total: row.valid, rate: row.rate, ...(row.notCounted ? { notCounted: true as const } : {}) }
+            : { pass: 0, total: 0, rate: null };
+        }
+      } else pr = sectionCellValue(ind, col, recs, mode, sectionKey, auditItemOverride);
       if (pr.rate != null) {
         const note = columnTempNote(hcs ? pseudoRecs(indicatorId, hcs) : recs, tempTaskKeys, col.months.length);
         thresholds.push(
@@ -928,10 +1018,17 @@ export function useResultsCompute(prev: ReturnType<typeof useResultsState> & Ret
     cellValue,
     recordIndex,
     sectionOptionRows,
+    auditItemOptsFor,
+    auditItemOptionsFor,
+    auditItemFilterFor,
+    auditItemFilterLabelFor,
+    filterRecordsByAuditItem,
     hybridByInd,
     capaSpansForIndicator,
     errorUnitCode,
     staleSummaryLabels,
+    breakdownStaleLabels,
+    legacySummaryLabels,
     unconfirmed,
     scopedGroups,
     scopedUnits,

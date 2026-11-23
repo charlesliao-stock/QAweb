@@ -779,12 +779,6 @@ export interface AuditFormValue {
   revieweeSeparateScoring: boolean;
   /** 顯示是否可進行審查開關（新模板）：開時審核表第一題為該題 */
   showReviewable: boolean;
-  /**
-   * 審查項目分開計分開關（2026-11-22）：掛在「審查項目」之下；預設關。
-   * 開啟後結果分析同時顯示總分與各審查項目計分、各自達閾值；關閉時
-   * 只顯示總分。
-   */
-  auditItemSeparateScoring: boolean;
 }
 
 export function emptyAuditFormValue(): AuditFormValue {
@@ -801,7 +795,6 @@ export function emptyAuditFormValue(): AuditFormValue {
     nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
     revieweeSeparateScoring: true,
     showReviewable: false,
-    auditItemSeparateScoring: false,
   };
 }
 
@@ -830,7 +823,6 @@ export function resetAuditFormValue(form: AuditFormValue): AuditFormValue {
     nonNurseRevieweeOptions: [...DEFAULT_NON_NURSE_REVIEWEE_OPTIONS],
     revieweeSeparateScoring: true,
     showReviewable: false,
-    auditItemSeparateScoring: false,
   };
 }
 
@@ -887,7 +879,6 @@ export function normalizeAuditFormValue(
         ? data.revieweeSeparateScoring
         : true,
     showReviewable: data.showReviewable === true,
-    auditItemSeparateScoring: data.auditItemSeparateScoring === true,
   };
   return isNewAuditFormTemplate(data) ? value : resetAuditFormValue(value);
 }
