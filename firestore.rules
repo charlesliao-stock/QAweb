@@ -202,6 +202,11 @@ service cloud.firestore {
     function optNum(data, key) {
       return !(key in data) || data.get(key, null) is number;
     }
+    // 允許 null 的數字欄位（匯入寫入 caseSeq／rate 皆可能為 null：無序號／
+    // 全題不適用時正確率為 null；其餘數字欄位仍維持 optNum，不放寬）。
+    function optNumNullable(data, key) {
+      return !(key in data) || data.get(key, null) == null || data.get(key, null) is number;
+    }
     function optTs(data, key) {
       return !(key in data) || data.get(key, null) is timestamp;
     }
@@ -267,6 +272,9 @@ service cloud.firestore {
     }
 
     // reviewRecords 欄位白名單（建立時整份文件；更新時以異動鍵比對，見下）
+    // 2026-11-23 雙寫死信修復：補寫入端自 v1.89.04／v1.89.05 起新增的欄位
+    // （source／reviewedPersonType／reviewedPersonTypeOther／reviewable），
+    // caseSeq／rate 允許 null（匯入寫入值）；source 只允許 'import'。
     function recordKeysValid(data) {
       return data.keys().hasOnly([
           'taskId', 'indicatorId', 'unitId', 'reviewerId', 'year', 'month',
@@ -276,6 +284,7 @@ service cloud.firestore {
           'reviewedPersonEmpNo', 'reviewedPersonName', 'uniqueKey', 'bedNo', 'auditItem',
           'answers', 'totalScore', 'maxScore', 'rate', 'submittedAt', 'submittedBy',
           'quotaGroupId', 'quotaCaseNo', 'quotaSlotDocId', 'version',
+          'source', 'reviewedPersonType', 'reviewedPersonTypeOther', 'reviewable',
           'editHistory', 'lastModifiedAt', 'lastModifiedBy', 'lastModifiedByName'])
         && strOk(data.get('taskId', ''), 128)
         && strOk(data.get('indicatorId', ''), 128)
@@ -289,6 +298,10 @@ service cloud.firestore {
         && optStr(data, 'uniqueKey', 200)
         && optStr(data, 'bedNo', 32)
         && optStr(data, 'auditItem', 200)
+        && optStr(data, 'reviewedPersonType', 64)
+        && optStr(data, 'reviewedPersonTypeOther', 64)
+        && (!('source' in data) || data.get('source', '') == 'import')
+        && (!('reviewable' in data) || data.get('reviewable', null) is bool)
         && optStr(data, 'thresholdRuleAtSchedule', 8)
         && optStr(data, 'indicatorVersionAtSchedule', 64)
         && optStr(data, 'quotaGroupId', 256)
@@ -297,8 +310,8 @@ service cloud.firestore {
         && optStr(data, 'lastModifiedBy', 32)
         && optStr(data, 'lastModifiedByName', 50)
         && optNum(data, 'year') && optNum(data, 'month')
-        && optNum(data, 'caseSeq') && optNum(data, 'totalScore')
-        && optNum(data, 'maxScore') && optNum(data, 'rate')
+        && optNumNullable(data, 'caseSeq') && optNum(data, 'totalScore')
+        && optNum(data, 'maxScore') && optNumNullable(data, 'rate')
         && optNum(data, 'thresholdAtSchedule')
         && optNum(data, 'quotaCaseNo') && optNum(data, 'version')
         && optNum(data, 'scheduleStartYear') && optNum(data, 'scheduleStartMonth')
@@ -307,12 +320,13 @@ service cloud.firestore {
         && (!('answers' in data) || (data.get('answers', []) is list && data.get('answers', []).size() <= 100))
         && (!('editHistory' in data) || (data.get('editHistory', []) is list && data.get('editHistory', []).size() <= 100));
     }
-    // reviewRecords 更新只許動這幾個鍵
+    // reviewRecords 更新只許動這幾個鍵（source 為來源標記，不可事後改寫）
     function recordUpdateKeysValid() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
         'answers', 'totalScore', 'maxScore', 'rate', 'reviewDate',
         'reviewerEmpNo', 'reviewerName', 'reviewedPersonEmpNo', 'reviewedPersonName',
         'uniqueKey', 'bedNo', 'auditItem',
+        'reviewedPersonType', 'reviewedPersonTypeOther', 'reviewable',
         'indicatorVersionAtSchedule', 'thresholdAtSchedule',
         'scheduleStartYear', 'scheduleStartMonth', 'scheduleEndYear', 'scheduleEndMonth',
         'version', 'editHistory', 'lastModifiedAt', 'lastModifiedBy', 'lastModifiedByName']);
@@ -324,10 +338,13 @@ service cloud.firestore {
         && optStr(d, 'reviewedPersonEmpNo', 32) && optStr(d, 'reviewedPersonName', 50)
         && optStr(d, 'uniqueKey', 200) && optStr(d, 'bedNo', 32)
         && optStr(d, 'auditItem', 200)
+        && optStr(d, 'reviewedPersonType', 64)
+        && optStr(d, 'reviewedPersonTypeOther', 64)
+        && (!('reviewable' in d) || d.get('reviewable', null) is bool)
         && optStr(d, 'thresholdRuleAtSchedule', 8)
         && optStr(d, 'indicatorVersionAtSchedule', 64)
         && optStr(d, 'lastModifiedBy', 32) && optStr(d, 'lastModifiedByName', 50)
-        && optNum(d, 'totalScore') && optNum(d, 'maxScore') && optNum(d, 'rate')
+        && optNum(d, 'totalScore') && optNum(d, 'maxScore') && optNumNullable(d, 'rate')
         && optNum(d, 'thresholdAtSchedule')
         && optNum(d, 'version')
         && optTs(d, 'lastModifiedAt')
@@ -550,6 +567,15 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // 匯入形狀（2026-11-23 雙寫死信修復）：結果匯入只開放系統管理員操作
+    // （UI 亦限管理員），檔案內審查員有多位；此形狀才放寬 reviewerId 須為
+    // 本人的要求，且放寬者限排程管理角色（含管理員）。submittedBy 仍須為
+    // 操作者本人；source 只允許 'import'（見 recordKeysValid），避免以
+    // 任意 source 冒充匯入形狀代寫他人紀錄。
+    function isImportRecord(data) {
+      return data.get('source', '') == 'import' && data.get('taskId', '') == '';
+    }
+
     // 審查執行紀錄（v1.10.0）。
     // v1.85.5：create 限本人（reviewerId 與 submittedBy 皆須為本人）＋
     // 欄位白名單；uniqueKey 鍵不可省略（部分指標不需受審人員，值可為空字串，
@@ -557,17 +583,23 @@ service cloud.firestore {
     // 文件 ID（__slot__）時必須帶有效 quotaGroupId」——非配額紀錄本來就
     // 沒有 quotaGroupId，全面強制會擋掉正常送出。update 限本人或排程管理者
     // （封存修改核准由執行幹事代為套用）＋快照不變＋異動鍵白名單。
+    // 2026-11-23：匯入形狀（source=='import' 且 taskId==''）由排程管理
+    // 角色代匯時，reviewerId 可非本人，但 submittedBy 仍須為本人；另豁免
+    // uniqueKey 鍵不可省略的要求（匯入無預約鎖），否則已在佇列裡的 173 筆
+    // 舊死信重試時仍會因缺鍵被擋——重試是原樣重送儲存的舊文件，不補新鍵。
+    // 新匯入寫入端仍補 uniqueKey: ""（ResultImportPanel），與規則原意一致。
     match /reviewRecords/{id} {
       allow read: if isAuthed() && canReadReviewRecord(resource.data);
       allow create: if isAuthed()
-        && request.resource.data.get('reviewerId', '') == staffId()
+        && (request.resource.data.get('reviewerId', '') == staffId()
+          || (isImportRecord(request.resource.data) && canManageSchedule()))
         && request.resource.data.get('submittedBy', '') == staffId()
         && recordKeysValid(request.resource.data)
         && 'taskId' in request.resource.data
         && 'indicatorId' in request.resource.data
         && 'year' in request.resource.data
         && 'month' in request.resource.data
-        && 'uniqueKey' in request.resource.data
+        && ('uniqueKey' in request.resource.data || isImportRecord(request.resource.data))
         && request.resource.data.get('submittedAt', null) is timestamp
         && request.resource.data.get('submittedAt', null) <= request.time
         && (!('quotaGroupId' in request.resource.data) || validQuotaSlot(id))

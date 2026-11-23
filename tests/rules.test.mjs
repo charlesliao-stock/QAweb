@@ -151,6 +151,43 @@ async function main() {
   await check("配額紀錄帶有效 quotaGroupId 應放行", assertSucceeds(setDoc(doc(dbA, "reviewRecords", "g1__slot__2"), baseRecord({ taskId: "taskA", quotaGroupId: "g1", quotaSlotDocId: "g1__slot__2", quotaCaseNo: 1, version: 1 }))));
   await check("多寫白名單外欄位應擋", assertFails(setDoc(doc(dbA, "reviewRecords", "taskC_c004"), baseRecord({ forged: true }))));
 
+  console.log("== reviewRecords create：匯入形狀（2026-11-23 雙寫死信修復）==");
+  // 匯入實際寫入形狀：source import、taskId ""、caseSeq null、全題不適用 rate null、
+  // reviewedPersonType／reviewable、管理者 submittedBy ≠ 檔案審查員。
+  await check("管理員代匯 import 形狀應放行", assertSucceeds(setDoc(doc(dbAdmin, "reviewRecords", "import_t1"), baseRecord({
+    taskId: "", caseSeq: null, rate: null, source: "import",
+    reviewedPersonType: "家屬", reviewable: false,
+    reviewerId: "2222222", reviewerEmpNo: "2222222", submittedBy: "admin",
+  }))));
+  // 舊死信重試形狀：佇列裡儲存的舊文件無 uniqueKey 鍵，重試原樣重送；
+  // 匯入形狀豁免 uniqueKey 不可省略，否則重試仍被擋。
+  await check("管理員代匯 import 形狀（舊死信、缺 uniqueKey）應放行", assertSucceeds(setDoc(doc(dbAdmin, "reviewRecords", "import_t2"), (() => {
+    const r = baseRecord({
+      taskId: "", caseSeq: null, rate: null, source: "import",
+      reviewedPersonType: "其他", reviewedPersonTypeOther: "看護", reviewable: true,
+      reviewerId: "3333333", reviewerEmpNo: "3333333", submittedBy: "admin",
+    });
+    delete r.uniqueKey;
+    return r;
+  })())));
+  // 一般審查員不可藉 import 形狀代寫他人紀錄。
+  await check("一般審查員代匯他人 import 形狀應擋", assertFails(setDoc(doc(dbA, "reviewRecords", "import_t3"), baseRecord({
+    taskId: "", caseSeq: null, rate: null, source: "import",
+    reviewerId: "3333333", reviewerEmpNo: "3333333", submittedBy: "2222222",
+  }))));
+  // submittedBy 仍須為操作者本人，管理員代匯也不例外。
+  await check("管理員代匯但 submittedBy 非本人應擋", assertFails(setDoc(doc(dbAdmin, "reviewRecords", "import_t4"), baseRecord({
+    taskId: "", caseSeq: null, rate: null, source: "import",
+    reviewerId: "2222222", reviewerEmpNo: "2222222", submittedBy: "2222222",
+  }))));
+  // source 只允許 'import'，其他值不在白名單。
+  await check("source 寫非 import 值應擋", assertFails(setDoc(doc(dbA, "reviewRecords", "import_t5"), baseRecord({ source: "manual" }))));
+  // reviewable 須為布林，字串應擋。
+  await check("reviewable 寫字串應擋", assertFails(setDoc(doc(dbA, "reviewRecords", "import_t6"), baseRecord({ reviewable: "yes" }))));
+  // caseSeq／rate 寫 null 應放行（其餘數字欄位仍須為數字）。
+  await check("caseSeq／rate 為 null 應放行", assertSucceeds(setDoc(doc(dbA, "reviewRecords", "taskC_c005"), baseRecord({ caseSeq: null, rate: null }))));
+  await check("year 寫字串仍應擋", assertFails(setDoc(doc(dbA, "reviewRecords", "taskC_c006"), baseRecord({ year: "2026" }))));
+
   console.log("== 讀取範圍 ==");
   await check("本人審查員可讀自己的紀錄", assertSucceeds(getDoc(doc(dbA, "reviewRecords", "recA"))));
   await check("無關單位審查員不可讀他人紀錄", assertFails(getDoc(doc(dbB, "reviewRecords", "recA"))));

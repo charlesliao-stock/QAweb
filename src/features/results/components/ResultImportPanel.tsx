@@ -468,6 +468,9 @@ export function ResultImportPanel({
         );
         batch.set(ref, {
           taskId: "",
+          // 2026-11-23 雙寫死信修復：firestore.rules 要求 uniqueKey 鍵不可省略；
+          // 匯入無預約鎖，值為空字串即通過預約檢查（與正常流程無受審人時相同）。
+          uniqueKey: "",
           indicatorId: selInd.id,
           unitId: v.unitCode,
           reviewerId: v.reviewerId,
