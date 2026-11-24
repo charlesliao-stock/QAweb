@@ -1,0 +1,11 @@
+import{c as u,e_ as y,e$ as h,f0 as f,f1 as p}from"./index-Bq_JPEmE.js";/**
+ * @license lucide-react v0.468.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const k=u("Download",[["path",{d:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",key:"ih7n3h"}],["polyline",{points:"7 10 12 15 17 10",key:"2ggqvy"}],["line",{x1:"12",x2:"12",y1:"15",y2:"3",key:"1vk2je"}]]);/**
+ * @license lucide-react v0.468.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const b=u("Upload",[["path",{d:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",key:"ih7n3h"}],["polyline",{points:"17 8 12 3 7 8",key:"t8dd8p"}],["line",{x1:"12",x2:"12",y1:"3",y2:"15",key:"widbto"}]]);let r=null;function c(){return r||(r=y(()=>import("./xlsx-D9UGuzH6.js"),[]).catch(t=>{throw r=null,t})),r}async function v(t){return[...(await _(t)).values()][0]??[]}async function _(t){if(/\.xlsx?$/i.test(t.name)){let e;try{e=await c()}catch{throw new Error("Excel 解析元件載入失敗，請檢查網路連線後再試一次（CSV 檔不受影響）")}const o=await t.arrayBuffer(),s=e.read(o,{type:"array"}),a=new Map;for(const i of s.SheetNames){const l=s.Sheets[i];if(!l)continue;const d=e.utils.sheet_to_json(l,{header:1,defval:""});a.set(i,f(d))}return a}const n=await t.text();return new Map([["",p(n)]])}function w(t,n){const e=new Blob(["\uFEFF"+h(t)],{type:"text/csv;charset=utf-8"}),o=URL.createObjectURL(e),s=document.createElement("a");s.href=o,s.download=n,s.click(),URL.revokeObjectURL(o)}async function m(t){const n=await c(),e=n.utils.book_new();for(const s of t)n.utils.book_append_sheet(e,n.utils.aoa_to_sheet(s.rows),s.name);const o=n.write(e,{type:"array",bookType:"xlsx"});return o instanceof Uint8Array?o:new Uint8Array(o)}async function S(t,n){try{const e=await c(),o=e.utils.book_new();for(const s of t)e.utils.book_append_sheet(o,e.utils.aoa_to_sheet(s.rows),s.name);return e.writeFile(o,`${n}.xlsx`),"xlsx"}catch{return t.length>0&&w(t[0].rows,`${n}.csv`),"csv"}}async function L(t,n,e){try{const o=await c(),s=o.utils.aoa_to_sheet(t),a=o.utils.book_new();return o.utils.book_append_sheet(a,s,n),o.writeFile(a,`${e}.xlsx`),"xlsx"}catch{return w(t,`${e}.csv`),"csv"}}export{k as D,b as U,S as a,_ as b,m as c,L as d,v as r};

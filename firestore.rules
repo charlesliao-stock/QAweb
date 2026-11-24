@@ -359,16 +359,24 @@ service cloud.firestore {
 
     // auditLogs 欄位白名單（28 處寫入點的鍵聯集；before／after／criteria
     // 為對照快照 map，僅限鍵數；內層巢狀內容規則無法逐項量測）
+    // v1.89.11：加登入歷程欄位 ip／userAgent／reason／failureCode／isDemo／actionCode
     function auditLogValid(data) {
       return data.keys().hasOnly([
           'actor', 'actorName', 'action', 'targetType', 'targetId', 'detail',
-          'createdAt', 'before', 'after', 'criteria', 'documentIds', 'count'])
+          'createdAt', 'before', 'after', 'criteria', 'documentIds', 'count',
+          'ip', 'userAgent', 'reason', 'failureCode', 'isDemo', 'actionCode'])
         && strOk(data.get('actor', ''), 32)
         && optStr(data, 'actorName', 50)
         && optStr(data, 'action', 100)
         && optStr(data, 'targetType', 50)
         && optStr(data, 'targetId', 500)
         && optStr(data, 'detail', 10000)
+        && optStr(data, 'ip', 45)
+        && optStr(data, 'userAgent', 500)
+        && optStr(data, 'reason', 40)
+        && optStr(data, 'failureCode', 40)
+        && optStr(data, 'actionCode', 40)
+        && (!('isDemo' in data) || data.get('isDemo', null) is bool)
         && data.get('createdAt', null) is timestamp
         && data.get('createdAt', null) <= request.time
         && (!('before' in data) || (data.get('before', {}) is map && data.get('before', {}).keys().size() <= 100))
@@ -466,6 +474,28 @@ service cloud.firestore {
     match /auditLogs/{id} {
       allow get, list: if isAdmin();
       allow create: if isAuthed() && auditLogValid(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 登入失敗紀錄（v1.89.11，前端回報、僅供參考）：登入失敗時尚未登入，
+    // 所以允許未登入建立，但只收固定欄位與長度、時間不得晚於伺服器時間；
+    // 僅管理員可讀，不可修改。attemptedStaffId 為輸入職編原文、未驗證，
+    // 不可與已驗證 actor 混用；任何人都可能偽造或灌入（與 mailLogs 同型風險）。
+    // 登入類事件保留 12 個月，清理另立（Spark 無 Functions，本次不做自動清理）。
+    match /authLoginAttempts/{id} {
+      allow create: if request.resource.data.keys().hasOnly(
+          ['attemptedStaffId', 'failureCode', 'reason', 'ip', 'userAgent', 'createdAt'])
+        && request.resource.data.attemptedStaffId is string
+        && request.resource.data.attemptedStaffId.size() > 0
+        && request.resource.data.attemptedStaffId.size() <= 32
+        && request.resource.data.failureCode is string
+        && request.resource.data.failureCode.size() <= 40
+        && optStr(request.resource.data, 'reason', 40)
+        && optStr(request.resource.data, 'ip', 45)
+        && optStr(request.resource.data, 'userAgent', 500)
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdAt <= request.time;
+      allow get, list: if isAdmin();
       allow update, delete: if false;
     }
 

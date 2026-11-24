@@ -27,9 +27,33 @@ import { activeRolesForReviewerExpiry, isReviewerAccessActive } from "./reviewer
 import { parseMemberships, type Membership } from "./roleIdentity";
 import { buildRoleMetaMap, type RoleMetaMap } from "./orgMeta";
 import { setMaintenanceAdmin } from "./maintenance";
+import { getClientIp } from "./clientIp";
+import {
+  AUTH_ACTION_CODES,
+  logAudit,
+  logLoginFailureAttempt,
+  writeAuditLog,
+} from "./audit";
 
 /** 登入時載入的角色詮釋資料快取（效期計時器共用，避免每 30 秒重讀）。 */
 let cachedRoleMeta: RoleMetaMap | undefined;
+
+/** 取 Firebase 錯誤碼（去 auth/ 前綴，限 40 字；只記 Firebase 回的粒度） */
+function authErrorCode(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
+  return code.replace(/^auth\//, "").slice(0, 40) || "unknown";
+}
+
+function currentUserAgent(): string {
+  return typeof navigator !== "undefined" ? navigator.userAgent : "";
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 /** 認證信與登入共用的信箱網域：帳號信箱一律是「職編@kmuh.org.tw」。 */
 export const STAFF_MAIL_DOMAIN = "kmuh.org.tw";
@@ -215,15 +239,23 @@ export async function requestActivationMail(staffId: string): Promise<void> {
   }
 }
 
-async function loadProfile(staffId: string): Promise<StaffProfile> {
+async function loadProfile(
+  staffId: string,
+  onSecondStageFailure?: (failureCode: string, reason: string) => void,
+): Promise<StaffProfile> {
   const db = getFirebaseDb();
   const snapshot = await getDoc(doc(db, "users", staffId));
   if (!snapshot.exists()) {
+    // v1.89.11：第二階段失敗（Auth 成功、人員檔不存在）在 signOut 之前記一筆
+    // 登入失敗（寫 authLoginAttempts，未登入／登出後仍可寫），再登出、再報錯。
+    onSecondStageFailure?.("profile-not-found", "找不到人員資料");
     await signOut(getFirebaseAuth());
     throw new Error("找不到人員資料，請聯絡系統管理員");
   }
   const raw = snapshot.data();
   if (raw.status === "停用") {
+    // v1.89.11：同上，帳號停用亦在 signOut 之前記一筆登入失敗。
+    onSecondStageFailure?.("account-disabled", "帳號已停用");
     await signOut(getFirebaseAuth());
     throw new Error("此帳號已停用，請聯絡系統管理員");
   }
@@ -332,7 +364,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!trimmed || !password) {
       throw new Error("請輸入職編與密碼");
     }
-    // 展示帳號：不經 Firebase，所有操作只寫入記憶體
+    // 展示帳號：不經 Firebase，所有操作只寫入記憶體；demo 登入不記稽核（Q6）
     if (trimmed === "demo" && password === "demo") {
       await loadDemoStore(); // 展示資料層延遲載入：先載入再切換模式
       setDemoMode(true);
@@ -341,12 +373,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNeedsPasswordChange(false);
       return;
     }
+    // v1.89.11：IP 與 signIn 並行取得，不阻塞登入；取不到記空，絕不擋登入（Q2）
+    const ipPromise = getClientIp();
+    // 第二階段失敗（人員檔不存在／帳號停用）由 loadProfile 回呼記一筆，
+    // catch 不再重記，避免同一失敗記兩筆。
+    let secondStageFailureLogged = false;
+    const onSecondStageFailure = (failureCode: string, reason: string) => {
+      secondStageFailureLogged = true;
+      void ipPromise.then((ip) =>
+        logLoginFailureAttempt({
+          attemptedStaffId: trimmed,
+          failureCode,
+          reason,
+          ip,
+          userAgent: currentUserAgent(),
+        }),
+      );
+    };
     try {
       const auth = getFirebaseAuth();
       const cred = await signInWithEmailAndPassword(auth, staffEmail(trimmed), password);
       // 以標記還原人員檔職編（輸入 930462 或 0930462 都會對到同一個人）
       const resolvedId = (await resolveStaffId(cred.user, true)) || trimmed;
-      let profile = await loadProfile(resolvedId);
+      let profile = await loadProfile(resolvedId, onSecondStageFailure);
       // v1.83.0：首次成功登入記下開通時間（供排程提醒「尚未開通的審查員」；失敗不擋登入）
       if (!profile.activatedAt) {
         const activatedAt = new Date().toISOString();
@@ -361,7 +410,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // v1.41.0 流量控管：管理員在維護期間豁免攔截
       setMaintenanceAdmin(profile.roles.includes("系統管理員"));
       setNeedsPasswordChange(profile.mustChangePassword);
+      // v1.89.11：成功登入寫稽核（走雙寫，fire-and-forget，寫入失敗不擋登入）
+      void ipPromise.then((ip) =>
+        logAudit(getFirebaseDb(), {
+          actor: resolvedId,
+          actorName: profile.name,
+          action: "登入",
+          actionCode: AUTH_ACTION_CODES.login,
+          targetType: "auth",
+          targetId: resolvedId,
+          ip,
+          userAgent: currentUserAgent(),
+        }),
+      );
     } catch (error) {
+      // v1.89.11：Auth 失敗（職編或密碼錯誤等）寫登入失敗紀錄（authLoginAttempts，
+      // raw Firestore 只寫 Firebase）；失敗原因只記 Firebase 回的粒度，
+      // 不區分帳號不存在 vs 密碼錯。第二階段失敗已由回呼記過，不重記。
+      if (!secondStageFailureLogged) {
+        const failureCode = authErrorCode(error);
+        void ipPromise.then((ip) =>
+          logLoginFailureAttempt({
+            attemptedStaffId: trimmed,
+            failureCode,
+            ip,
+            userAgent: currentUserAgent(),
+          }),
+        );
+      }
       throw new Error(toAuthErrorMessage(error));
     }
   }, []);
@@ -407,11 +483,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNeedsPasswordChange(false);
       return;
     }
+    // v1.89.11：明確按登出才記（Q5，關分頁不記）。signOut 之前寫稽核（走雙寫），
+    // 寫入失敗或逾時不擋登出：IP 最多等 1.5 秒、寫入最多等 3 秒。
+    if (user) {
+      try {
+        const ip = await Promise.race([
+          getClientIp(),
+          delay(1500).then(() => ""),
+        ]);
+        await Promise.race([
+          writeAuditLog(getFirebaseDb(), {
+            actor: user.staffId,
+            actorName: user.name,
+            action: "登出",
+            actionCode: AUTH_ACTION_CODES.logout,
+            targetType: "auth",
+            targetId: user.staffId,
+            ip,
+            userAgent: currentUserAgent(),
+          }),
+          delay(3000),
+        ]);
+      } catch {
+        /* 稽核寫入失敗不擋登出 */
+      }
+    }
     await signOut(getFirebaseAuth());
     setUser(null);
     setFirebaseUser(null);
     setNeedsPasswordChange(false);
-  }, []);
+  }, [user]);
 
   const value = useMemo(
     () => ({

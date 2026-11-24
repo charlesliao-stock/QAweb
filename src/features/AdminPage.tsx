@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Check,
   ChevronDown,
@@ -29,9 +29,19 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   writeBatch,
 } from "../lib/db";
+import {
+  collection as rawCollection,
+  getDocs as rawGetDocs,
+  limit as rawLimit,
+  orderBy as rawOrderBy,
+  query as rawQuery,
+  startAfter as rawStartAfter,
+} from "firebase/firestore";
+import { maskIp } from "../lib/clientIp";
 import {
   EmptyState,
   FilterPanel,
@@ -53,7 +63,7 @@ import { isDemoMode } from "../lib/demoMode";
 import { useAuth } from "../lib/auth";
 import { applyTheme } from "../lib/uiPrefs";
 import { staffLabel } from "../lib/mask";
-import { filterAuditRows } from "../lib/audit";
+import { filterAuditRows, type AuditActionFilter } from "../lib/audit";
 import {
   DEFAULT_SYSTEM_PARAMS,
   SYSTEM_PARAM_LABELS,
@@ -1129,62 +1139,152 @@ interface AuditRow {
   id: string;
   timeText: string;
   dateKey: string;
+  /** 排序用毫秒時間戳（合併兩集合後依時間倒序） */
+  ts: number;
   actorLabel: string;
   action: string;
+  actionCode: string;
   target: string;
   detail: string;
+  /** 完整 IP（顯示時遮罩末段）；取不到為 "" */
+  ip: string;
+  /** 來源：audit＝auditLogs（已驗證操作／登入），attempt＝authLoginAttempts（登入失敗，未驗證職編） */
+  source: "audit" | "attempt";
 }
 
-/** 稽核軌跡紀錄（唯讀列表；查詢限系統管理員，見 firestore.rules） */
+/** 每頁筆數（auditLogs 與 authLoginAttempts 各取一頁再合併排序） */
+const AUDIT_PAGE_SIZE = 50;
+
+/** v1.89.11：稽核軌跡紀錄（唯讀列表；查詢限系統管理員，見 firestore.rules）。
+ * 併入登入失敗紀錄（authLoginAttempts，只寫 Firebase，雙寫層讀不到，
+ * 故以 raw Firestore 讀取；未驗證職編標示「（未驗證）」）。
+ * 登入類事件保留 12 個月（清理另立）。 */
 function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
   const [rows, setRows] = useState<AuditRow[] | null>(null);
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
   const [dateFilter, setDateFilter] = useState("");
+  const [actionFilter, setActionFilter] = useState<AuditActionFilter>("all");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const auditCursorRef = useRef<any>(null);
+  const attemptCursorRef = useRef<any>(null);
+
+  const toAuditRow = (d: { id: string; data: () => Record<string, unknown> }): AuditRow => {
+    const data = d.data();
+    const createdAt = (
+      data.createdAt as { toDate?: () => Date } | undefined
+    )?.toDate?.();
+    const actor = typeof data.actor === "string" ? data.actor : "";
+    const actorName = typeof data.actorName === "string" ? data.actorName : "";
+    const targetId = typeof data.targetId === "string" ? data.targetId : "";
+    const y = createdAt ? createdAt.getFullYear() : 0;
+    const m = createdAt ? pad2(createdAt.getMonth() + 1) : "00";
+    const day = createdAt ? pad2(createdAt.getDate()) : "00";
+    return {
+      id: `audit:${d.id}`,
+      timeText: createdAt ? fmtDateTime(createdAt) : "—",
+      dateKey: `${y}-${m}-${day}`,
+      ts: createdAt ? createdAt.getTime() : 0,
+      actorLabel: staffLabel(actor, actorName),
+      action: typeof data.action === "string" ? data.action : "",
+      actionCode: typeof data.actionCode === "string" ? data.actionCode : "",
+      target: targetId,
+      detail: typeof data.detail === "string" ? data.detail : "",
+      ip: typeof data.ip === "string" ? data.ip : "",
+      source: "audit",
+    };
+  };
+
+  const toAttemptRow = (d: { id: string; data: () => Record<string, unknown> }): AuditRow => {
+    const data = d.data();
+    const createdAt = (
+      data.createdAt as { toDate?: () => Date } | undefined
+    )?.toDate?.();
+    const attempted =
+      typeof data.attemptedStaffId === "string" ? data.attemptedStaffId : "";
+    const failureCode =
+      typeof data.failureCode === "string" ? data.failureCode : "";
+    const reason = typeof data.reason === "string" ? data.reason : "";
+    const y = createdAt ? createdAt.getFullYear() : 0;
+    const m = createdAt ? pad2(createdAt.getMonth() + 1) : "00";
+    const day = createdAt ? pad2(createdAt.getDate()) : "00";
+    return {
+      id: `attempt:${d.id}`,
+      timeText: createdAt ? fmtDateTime(createdAt) : "—",
+      dateKey: `${y}-${m}-${day}`,
+      ts: createdAt ? createdAt.getTime() : 0,
+      // 未驗證職編：輸入原文，明確標示，不可與已驗證 actor 混用
+      actorLabel: attempted ? `${attempted}（未驗證）` : "—（未驗證）",
+      action: "登入失敗",
+      actionCode: "auth.login_failed",
+      target: "—",
+      detail: `登入失敗紀錄｜${failureCode || "—"}${reason ? `｜${reason}` : ""}`,
+      ip: typeof data.ip === "string" ? data.ip : "",
+      source: "attempt",
+    };
+  };
+
+  /** 讀一頁（兩集合各取一頁、合併後依時間倒序）；cursor 為 null 時讀首頁 */
+  const loadPage = useCallback(async () => {
+    const auditQ = auditCursorRef.current
+      ? query(
+          collection(getFirebaseDb(), "auditLogs"),
+          orderBy("createdAt", "desc"),
+          startAfter(auditCursorRef.current),
+          limit(AUDIT_PAGE_SIZE),
+        )
+      : query(
+          collection(getFirebaseDb(), "auditLogs"),
+          orderBy("createdAt", "desc"),
+          limit(AUDIT_PAGE_SIZE),
+        );
+    const auditSnap = await getDocs(auditQ);
+    // authLoginAttempts 只寫 Firebase（雙寫層讀不到），以 raw Firestore 讀取；
+    // 展示模式或無權限時讀不到，視為空頁，不擋主表顯示。
+    let attemptDocs: { id: string; data: () => Record<string, unknown> }[] = [];
+    let attemptLast: any = null;
+    try {
+      const attemptQ = attemptCursorRef.current
+        ? rawQuery(
+            rawCollection(getFirebaseDb(), "authLoginAttempts"),
+            rawOrderBy("createdAt", "desc"),
+            rawStartAfter(attemptCursorRef.current),
+            rawLimit(AUDIT_PAGE_SIZE),
+          )
+        : rawQuery(
+            rawCollection(getFirebaseDb(), "authLoginAttempts"),
+            rawOrderBy("createdAt", "desc"),
+            rawLimit(AUDIT_PAGE_SIZE),
+          );
+      const attemptSnap = await rawGetDocs(attemptQ);
+      attemptDocs = attemptSnap.docs as unknown as typeof attemptDocs;
+      attemptLast = attemptSnap.docs[attemptSnap.docs.length - 1] ?? null;
+    } catch {
+      attemptDocs = [];
+    }
+    const auditLast = auditSnap.docs[auditSnap.docs.length - 1] ?? null;
+    auditCursorRef.current = auditLast;
+    attemptCursorRef.current = attemptLast;
+    setHasMore(
+      auditSnap.docs.length === AUDIT_PAGE_SIZE ||
+        attemptDocs.length === AUDIT_PAGE_SIZE,
+    );
+    const pageRows = [
+      ...auditSnap.docs.map(toAuditRow),
+      ...attemptDocs.map(toAttemptRow),
+    ].sort((a, b) => b.ts - a.ts);
+    return pageRows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!canManageRoles || !open || rows !== null) return;
     let cancelled = false;
-    getDocs(
-      query(
-        collection(getFirebaseDb(), "auditLogs"),
-        orderBy("createdAt", "desc"),
-        limit(50),
-      ),
-    )
-      .then((snap) => {
-        if (cancelled) return;
-        setRows(
-          snap.docs.map((d) => {
-            const data = d.data();
-            const createdAt = (
-              data.createdAt as { toDate?: () => Date } | undefined
-            )?.toDate?.();
-            const actor =
-              typeof data.actor === "string" ? data.actor : "";
-            const actorName =
-              typeof data.actorName === "string" ? data.actorName : "";
-            const targetId =
-              typeof data.targetId === "string" ? data.targetId : "";
-            const y = createdAt ? createdAt.getFullYear() : 0;
-            const m = createdAt
-              ? pad2(createdAt.getMonth() + 1)
-              : "00";
-            const day = createdAt
-              ? pad2(createdAt.getDate())
-              : "00";
-            return {
-              id: d.id,
-              timeText: createdAt ? fmtDateTime(createdAt) : "—",
-              dateKey: `${y}-${m}-${day}`,
-              actorLabel: staffLabel(actor, actorName),
-              action: typeof data.action === "string" ? data.action : "",
-              target: targetId,
-              detail: typeof data.detail === "string" ? data.detail : "",
-            };
-          }),
-        );
+    loadPage()
+      .then((pageRows) => {
+        if (!cancelled) setRows(pageRows);
       })
       .catch(() => {
         if (!cancelled) setRows([]);
@@ -1192,18 +1292,42 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [canManageRoles, open, rows]);
+  }, [canManageRoles, open, rows, loadPage]);
+
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    loadPage()
+      .then((pageRows) => {
+        setRows((prev) =>
+          prev
+            ? [...prev, ...pageRows].sort((a, b) => b.ts - a.ts)
+            : pageRows,
+        );
+      })
+      .catch(() => {
+        /* 載入更多失敗不清空已顯示的紀錄 */
+      })
+      .finally(() => setLoadingMore(false));
+  };
+
+  const refresh = () => {
+    auditCursorRef.current = null;
+    attemptCursorRef.current = null;
+    setHasMore(false);
+    setRows(null);
+  };
 
   const filtered = useMemo(
-    () => (rows ? filterAuditRows(rows, keyword, dateFilter) : []),
-    [rows, keyword, dateFilter],
+    () => (rows ? filterAuditRows(rows, keyword, dateFilter, actionFilter) : []),
+    [rows, keyword, dateFilter, actionFilter],
   );
 
   const {
     sortedRows: sortedAudit,
     sort: auditSort,
     toggleSort: toggleAuditSort,
-  } = useTableSort<AuditRow, "time" | "actor" | "action" | "target" | "detail">(
+  } = useTableSort<AuditRow, "time" | "actor" | "action" | "target" | "detail" | "ip">(
     filtered,
     {
       time: (r) => r.dateKey,
@@ -1211,6 +1335,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
       action: (r) => r.action,
       target: (r) => r.target,
       detail: (r) => r.detail,
+      ip: (r) => r.ip,
     },
   );
 
@@ -1238,7 +1363,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
         <div className="panel-inset">
           <SectionTitle
             title="稽核軌跡紀錄"
-            note="最近 50 筆，僅系統管理員可查閱"
+            note="每頁 50 筆，可載入更多；含登入／登出與登入失敗紀錄，僅系統管理員可查閱"
             action={canManageRoles ? toggleButton : undefined}
           />
         </div>
@@ -1247,7 +1372,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
             {!canManageRoles
               ? "稽核軌跡僅開放系統管理員查閱。"
               : !open
-                ? "平時隱藏，需要時點右上「展開」查看，可關鍵字搜尋與日期篩選。"
+                ? "平時隱藏，需要時點右上「展開」查看，可關鍵字搜尋、日期與動作篩選。登入失敗紀錄來自 authLoginAttempts，職編為輸入原文、未驗證；登入類事件保留 12 個月。"
                 : "讀取中…"}
           </p>
         </div>
@@ -1259,7 +1384,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
     <>
       <FilterPanel
         actions={
-          (keyword.trim() || dateFilter) && (
+          (keyword.trim() || dateFilter || actionFilter !== "all") && (
             <button
               type="button"
               className="button button-outline"
@@ -1267,6 +1392,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
                 setKeyword("");
                 setKeywordDraft("");
                 setDateFilter("");
+                setActionFilter("all");
               }}
             >
               清除篩選
@@ -1290,11 +1416,30 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
             onChange={(e) => setDateFilter(e.target.value)}
           />
         </div>
+        <div className="form-field">
+          <label className="field-label">動作篩選</label>
+          <select
+            className="text-input"
+            value={actionFilter}
+            onChange={(e) => setActionFilter(e.target.value as AuditActionFilter)}
+          >
+            <option value="all">全部</option>
+            <option value="auth">登入類（登入／登出／登入失敗）</option>
+            <option value="ops">操作類</option>
+          </select>
+        </div>
       </FilterPanel>
       <ListPanel
         title="稽核軌跡紀錄"
         count={filtered.length}
-        actions={toggleButton}
+        actions={
+          <>
+            <button type="button" className="text-button" onClick={refresh}>
+              重新整理
+            </button>{" "}
+            {toggleButton}
+          </>
+        }
       >
         {filtered.length === 0 ? (
           <EmptyState
@@ -1313,6 +1458,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
                 <SortableTh label="人員" sortKey="actor" sort={auditSort} onSort={toggleAuditSort} />
                 <SortableTh label="動作" sortKey="action" sort={auditSort} onSort={toggleAuditSort} />
                 <SortableTh label="對象" sortKey="target" sort={auditSort} onSort={toggleAuditSort} />
+                <SortableTh label="IP" sortKey="ip" sort={auditSort} onSort={toggleAuditSort} />
                 <SortableTh label="說明" sortKey="detail" sort={auditSort} onSort={toggleAuditSort} />
               </tr>
             </thead>
@@ -1325,11 +1471,24 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
                     <b>{r.action}</b>
                   </td>
                   <td>{r.target || "—"}</td>
+                  <td>{maskIp(r.ip)}</td>
                   <td>{r.detail || "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {hasMore && (
+          <div style={{ marginTop: 12, textAlign: "center" }}>
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={loadMore}
+              disabled={loadingMore}
+            >
+              {loadingMore ? "載入中…" : "載入更多（再 50 筆）"}
+            </button>
+          </div>
         )}
       </ListPanel>
     </>

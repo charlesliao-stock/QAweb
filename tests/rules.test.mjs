@@ -123,6 +123,7 @@ async function main() {
     await setDoc(doc(db, "schedules", "schedDel"), { indicatorId: "IND1", category: "temp", period: "x" });
     await setDoc(doc(db, "capa", "capaOwner"), { ownerId: "2222222", writerId: "3333333", title: "案A" });
     await setDoc(doc(db, "capa", "capaOther"), { ownerId: "2222222", writerId: "2222222", title: "案B" });
+    await setDoc(doc(db, "authLoginAttempts", "att1"), { attemptedStaffId: "930462", failureCode: "invalid-credential", reason: "", ip: "", userAgent: "", createdAt: serverTimestamp() });
   });
 
   const unauth = testEnv.unauthenticatedContext();
@@ -235,6 +236,22 @@ async function main() {
   await check("多寫白名單外欄位應擋", assertFails(setDoc(doc(dbA, "auditLogs", "a2"), { ...validAudit(), forged: "x" })));
   await check("detail 超長（20000 字）應擋", assertFails(setDoc(doc(dbA, "auditLogs", "a3"), { ...validAudit(), detail: "x".repeat(20000) })));
   await check("缺 createdAt 應擋", assertFails(setDoc(doc(dbA, "auditLogs", "a4"), (() => { const a = validAudit(); delete a.createdAt; return a; })())));
+  // v1.89.11：登入歷程新欄位
+  await check("登入事件（新欄位 ip／userAgent／actionCode）應放行", assertSucceeds(setDoc(doc(dbA, "auditLogs", "a-login"), { ...validAudit(), action: "登入", actionCode: "auth.login", targetType: "auth", targetId: "2222222", ip: "203.0.113.1", userAgent: "Mozilla/5.0" })));
+  await check("登出事件（actionCode auth.logout）應放行", assertSucceeds(setDoc(doc(dbA, "auditLogs", "a-logout"), { ...validAudit(), action: "登出", actionCode: "auth.logout", targetType: "auth", targetId: "2222222", ip: "" })));
+  await check("ip 超長（46 字）應擋", assertFails(setDoc(doc(dbA, "auditLogs", "a-ip-long"), { ...validAudit(), ip: "1".repeat(46) })));
+  await check("userAgent 超長（501 字）應擋", assertFails(setDoc(doc(dbA, "auditLogs", "a-ua-long"), { ...validAudit(), userAgent: "x".repeat(501) })));
+  await check("未登入寫操作類稽核事件應擋", assertFails(setDoc(doc(dbU, "auditLogs", "a-unauth"), validAudit())));
+
+  console.log("== authLoginAttempts（v1.89.11 登入失敗紀錄）==");
+  const validAttempt = () => ({ attemptedStaffId: "930462", failureCode: "invalid-credential", reason: "", ip: "203.0.113.1", userAgent: "Mozilla/5.0", createdAt: serverTimestamp() });
+  await check("未登入寫登入失敗應放行", assertSucceeds(setDoc(doc(dbU, "authLoginAttempts", "att-new"), validAttempt())));
+  await check("未登入寫登入失敗多寫欄位應擋", assertFails(setDoc(doc(dbU, "authLoginAttempts", "att-forged"), { ...validAttempt(), forged: "x" })));
+  await check("登入失敗 attemptedStaffId 超長應擋", assertFails(setDoc(doc(dbU, "authLoginAttempts", "att-long"), { ...validAttempt(), attemptedStaffId: "1".repeat(33) })));
+  await check("登入失敗缺 createdAt 應擋", assertFails(setDoc(doc(dbU, "authLoginAttempts", "att-no-ts"), (() => { const a = validAttempt(); delete a.createdAt; return a; })())));
+  await check("一般登入者讀登入失敗紀錄應擋", assertFails(getDoc(doc(dbA, "authLoginAttempts", "att1"))));
+  await check("管理員讀登入失敗紀錄應放行", assertSucceeds(getDoc(doc(dbAdmin, "authLoginAttempts", "att1"))));
+  await check("登入失敗紀錄不可更新", assertFails(updateDoc(doc(dbAdmin, "authLoginAttempts", "att1"), { reason: "竄改" })));
 
   console.log("== users ==");
   await check("本人改自己職稱應擋", assertFails(updateDoc(doc(dbA, "users", "2222222"), { title: "護理長" })));
