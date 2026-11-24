@@ -41,7 +41,6 @@ import {
   query as rawQuery,
   startAfter as rawStartAfter,
 } from "firebase/firestore";
-import { maskIp } from "../lib/clientIp";
 import {
   EmptyState,
   FilterPanel,
@@ -1146,7 +1145,7 @@ interface AuditRow {
   actionCode: string;
   target: string;
   detail: string;
-  /** 完整 IP（顯示時遮罩末段）；取不到為 "" */
+  /** 完整 IP（v1.89.12 起顯示完整）；取不到為 "" */
   ip: string;
   /** 來源：audit＝auditLogs（已驗證操作／登入），attempt＝authLoginAttempts（登入失敗，未驗證職編） */
   source: "audit" | "attempt";
@@ -1471,7 +1470,7 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
                     <b>{r.action}</b>
                   </td>
                   <td>{r.target || "—"}</td>
-                  <td>{maskIp(r.ip)}</td>
+                  <td>{r.ip || "—"}</td>
                   <td>{r.detail || "—"}</td>
                 </tr>
               ))}
