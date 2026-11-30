@@ -12,7 +12,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { AuthProvider, requestActivationMail, STAFF_MAIL_DOMAIN, normalizeStaffId, staffEmail, useAuth } from "../lib/auth";
+import { AuthProvider, requestActivationMail, normalizeStaffId, staffEmail, useAuth } from "../lib/auth";
 import { collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from "../lib/db";
 import { getFirebaseDb } from "../lib/firebase";
 import { getCachedRef, SYSTEM_CONFIG_KEY } from "../lib/refCache";
@@ -293,7 +293,7 @@ function LoginScreen() {
               <em>設定你的密碼。</em>
             </h1>
             <p className="login-lead">
-              輸入職編，系統會寄認證連結到你的院內信箱（職編去掉開頭的 0，@{STAFF_MAIL_DOMAIN}）。點信中連結設定密碼後，回到這裡用職編與新密碼登入。
+              輸入職編，系統會寄認證連結到你的院內信箱（職編去掉開頭的 0）。點信中連結設定密碼後，回到這裡用職編與新密碼登入。
             </p>
             <label className="field-label" htmlFor="activate-staff-id">
               職編
@@ -307,7 +307,7 @@ function LoginScreen() {
                 className="text-input"
                 value={staffId}
                 onChange={(event) => setStaffId(event.target.value)}
-                placeholder={`請輸入職編（不需輸入 @${STAFF_MAIL_DOMAIN}）`}
+                placeholder="請輸入職編"
                 autoComplete="username"
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && cooldown <= 0) void submitActivation();
