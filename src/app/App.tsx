@@ -293,7 +293,7 @@ function LoginScreen() {
               <em>設定你的密碼。</em>
             </h1>
             <p className="login-lead">
-              輸入職編，系統會寄認證連結到你的院內信箱（職編去掉開頭的 0）。點信中連結設定密碼後，回到這裡用職編與新密碼登入。
+              輸入職編，系統會寄認證連結到你的院內信箱（職編去掉開頭的 0，不是輸入完整Email信箱）。點信中連結設定密碼後，回到這裡用職編與新密碼登入。
             </p>
             <label className="field-label" htmlFor="activate-staff-id">
               職編
