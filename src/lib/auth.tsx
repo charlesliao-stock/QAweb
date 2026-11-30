@@ -177,7 +177,7 @@ function toAuthErrorMessage(error: unknown): string {
     case "auth/user-not-found":
       return "職編或密碼錯誤";
     case "auth/invalid-email":
-      return "職編格式不正確，請只輸入職編（不需輸入 @kmuh.org.tw）";
+      return "職編格式不正確，請只輸入職編（不是輸入完整Email信箱）";
     case "auth/user-disabled":
       return "此帳號已停用，請聯絡系統管理員";
     case "auth/too-many-requests":
