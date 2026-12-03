@@ -37,8 +37,10 @@ import { staffLabel } from "../lib/mask";
 import {
   DEFAULT_NON_NURSE_REVIEWEE_OPTIONS,
   indicatorCodeOf,
-  normalizeAuditFormValue,
   optionLabelsOf,
+  parseTimestampMs,
+  pickFrozenAuditForm,
+  pickLegacyFrozenAuditForm,
   type AuditQuestion,
 } from "../lib/indicators";
 import { ReviewQuestionList } from "./ReviewQuestionList";
@@ -226,6 +228,17 @@ function taskFromDoc(id: string, data: Record<string, unknown>): TaskFull {
       typeof data.indicatorVersionAtSchedule === "string"
         ? data.indicatorVersionAtSchedule
         : undefined,
+    // 第 3 期：審查建立時凍結的三元組（文件版×指標版×審查表版）。
+    // 舊任務缺值時由讀取端相容處理（2026-12-04 定案：繼續沿用舊版，
+    // 以任務建立時間為錨點取該時間前最新的版本快照）。
+    auditFormVersionAtSchedule:
+      typeof data.auditFormVersionAtSchedule === "number"
+        ? data.auditFormVersionAtSchedule
+        : undefined,
+    documentVersionAtSchedule:
+      typeof data.documentVersionAtSchedule === "string"
+        ? data.documentVersionAtSchedule
+        : undefined,
     thresholdAtSchedule:
       typeof data.thresholdAtSchedule === "number"
         ? data.thresholdAtSchedule
@@ -312,6 +325,9 @@ export function ReviewExecutePage({
 
   const [loading, setLoading] = useState(true);
   const [indicatorName, setIndicatorName] = useState("");
+  /** 第 3 期：本次執行實際使用的凍結版號與退回註記（凍結版命中時註記為空）。 */
+  const [frozenVersionUsed, setFrozenVersionUsed] = useState("");
+  const [frozenVersionNote, setFrozenVersionNote] = useState("");
   /** 該指標是否開啟題目分組顯示（v1.22：關閉時不顯示分組名） */
   const [showQuestionGroups, setShowQuestionGroups] = useState(false);
   const [requireBedNo, setRequireBedNo] = useState(false);
@@ -1035,9 +1051,53 @@ export function ReviewExecutePage({
           return;
         }
         const idata = isnap.data() as Record<string, unknown>;
-        // 新模板 2026-11-22：共用正規化；舊模板文件在此重置（開關全關、
-        // 連資料一起清掉），只影響本次執行顯示，不寫回 Firestore。
-        const audit = normalizeAuditFormValue(idata);
+        // 第 3 期：版本凍結——先按任務的 indicatorVersionAtSchedule 讀
+        // indicators/{id}/versions/{版號} 的題目快照（進行中審查沿用舊版，
+        // 新審查才用新版）；快照讀不到才退回最新版，並留註記，不可靜默用新版。
+        // 舊任務無凍結版號時（2026-12-04 定案：繼續沿用舊版）——以任務建立
+        // 時間為錨點，取該時間前最新建立的版本快照；完全找不到舊版快照才
+        // 退回最新版並留註記。錨點取不到時，改用排程起始年月（當月 1 日）。
+        let frozenData: Record<string, unknown> | null = null;
+        let picked;
+        if (t.indicatorVersionAtSchedule) {
+          try {
+            const vsnap = await getDoc(
+              doc(db, "indicators", t.indicatorId, "versions", t.indicatorVersionAtSchedule),
+            );
+            if (vsnap.exists()) frozenData = vsnap.data() as Record<string, unknown>;
+          } catch {
+            /* 快照讀不到就退回最新版，註記由 pickFrozenAuditForm 產生 */
+          }
+          picked = pickFrozenAuditForm(frozenData, idata, t.indicatorVersionAtSchedule);
+        } else {
+          const anchorMs =
+            parseTimestampMs(t.createdAt) ??
+            (() => {
+              const y = t.scheduleStartYear ?? t.year;
+              const m = t.scheduleStartMonth ?? t.month;
+              return y > 0 && m >= 1 && m <= 12 ? new Date(y, m - 1, 1).getTime() : null;
+            })();
+          let versions: { version: string; createdAt?: unknown; data: Record<string, unknown> }[] = [];
+          try {
+            const vsnap = await getDocs(collection(db, "indicators", t.indicatorId, "versions"));
+            versions = vsnap.docs.map((item) => {
+              const data = item.data() as Record<string, unknown>;
+              return {
+                version: typeof data.version === "string" ? data.version : item.id,
+                createdAt: data.createdAt,
+                data,
+              };
+            });
+          } catch {
+            /* 版本清單讀不到就視為無舊版快照，註記由 pickLegacyFrozenAuditForm 產生 */
+          }
+          picked = pickLegacyFrozenAuditForm(versions, idata, anchorMs);
+        }
+        const audit = picked.audit;
+        if (!cancelled) {
+          setFrozenVersionUsed(picked.usedVersion);
+          setFrozenVersionNote(picked.note);
+        }
         if (!cancelled) {
           setIndicatorName(
             typeof idata.name === "string"
@@ -1619,6 +1679,9 @@ export function ReviewExecutePage({
         year: auditYear,
         month: auditMonthNumber,
         ...(task.indicatorVersionAtSchedule ? { indicatorVersionAtSchedule: task.indicatorVersionAtSchedule } : {}),
+        // 第 3 期：凍結三元組跟著紀錄走，結果只在同一三元組內比較。
+        ...(typeof task.auditFormVersionAtSchedule === "number" ? { auditFormVersionAtSchedule: task.auditFormVersionAtSchedule } : {}),
+        ...(task.documentVersionAtSchedule ? { documentVersionAtSchedule: task.documentVersionAtSchedule } : {}),
         ...(typeof task.thresholdAtSchedule === "number" ? { thresholdAtSchedule: task.thresholdAtSchedule } : {}),
         thresholdRuleAtSchedule: task.thresholdRuleAtSchedule ?? ">=",
         scheduleStartYear: task.scheduleStartYear ?? task.year,
@@ -1889,6 +1952,13 @@ export function ReviewExecutePage({
           ...(task.indicatorVersionAtSchedule
             ? { indicatorVersionAtSchedule: task.indicatorVersionAtSchedule }
             : {}),
+          // 第 3 期：凍結三元組跟著紀錄走，結果只在同一三元組內比較。
+          ...(typeof task.auditFormVersionAtSchedule === "number"
+            ? { auditFormVersionAtSchedule: task.auditFormVersionAtSchedule }
+            : {}),
+          ...(task.documentVersionAtSchedule
+            ? { documentVersionAtSchedule: task.documentVersionAtSchedule }
+            : {}),
           ...(typeof task.thresholdAtSchedule === "number"
             ? { thresholdAtSchedule: task.thresholdAtSchedule }
             : {}),
@@ -2105,6 +2175,13 @@ export function ReviewExecutePage({
           month: auditMonthNumber,
           ...(task.indicatorVersionAtSchedule
             ? { indicatorVersionAtSchedule: task.indicatorVersionAtSchedule }
+            : {}),
+          // 第 3 期：凍結三元組跟著紀錄走，結果只在同一三元組內比較。
+          ...(typeof task.auditFormVersionAtSchedule === "number"
+            ? { auditFormVersionAtSchedule: task.auditFormVersionAtSchedule }
+            : {}),
+          ...(task.documentVersionAtSchedule
+            ? { documentVersionAtSchedule: task.documentVersionAtSchedule }
             : {}),
           ...(typeof task.thresholdAtSchedule === "number"
             ? { thresholdAtSchedule: task.thresholdAtSchedule }
@@ -2534,6 +2611,14 @@ export function ReviewExecutePage({
                 <p>
                   <b>{indicatorName}</b>
                 </p>
+                {frozenVersionUsed && (
+                  <p>
+                    <small>
+                      審查依據：指標 {frozenVersionUsed} 版題目{frozenVersionNote ? "" : "（凍結版）"}
+                      {frozenVersionNote ? `；${frozenVersionNote}` : ""}
+                    </small>
+                  </p>
+                )}
               </div>
               <div className="review-basic-row">
                   <div className="form-field">

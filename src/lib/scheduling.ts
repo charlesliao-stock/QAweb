@@ -347,6 +347,14 @@ export interface ReviewTask {
   schedulePeriod?: string;
   /** 指標排程建立時的不可變摘要依據；舊任務缺值時由讀取端相容處理。 */
   indicatorVersionAtSchedule?: string;
+  /** 第 3 期：審查表版次凍結（排程當下指標主檔的 auditFormVersion）。 */
+  auditFormVersionAtSchedule?: number;
+  /**
+   * 第 3 期：文件版凍結（三元組的文件版）。
+   * 指標尚未連結文件（第 2 期「指標與文件連結」未做），目前無來源、
+   * 排程時不寫入；待指標補上「依據文件＋版次」欄位後，排程自動帶入。
+   */
+  documentVersionAtSchedule?: string;
   thresholdAtSchedule?: number;
   thresholdRuleAtSchedule?: ">=";
   scheduleStartYear?: number;

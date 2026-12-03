@@ -544,6 +544,26 @@ service cloud.firestore {
       allow read: if isAuthed();
       allow write: if isGanShi();
     }
+    // 第 3 期：文件版本快照（append-only，比照 indicators versions）
+    match /guidelineDocs/{id}/versions/{vid} {
+      allow read: if isAuthed();
+      allow write: if isGanShi();
+    }
+
+    // 第 4 期：定期修審案（系統自動派案、手動催繳；建案與更新限幹事／管理員）
+    match /guidelineDocReviews/{id} {
+      allow read: if isAuthed();
+      allow write: if isGanShi();
+    }
+
+    // 第 6 期：閱讀簽收（人×版本，append-only；本人簽收自己的紀錄，
+    // 修正／刪除限管理員。簽收逾期只列管、不擋事，規則層不另設阻擋。）
+    match /guidelineDocReceipts/{id} {
+      allow read: if isAuthed();
+      allow create: if isAuthed()
+        && request.resource.data.get('staffId', '') == staffId();
+      allow update, delete: if isAdmin();
+    }
 
     // 指標排程（v1.8.0）：主檔與設定類登入可讀、幹事以上可寫
     match /reviewReviewers/{id} {

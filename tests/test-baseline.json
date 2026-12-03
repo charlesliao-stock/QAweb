@@ -264,6 +264,14 @@
     "scripts/test-v1.89.15-documents-approval-phase2.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.16-documents-freeze-phase3.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.16-documents-phases4-6.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

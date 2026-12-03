@@ -90,6 +90,11 @@ select test.check('管理員可寫 systemParams', test.as_user('admin', test.op(
 select test.check('非幹事不能寫 indicators', test.as_user('nurse', test.op('set','indicators','i2',10,'{"name":"x"}')), 'err:QA403');
 select test.check('幹事可寫 indicators', test.as_user('gan', test.op('set','indicators','i2',10,'{"name":"x"}')), 'ok');
 select test.check('幹事可寫指標版本子集合', test.as_user('gan', test.op('set','indicators/i2/versions','v1',10,'{"v":1}')), 'ok');
+select test.check('幹事可寫文件版本子集合', test.as_user('gan', test.op('set','guidelineDocs/g1/versions','v1',10,'{"v":1}')), 'ok');
+select test.check('幹事可寫定期修審案', test.as_user('gan', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'ok');
+select test.check('非幹事不能寫定期修審案', test.as_user('nurse', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'err:QA403');
+select test.check('本人可建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x1',10,'{"staffId":"nurse"}')), 'ok');
+select test.check('他人不可代建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x1',10,'{"staffId":"other"}')), 'err:QA403');
 select test.check('未知集合一律拒絕', test.as_user('admin', test.op('set','mystery','m1',10,'{}')), 'err:QA403');
 select test.check('reviewSummaries 用戶端不可寫（連管理員）', test.as_user('admin', test.op('set','reviewSummaries','s1',10,'{}')), 'err:QA403');
 

@@ -43,8 +43,11 @@ import {
   AUDIT_FORM_VERSION,
   DEFAULT_NON_NURSE_REVIEWEE_OPTIONS,
   alignThresholds,
+  buildQuestionDiffSummary,
+  changedScoringFields,
   compareIndicatorRows,
   createQuestionGroup,
+  diffAuditQuestions,
   displayThreshold,
   emptyAuditFormValue,
   emptyAuditQuestion,
@@ -56,6 +59,7 @@ import {
   indicatorCodeOf,
   indicatorDocId,
   isBasicCompleteFor,
+  isScoringChange,
   meetsEnableConditions,
   moveQuestionInList,
   moveQuestionToGroupInList,
@@ -1892,23 +1896,71 @@ export function IndicatorsPage({
           return;
         }
         savedDocId = docId;
-        if (hasReviewData) {
+        // 第 3 期：計分變更等同改版——即使無審查資料，改動計分開關也要建
+        // 新版，不可直接覆蓋舊版計分；舊結果不追溯改寫。
+        // 修訂送審附新舊 diff：比對舊版快照全文（題目＋計分），審查人
+        // （此處為編輯者確認對話框）看得到 diff 才生效；快照不存在時
+        // 明確註明無法比對，不靜默存檔。
+        const current = rows.find((r) => r.id === docId);
+        const currentVersion = current?.version ?? "v1.0";
+        const newScoring = {
+          useQuestionGroups: form.useQuestionGroups,
+          groupScoring: form.groupScoring,
+          revieweeSeparateScoring: form.revieweeSeparateScoring,
+        };
+        let scoringChanged = false;
+        let oldSnapshotData: Record<string, unknown> | null = null;
+        try {
+          const currentSnap = await getDoc(doc(db, "indicators", docId));
+          if (currentSnap.exists()) {
+            scoringChanged = isScoringChange(
+              normalizeAuditFormValue(currentSnap.data() as Record<string, unknown>),
+              newScoring,
+            );
+          }
+          const vsnap = await getDoc(doc(db, "indicators", docId, "versions", currentVersion));
+          if (vsnap.exists()) oldSnapshotData = vsnap.data() as Record<string, unknown>;
+        } catch {
+          /* 舊版讀不到就不擋儲存，diff 註明無法比對 */
+        }
+        const needsNewVersion = hasReviewData || scoringChanged;
+        if (needsNewVersion) {
+          let diffLines: string[] = [];
+          if (oldSnapshotData) {
+            const oldAudit = normalizeAuditFormValue(oldSnapshotData);
+            diffLines = buildQuestionDiffSummary(diffAuditQuestions(oldAudit.questions, questions));
+            const scoringFields = changedScoringFields(oldAudit, newScoring);
+            if (scoringFields.length > 0) {
+              diffLines.unshift(`計分變更：${scoringFields.join("、")}（計分變更等同改版）`);
+            }
+            if (diffLines.length === 0) diffLines = ["本次修訂無題目／計分變動。"];
+          } else {
+            diffLines = [`舊版 ${currentVersion} 的快照不存在，無法比對新舊題目。`];
+          }
+          const reason = hasReviewData
+            ? "此指標已有審查資料（含草稿），依版本控管規則將以新版本儲存，原版本保留。"
+            : "本次修訂改動計分方式（計分變更等同改版），依版本凍結規則將以新版本儲存，原版本保留。";
           const ok = window.confirm(
-            "此指標已有審查資料（含草稿），依版本控管規則將以新版本儲存，原版本保留。確定繼續？",
+            `${reason}\n\n新舊題目 diff：\n${diffLines.map((line) => `• ${line}`).join("\n")}\n\n確定繼續？`,
           );
           if (!ok) {
             setSaving(false);
             return;
           }
-          const current = rows.find((r) => r.id === docId);
-          const newVersion = nextVersion(current?.version ?? "v1.0");
+          const newVersion = nextVersion(currentVersion);
           await setDoc(doc(db, "indicators", docId, "versions", newVersion), {
             version: newVersion,
+            previousVersion: currentVersion,
             status: form.status,
             threshold: basicThreshold,
             tenSteps: steps,
             questions,
             auditItems: savedAuditItems,
+            // 第 3 期補漏：手動編輯路徑先前未寫 questionGroups／groupScoring，
+            // 與新建／批次路徑不一致；凍結快照須含完整題目與計分設定，補上。
+            questionGroups,
+            useQuestionGroups: form.useQuestionGroups,
+            groupScoring: form.groupScoring,
             useAuditItem: form.useAuditItem,
             auditItemTitle: savedAuditItemTitle,
             includeNonNurseReviewee: form.includeNonNurseReviewee,
@@ -1917,7 +1969,9 @@ export function IndicatorsPage({
             showReviewable: form.showReviewable,
             auditFormVersion: AUDIT_FORM_VERSION,
             effectiveDate: new Date().toISOString().slice(0, 10),
-            note: "審查資料鎖定後修訂",
+            diffSummary: diffLines,
+            scoringChanged,
+            note: scoringChanged && !hasReviewData ? "計分變更，以新版本儲存" : "審查資料鎖定後修訂",
             createdAt: serverTimestamp(),
             createdBy: user.staffId,
           });
@@ -1933,7 +1987,7 @@ export function IndicatorsPage({
             action: "編輯指標",
             targetType: "indicator",
             targetId: docId,
-            detail: `新版本 ${newVersion}：${form.name.trim()}`,
+            detail: `新版本 ${newVersion}：${form.name.trim()}；diff：${diffLines.join("｜")}`,
           });
         } else {
           await updateDoc(doc(db, "indicators", docId), base);

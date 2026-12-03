@@ -5,14 +5,24 @@
  *  （ganshi 類：登入可讀、幹事可寫），全程式原本零引用，本模組首次使用。
  * - 資料層一律走 src/lib/db.ts 雙寫，勿直接 import "firebase/firestore"。
  * - 第 1 期只做：清單＋查詢、CRUD＋狀態、品管審核表欄位佔位。
- *   審核流程（第 2 期）、版本凍結（第 3 期）、定期修審提醒（第 4 期）
- *   皆未做；本檔的審查表欄位與狀態切換皆為佔位，待 T1／T4 定案後收斂。
- * - 第 2 期（2026-12-03 定案，T1 B／T4 可設定佔位）：動態簽核模板
+ * - 第 2 期（2026-12-03 定案，T1 B／T4 可設定）：動態簽核模板
  *   （依文件種類增減關卡，預設附件三段）、兩段審查閘門、退回重送、
- *   自審阻擋、審核完成才列正式文件；T4 提醒只存設定欄位佔位，
- *   不做自動提醒排程（第 4 期）。版本快照是第 3 期，本期不做。
+ *   自審阻擋、審核完成才列正式文件。
+ * - 第 4 期（2026-12-04，T4 定案）：定期修審——每年審閱系統自動派案、
+ *   到期／逾期清單、手動發催繳（只記軌跡）；提醒天數／次數與逾期升級
+ *   對象可設定，預設提醒到期前 30 天 1 次（佔位，待設定頁定時限）。
+ * - 第 5 期（2026-12-04，T12 定案 A）：編號沿用院內既有編號、紙本／Word
+ *   批次匯入（匯入時登錄資料及版本，版本快照全文一併寫入）。
+ * - 第 6 期（2026-12-04，T5 未定，先做「只列管、不擋」）：閱讀簽收，
+ *   完成度以「人×版本」追蹤。
+ * - 第 3 期（2026-12-03，版本凍結）：正式文件核准時寫入
+ *   guidelineDocs/{id}/versions/{版號} 全文快照（append-only）；
+ *   正式文件修訂須走「發起修訂→草稿→送審（附舊版快照全文與新舊
+ *   diff）→核准後自動升小版」；直接編輯正式文件已擋下（見頁面）。
+ *   指標改版的三元組凍結見 src/lib/indicators.ts 的 pickFrozenAuditForm
+ *   與 src/features/ReviewExecutePage.tsx 的凍結讀取。
  */
-import { collection, doc, getDoc, getDocs, setDoc } from "./db";
+import { collection, doc, getDoc, getDocs, query, setDoc, where } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
 
@@ -465,12 +475,20 @@ export function decideApprovalStep(
     return { ok: true, reason: "", doc: next };
   }
   const allApproved = steps.every((step) => step.decision === "核准");
+  // 第 3 期：修訂案全部核准才生效，版次自動升小版（抄指標 nextVersion
+  // 的 vX.Y＋0.1 規則；版次大版／小版定義見 T4，仍未定案，先沿用此規則）。
+  const isRevision = allApproved && !!item.revisionOfVersion;
+  const approvedVersion = isRevision
+    ? nextDocumentVersion(item.revisionOfVersion)
+    : item.version;
   const next: GuidelineDoc = {
     ...item,
     approvalSteps: steps,
     ...(allApproved
       ? {
           status: "正式" as const,
+          version: approvedVersion,
+          revisionOfVersion: "",
           announceDate: item.announceDate || now.slice(0, 10),
         }
       : {}),
@@ -478,7 +496,11 @@ export function decideApprovalStep(
       ...item.history,
       historyEntry(
         actor,
-        allApproved ? "全部核准，列為正式文件" : `第 ${index + 1} 關核准`,
+        allApproved
+          ? isRevision
+            ? `修訂核准，版次 ${item.revisionOfVersion} → ${approvedVersion}，列為正式文件`
+            : "全部核准，列為正式文件"
+          : `第 ${index + 1} 關核准`,
         note.trim(),
       ),
     ],
@@ -512,6 +534,802 @@ export function assignApprovalStepAssignee(
     ],
   };
   return { ok: true, reason: "", doc: next };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 第 3 期：版本凍結（修訂送審附 diff、版本快照 append-only）          */
+/* ------------------------------------------------------------------ */
+
+/** 版次小版＋1（抄指標 nextVersion 的 vX.Y 規則；格式不符回 v1.1）。 */
+export function nextDocumentVersion(version: string): string {
+  const m = /^v(\d+)\.(\d+)$/.exec(version.trim());
+  if (!m) return "v1.1";
+  return `v${m[1]}.${Number(m[2]) + 1}`;
+}
+
+/**
+ * 文件新舊 diff（欄位級，修訂送審時比對舊版快照全文產生）：
+ * 編號／名稱／類別／擬定單位／負責人／適用範圍／附件／修訂摘要。
+ * 內容相同回空陣列；審查人看得到 diff 才准生效（頁面在送審時算出、
+ * 存進 revisionDiff，內頁顯示）。
+ */
+export function diffGuidelineDoc(oldDoc: GuidelineDoc, newDoc: GuidelineDoc): string[] {
+  const lines: string[] = [];
+  const show = (label: string, oldValue: string, newValue: string) => {
+    if (oldValue !== newValue) lines.push(`${label}：「${oldValue || "—"}」→「${newValue || "—"}」`);
+  };
+  show("編號", oldDoc.code, newDoc.code);
+  show("名稱／主題", oldDoc.name, newDoc.name);
+  show("類別", `${oldDoc.category}${oldDoc.subCategory ? `／${oldDoc.subCategory}` : ""}`, `${newDoc.category}${newDoc.subCategory ? `／${newDoc.subCategory}` : ""}`);
+  show("擬定單位", oldDoc.ownerUnit, newDoc.ownerUnit);
+  show("文件負責人", oldDoc.ownerName || oldDoc.ownerId, newDoc.ownerName || newDoc.ownerId);
+  show(
+    "適用範圍",
+    oldDoc.scope === "指定單位" ? `指定單位（${oldDoc.scopeUnitCodes.join("、")}）` : "全院",
+    newDoc.scope === "指定單位" ? `指定單位（${newDoc.scopeUnitCodes.join("、")}）` : "全院",
+  );
+  const oldAttachments = oldDoc.attachments.join("、");
+  const newAttachments = newDoc.attachments.join("、");
+  if (oldAttachments !== newAttachments) lines.push(`附件：「${oldAttachments || "—"}」→「${newAttachments || "—"}」`);
+  show("修訂摘要", oldDoc.revisionSummary, newDoc.revisionSummary);
+  return lines;
+}
+
+/**
+ * 發起修訂（純函式）：只有正式文件可修訂，修訂即回草稿、記下舊版版號，
+ * 舊版全文以核准時寫入的版本快照為準（主檔改寫不影響快照）。
+ * 送審中／草稿／廢止不可發起修訂。
+ */
+export function startRevision(
+  item: GuidelineDoc,
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; doc?: GuidelineDoc } {
+  if (item.status !== "正式") return { ok: false, reason: "只有正式文件可以發起修訂。" };
+  if (item.revisionOfVersion) return { ok: false, reason: "此文件已有進行中的修訂案。" };
+  const next: GuidelineDoc = {
+    ...item,
+    status: "草稿",
+    revisionOfVersion: item.version,
+    revisionDiff: [],
+    approvalSteps: [],
+    history: [
+      ...item.history,
+      historyEntry(actor, `發起修訂（舊版 ${item.version} 已封存快照）`, "修訂須重新送審，核准後才生效、版次自動升小版"),
+    ],
+  };
+  return { ok: true, reason: "", doc: next };
+}
+
+/** 版本快照內容＝文件全文（主檔欄位全抄）＋快照註記；append-only，只新增不改舊版。 */
+export function buildGuidelineDocVersionSnapshot(
+  item: GuidelineDoc,
+  note: string,
+): Record<string, unknown> {
+  return {
+    version: item.version,
+    code: item.code,
+    name: item.name,
+    category: item.category,
+    subCategory: item.subCategory,
+    ownerUnit: item.ownerUnit,
+    ownerId: item.ownerId,
+    ownerName: item.ownerName,
+    announceDate: item.announceDate,
+    lastRevisionDate: item.lastRevisionDate,
+    lastReviewDate: item.lastReviewDate,
+    nextReviewDate: item.nextReviewDate,
+    status: item.status,
+    scope: item.scope,
+    scopeUnitCodes: item.scopeUnitCodes,
+    attachments: item.attachments,
+    revisionSummary: item.revisionSummary,
+    relatedIndicatorIds: item.relatedIndicatorIds,
+    reviewForm: item.reviewForm,
+    approvalSteps: item.approvalSteps,
+    templateKey: item.templateKey,
+    revisionDiff: item.revisionDiff,
+    note,
+    createdBy: item.updatedBy || item.createdBy,
+  };
+}
+
+/**
+ * 寫入版本快照（核准列正式文件時呼叫；舊版保留、不覆寫）。
+ * 規則層：firestore.rules 與 supabase/03-rls.sql 的 guidelineDocs
+ * versions 子集合皆已放行（ganshi 類，比照 indicators versions）。
+ */
+export async function saveGuidelineDocVersionSnapshot(
+  item: GuidelineDoc,
+  note: string,
+  actor: { id: string; name: string },
+): Promise<void> {
+  await setDoc(
+    doc(db(), DOCUMENTS_COLLECTION, item.id, "versions", item.version),
+    {
+      ...buildGuidelineDocVersionSnapshot(item, note),
+      createdAt: new Date().toISOString(),
+    },
+  );
+  logAudit(db(), {
+    actor: actor.id,
+    actorName: actor.name,
+    action: "寫入文件版本快照",
+    targetType: "guidelineDocVersion",
+    targetId: `${item.id}/${item.version}`,
+    detail: `${item.code}｜${item.name}｜${item.version}｜${note}`,
+  });
+}
+
+/** 讀取舊版快照全文（修訂送審比對 diff 用；不存在回 null，不拋錯）。 */
+export async function loadGuidelineDocVersionSnapshot(
+  id: string,
+  version: string,
+): Promise<GuidelineDoc | null> {
+  const snapshot = await getDoc(doc(db(), DOCUMENTS_COLLECTION, id, "versions", version));
+  if (!snapshot.exists()) return null;
+  return normalizeGuidelineDoc(id, snapshot.data());
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 第 4 期：定期修審（每年審閱／3 年修訂，T4 定案 2026-12-03）        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 第 4 期規則（T4 定案原文）：
+ * - 提醒提前多久、幾次：可設定（提醒天數／次數皆存 systemParams 的 review 設定）。
+ * - 每年審閱由誰發起：系統自動派案（本機無後台排程／Functions，派案在文件管理
+ *   頁載入時由系統自動執行一次，到期正式文件無進行中審閱案即建案；重複載入
+ *   不重複建案。提醒管道為系統內清單，不發 LINE、不做即時通知）。
+ * - 逾期催繳：可設定、手動發（不做自動升級；手動催繳按鈕只寫軌跡＋記次，
+ *   未實際發通知；升級對象填在設定裡，催繳時顯示給催繳人看）。
+ * - 非護理簽名兩種都留（見審查表，第 2 期已做）。
+ * 版次與生效日、效期未定案：修訂到期以「最近修訂日（無則公告日）＋3 年」算，
+ * 效期本身不寫死；預設提醒值為佔位（到期前 30 天提醒 1 次），待設定頁定時限。
+ */
+export const REVIEW_CASES_COLLECTION = "guidelineDocReviews";
+export type ReviewCaseKind = "每年審閱" | "3年修訂";
+export type ReviewCaseStatus = "待審閱" | "已發起" | "逾期" | "已完成";
+
+/** 定期修審案（每份文件、每種修審各一案進行中；完成後下次到期再建新案）。 */
+export interface DocumentReviewCase {
+  id: string;
+  docId: string;
+  code: string;
+  name: string;
+  version: string;
+  kind: ReviewCaseKind;
+  dueDate: string;
+  status: ReviewCaseStatus;
+  assignedTo: string;
+  assignedName: string;
+  createdAt: string;
+  remindCount: number;
+  lastRemindedAt: string;
+  manualRemindCount: number;
+  escalatedTo: string;
+  history: DocumentHistoryEntry[];
+}
+
+/** YYYY-MM-DD 字串；非法回空字串。 */
+export function toISODate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return "";
+  const date = new Date(`${value.trim()}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? "" : value.trim();
+}
+
+/** 日期加年（3 年修訂到期用；2 月 29 日順延至 2 月 28 日）。 */
+export function addYearsToISODate(iso: string, years: number): string {
+  const base = toISODate(iso);
+  if (!base) return "";
+  const [y, m, d] = base.split("-").map(Number);
+  const date = new Date(y + years, m - 1, d);
+  // 2/29 跨年順延：月份跑掉時退回當月最後一天。
+  if (date.getMonth() !== m - 1) date.setDate(0);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** 到期日減今天的天數（負數＝已逾期；日期非法回 null）。 */
+export function daysToDue(todayISO: string, dueISO: string): number | null {
+  const today = toISODate(todayISO);
+  const due = toISODate(dueISO);
+  if (!today || !due) return null;
+  const msPerDay = 24 * 60 * 60 * 1000;
+  return Math.round(
+    (new Date(`${due}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / msPerDay,
+  );
+}
+
+/** 某份文件的兩種到期日：每年審閱＝下次審閱日；3 年修訂＝最近修訂日（無則公告日）＋3 年。 */
+export function reviewDueDates(doc: GuidelineDoc): { annualDue: string; revisionDue: string } {
+  return {
+    annualDue: toISODate(doc.nextReviewDate),
+    revisionDue: addYearsToISODate(doc.lastRevisionDate || doc.announceDate, 3),
+  };
+}
+
+export type ReviewDueState = "未排定" | "正常" | "即將到期" | "逾期";
+
+/** 單一到期日的狀態：逾期／到期前提醒天數內為即將到期／其餘正常／無日期為未排定。 */
+export function reviewDueState(
+  dueISO: string,
+  todayISO: string,
+  remindDaysBefore: number[],
+): ReviewDueState {
+  const days = daysToDue(todayISO, dueISO);
+  if (days === null) return "未排定";
+  if (days < 0) return "逾期";
+  const window = remindDaysBefore.length > 0 ? Math.max(...remindDaysBefore) : 30;
+  return days <= window ? "即將到期" : "正常";
+}
+
+/** 某份文件的兩種修審狀態（查到期清單用）。 */
+export function reviewDueStatus(
+  doc: GuidelineDoc,
+  todayISO: string,
+  settings: DocumentReviewSettings,
+): { annual: ReviewDueState; revision: ReviewDueState; annualDays: number | null; revisionDays: number | null } {
+  const { annualDue, revisionDue } = reviewDueDates(doc);
+  return {
+    annual: reviewDueState(annualDue, todayISO, settings.remindDaysBefore),
+    revision: reviewDueState(revisionDue, todayISO, settings.remindDaysBefore),
+    annualDays: daysToDue(todayISO, annualDue),
+    revisionDays: daysToDue(todayISO, revisionDue),
+  };
+}
+
+/** 到期清單：只列正式文件，且每年審閱或 3 年修訂任一為即將到期／逾期者。 */
+export function dueReviewDocs(
+  docs: GuidelineDoc[],
+  todayISO: string,
+  settings: DocumentReviewSettings,
+): { doc: GuidelineDoc; annual: ReviewDueState; revision: ReviewDueState; annualDays: number | null; revisionDays: number | null }[] {
+  return docs
+    .filter((item) => item.status === "正式")
+    .map((item) => ({ doc: item, ...reviewDueStatus(item, todayISO, settings) }))
+    .filter((row) => row.annual === "即將到期" || row.annual === "逾期" || row.revision === "即將到期" || row.revision === "逾期")
+    .sort((a, b) => {
+      const aDays = Math.min(a.annualDays ?? 9999, a.revisionDays ?? 9999);
+      const bDays = Math.min(b.annualDays ?? 9999, b.revisionDays ?? 9999);
+      return aDays - bDays;
+    });
+}
+
+export function newReviewCaseId(): string {
+  return `grc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** 建審閱案（純函式）：派給文件負責人；已逾期者狀態直接記「逾期」。 */
+export function buildReviewCase(
+  doc: GuidelineDoc,
+  kind: ReviewCaseKind,
+  dueDate: string,
+  actor: { id: string; name: string },
+  todayISO: string,
+): DocumentReviewCase {
+  const overdue = (daysToDue(todayISO, dueDate) ?? 0) < 0;
+  return {
+    id: newReviewCaseId(),
+    docId: doc.id,
+    code: doc.code,
+    name: doc.name,
+    version: doc.version,
+    kind,
+    dueDate: toISODate(dueDate),
+    status: overdue ? "逾期" : "待審閱",
+    assignedTo: doc.ownerId,
+    assignedName: doc.ownerName,
+    createdAt: new Date().toISOString(),
+    remindCount: 0,
+    lastRemindedAt: "",
+    manualRemindCount: 0,
+    escalatedTo: "",
+    history: [historyEntry(actor, `系統自動派案（${kind}，到期日 ${toISODate(dueDate) || "未排定"}）`, `派給文件負責人 ${doc.ownerName || doc.ownerId || "未指派"}`)],
+  };
+}
+
+/** 是否須自動派案：正式文件、到期（即將到期／逾期）、且同種修審無進行中案件。 */
+export function shouldAutoAssign(
+  doc: GuidelineDoc,
+  kind: ReviewCaseKind,
+  openCases: DocumentReviewCase[],
+  todayISO: string,
+  settings: DocumentReviewSettings,
+): boolean {
+  if (doc.status !== "正式") return false;
+  const { annualDue, revisionDue } = reviewDueDates(doc);
+  const due = kind === "每年審閱" ? annualDue : revisionDue;
+  const state = reviewDueState(due, todayISO, settings.remindDaysBefore);
+  if (state !== "即將到期" && state !== "逾期") return false;
+  return !openCases.some(
+    (item) => item.docId === doc.id && item.kind === kind && item.status !== "已完成",
+  );
+}
+
+/** 系統自動派案（純函式）：到期正式文件各建缺少的審閱案；已有進行中案件者不重複建。 */
+export function autoAssignReviewCases(
+  docs: GuidelineDoc[],
+  openCases: DocumentReviewCase[],
+  actor: { id: string; name: string },
+  todayISO: string,
+  settings: DocumentReviewSettings,
+): DocumentReviewCase[] {
+  const created: DocumentReviewCase[] = [];
+  const pool = [...openCases];
+  for (const doc of docs) {
+    const { annualDue, revisionDue } = reviewDueDates(doc);
+    const kinds: { kind: ReviewCaseKind; due: string }[] = [
+      { kind: "每年審閱", due: annualDue },
+      { kind: "3年修訂", due: revisionDue },
+    ];
+    for (const { kind, due } of kinds) {
+      if (!due) continue;
+      if (!shouldAutoAssign(doc, kind, pool, todayISO, settings)) continue;
+      const next = buildReviewCase(doc, kind, due, actor, todayISO);
+      created.push(next);
+      pool.push(next);
+    }
+  }
+  return created;
+}
+
+/** 逾期催繳（手動發，T4 定案）：只記軌跡＋記次、寫升級對象，不實際發通知、不自動升級。 */
+export function manualRemindReviewCase(
+  item: DocumentReviewCase,
+  actor: { id: string; name: string },
+  escalateRole = "",
+): DocumentReviewCase {
+  return {
+    ...item,
+    manualRemindCount: item.manualRemindCount + 1,
+    lastRemindedAt: new Date().toISOString().slice(0, 10),
+    escalatedTo: escalateRole.trim() || item.escalatedTo,
+    history: [
+      ...item.history,
+      historyEntry(
+        actor,
+        "手動發逾期催繳",
+        escalateRole.trim()
+          ? `催繳對象升級至「${escalateRole.trim()}」（手動發，未自動升級）`
+          : "催繳文件負責人（手動發，未實際發通知，只記軌跡）",
+      ),
+    ],
+  };
+}
+
+/** 審閱案完成（純函式）：狀態改已完成，記軌跡；完成不改文件本身，文件修訂／審閱另走審核流程。 */
+export function completeReviewCase(
+  item: DocumentReviewCase,
+  actor: { id: string; name: string },
+  note = "",
+): DocumentReviewCase {
+  return {
+    ...item,
+    status: "已完成",
+    history: [...item.history, historyEntry(actor, "審閱案完成", note)],
+  };
+}
+
+/** 依到期日刷新逾期狀態（純函式）：待審閱／已發起且已過期者改記「逾期」。 */
+export function refreshReviewCaseStatus(
+  item: DocumentReviewCase,
+  todayISO: string,
+): DocumentReviewCase {
+  if ((item.status === "待審閱" || item.status === "已發起") && (daysToDue(todayISO, item.dueDate) ?? 0) < 0) {
+    return { ...item, status: "逾期" };
+  }
+  return item;
+}
+
+export function normalizeReviewCase(id: string, raw: unknown): DocumentReviewCase {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const kind = asString(data.kind);
+  const status = asString(data.status);
+  return {
+    id,
+    docId: asString(data.docId),
+    code: asString(data.code),
+    name: asString(data.name),
+    version: asString(data.version, "v1.0"),
+    kind: kind === "3年修訂" ? "3年修訂" : "每年審閱",
+    dueDate: asString(data.dueDate),
+    status: (["待審閱", "已發起", "逾期", "已完成"] as readonly string[]).includes(status)
+      ? (status as ReviewCaseStatus)
+      : "待審閱",
+    assignedTo: asString(data.assignedTo),
+    assignedName: asString(data.assignedName),
+    createdAt: asString(data.createdAt),
+    remindCount: Number.isFinite(Number(data.remindCount)) ? Math.floor(Number(data.remindCount)) : 0,
+    lastRemindedAt: asString(data.lastRemindedAt),
+    manualRemindCount: Number.isFinite(Number(data.manualRemindCount)) ? Math.floor(Number(data.manualRemindCount)) : 0,
+    escalatedTo: asString(data.escalatedTo),
+    history: normalizeHistory(data.history),
+  };
+}
+
+export async function loadReviewCases(): Promise<DocumentReviewCase[]> {
+  const snapshot = await getDocs(collection(db(), REVIEW_CASES_COLLECTION));
+  return snapshot.docs
+    .map((item) => normalizeReviewCase(item.id, item.data()))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function saveReviewCase(
+  item: DocumentReviewCase,
+  actor: { id: string; name: string },
+  action: string,
+  detail = "",
+): Promise<void> {
+  const { id, ...value } = item;
+  await setDoc(doc(db(), REVIEW_CASES_COLLECTION, id), value, { merge: true });
+  logAudit(db(), {
+    actor: actor.id,
+    actorName: actor.name,
+    action,
+    targetType: "guidelineDocReviewCase",
+    targetId: id,
+    detail: detail || `${item.code}｜${item.name}｜${item.kind}｜到期 ${item.dueDate}｜${item.status}`,
+  });
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 第 5 期：編號與批次匯入（T12 定案 2026-12-03：A）                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 第 5 期規則（T12 定案原文：編號沿用院內既有編號，紙本和 Word 批次匯入，
+ * 各項資料及版本，於匯入時登錄）：
+ * - 編號沿用院內既有編號：匯入帶入原編號，系統不自動產生新編號格式；
+ *   編號唯一、永不重用，重複編號整列擋下（只擋錯的列，通過的照常匯入）。
+ * - 紙本／Word 批次匯入：匯入檔為 Excel／CSV（Word 內容請先整理進範本表格），
+ *   工作表「文件清單」，一列一份文件；匯入成第 1 版（版次欄位有填用填的，
+ *   未填預設 v1.0），各項資料及版本於匯入時登錄，版本快照全文一併寫入。
+ * - 匯入的文件是院內既有正式文件：狀態直接記「正式」（不重跑審核流程），
+ *   軌跡記「批次匯入」；日後修訂仍須走審核流程。
+ * - 衛教影音／電子書檔案本體維持現狀存放：匯入只登錄附件名稱／連結，
+ *   不搬移、不改存放方式（存放方式定案原文未提，仍待確認）。
+ */
+export const DOCUMENT_IMPORT_HEADERS = [
+  "編號",
+  "主題",
+  "類別",
+  "子類",
+  "擬定單位",
+  "文件負責人",
+  "版次",
+  "公告日",
+  "最近修訂日",
+  "最近審閱日",
+  "下次審閱日",
+  "適用範圍",
+  "附件",
+  "修訂摘要",
+] as const;
+
+/** 匯入範本表頭＋一列範例（下載範本用；範例列不匯入）。 */
+export function documentImportTemplateRows(): string[][] {
+  return [
+    [...DOCUMENT_IMPORT_HEADERS],
+    [
+      "護理-腫瘤-3-0029",
+      "非黑色素瘤皮膚癌照護標準",
+      "照護標準",
+      "專科",
+      "9B",
+      "廖O凱",
+      "v1.0",
+      "2024-01-15",
+      "2024-01-15",
+      "2024-01-15",
+      "2025-01-15",
+      "全院",
+      "",
+      "紙本／Word 既有文件批次匯入",
+    ],
+  ];
+}
+
+/** 匯入列（範本一列解析後的結果；版次未填預設 v1.0）。 */
+export interface GuidelineDocImportRow {
+  code: string;
+  name: string;
+  category: string;
+  subCategory: string;
+  ownerUnit: string;
+  ownerName: string;
+  version: string;
+  announceDate: string;
+  lastRevisionDate: string;
+  lastReviewDate: string;
+  nextReviewDate: string;
+  scope: string;
+  attachments: string[];
+  revisionSummary: string;
+}
+
+function normalizeImportVersion(raw: string): { version: string; error: string } {
+  const value = raw.trim();
+  if (!value) return { version: "v1.0", error: "" };
+  if (/^v\d+\.\d+$/.test(value)) return { version: value, error: "" };
+  if (/^\d+\.\d+$/.test(value)) return { version: `v${value}`, error: "" };
+  return { version: "", error: `版次「${value}」格式錯誤，請填 vX.Y（例如 v1.0）。` };
+}
+
+/**
+ * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（主題／名稱皆認）；
+ * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯），
+ * 通過的列照常匯入；回傳可匯入列與逐列錯誤。
+ */
+export function parseGuidelineDocImportRows(
+  rows: string[][],
+  existingCodes: Set<string>,
+): { valid: GuidelineDocImportRow[]; errors: string[] } {
+  const valid: GuidelineDocImportRow[] = [];
+  const errors: string[] = [];
+  if (rows.length === 0) return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"] };
+  const header = rows[0].map((cell) => cell.trim());
+  const col = (name: string): number => header.indexOf(name);
+  const codeIdx = col("編號");
+  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"] };
+  const nameIdx = col("主題") >= 0 ? col("主題") : col("名稱");
+  if (nameIdx < 0) return { valid, errors: ["缺少「主題」欄（請下載範本填寫）。"] };
+  const cell = (row: string[], index: number): string =>
+    index >= 0 && index < row.length ? row[index].trim() : "";
+  const seen = new Set<string>([...existingCodes].map((code) => code.trim()));
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.every((item) => !item.trim())) continue;
+    const lineNo = i + 1;
+    const code = cell(row, codeIdx);
+    const name = cell(row, nameIdx);
+    const rowErrors: string[] = [];
+    if (!code) rowErrors.push("編號未填");
+    else if (seen.has(code)) rowErrors.push(`編號「${code}」已存在（編號唯一、永不重用）`);
+    if (!name) rowErrors.push("主題未填");
+    const category = cell(row, col("類別")) || "照護標準";
+    if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(category)) {
+      rowErrors.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材）`);
+    }
+    const subCategory = cell(row, col("子類"));
+    const allowedSubs = (DOCUMENT_SUBCATEGORIES as Record<string, string[]>)[category] ?? [];
+    if (subCategory && allowedSubs.length > 0 && !allowedSubs.includes(subCategory)) {
+      rowErrors.push(`子類「${subCategory}」不屬於「${category}」（可用：${allowedSubs.join("、")}）`);
+    }
+    if (subCategory && allowedSubs.length === 0) {
+      rowErrors.push(`「${category}」無子類，請留空`);
+    }
+    const { version, error: versionError } = normalizeImportVersion(cell(row, col("版次")));
+    if (versionError) rowErrors.push(versionError);
+    if (rowErrors.length > 0) {
+      errors.push(`第 ${lineNo} 列（編號 ${code || "未填"}）：${rowErrors.join("；")}。`);
+      continue;
+    }
+    seen.add(code);
+    valid.push({
+      code,
+      name,
+      category,
+      subCategory,
+      ownerUnit: cell(row, col("擬定單位")),
+      ownerName: cell(row, col("文件負責人")),
+      version,
+      announceDate: toISODate(cell(row, col("公告日"))),
+      lastRevisionDate: toISODate(cell(row, col("最近修訂日"))),
+      lastReviewDate: toISODate(cell(row, col("最近審閱日"))),
+      nextReviewDate: toISODate(cell(row, col("下次審閱日"))),
+      scope: cell(row, col("適用範圍")) || "全院",
+      attachments: cell(row, col("附件"))
+        .split(/[、\n;；]+/)
+        .map((item) => item.trim())
+        .filter(Boolean),
+      revisionSummary: cell(row, col("修訂摘要")),
+    });
+  }
+  return { valid, errors };
+}
+
+/** 匯入列轉文件（純函式）：狀態直接記「正式」，軌跡記批次匯入；版次即登錄的版本。 */
+export function buildImportedGuidelineDoc(
+  row: GuidelineDocImportRow,
+  actor: { id: string; name: string },
+): GuidelineDoc {
+  const base = emptyGuidelineDoc();
+  return {
+    ...base,
+    id: newGuidelineDocId(),
+    code: row.code,
+    name: row.name,
+    category: (DOCUMENT_CATEGORIES as readonly string[]).includes(row.category)
+      ? (row.category as DocumentCategory)
+      : "照護標準",
+    subCategory: row.subCategory,
+    ownerUnit: row.ownerUnit,
+    ownerId: "",
+    ownerName: row.ownerName,
+    version: row.version,
+    announceDate: row.announceDate,
+    lastRevisionDate: row.lastRevisionDate,
+    lastReviewDate: row.lastReviewDate,
+    nextReviewDate: row.nextReviewDate,
+    status: "正式",
+    scope: row.scope === "指定單位" ? "指定單位" : "全院",
+    scopeUnitCodes: [],
+    attachments: row.attachments,
+    revisionSummary: row.revisionSummary,
+    history: [historyEntry(actor, "批次匯入", `紙本／Word 既有文件匯入，版次 ${row.version} 於匯入時登錄；衛教檔案本體維持現狀存放`)],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdBy: actor.id,
+    updatedBy: actor.id,
+  };
+}
+
+/**
+ * 批次匯入（寫庫）：通過的列逐筆寫入主檔＋版本快照全文（匯入時登錄）；
+ * 錯誤的列只擋該列、不擋整批；回傳匯入筆數與逐列錯誤。
+ */
+export async function importGuidelineDocs(
+  rows: string[][],
+  existingCodes: Set<string>,
+  actor: { id: string; name: string },
+): Promise<{ imported: number; errors: string[] }> {
+  const { valid, errors } = parseGuidelineDocImportRows(rows, existingCodes);
+  let imported = 0;
+  for (const row of valid) {
+    const doc = buildImportedGuidelineDoc(row, actor);
+    await saveGuidelineDoc(doc, actor, "批次匯入文件", `紙本／Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
+    await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
+    imported++;
+  }
+  return { imported, errors };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 第 6 期：閱讀簽收（T5 未定，先做「只列管、不擋」）                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 第 6 期規則（T5 未定）：
+ * - 文件生效（列正式文件）後，適用人員簽收；完成度以「人×版本」追蹤，
+ *   不是只追蹤文件標題（同一文件改版後，舊版簽收不算新版已簽收）。
+ * - 簽收範圍與未完成處置未定案（T5）：先做「只列管、不擋」——簽收逾期
+ *   只列在未簽收清單，不擋審查、不擋使用、不擋文件本身；不寫死全員 14 天。
+ * - 適用人員＝適用單位範圍內的人員（全院＝全部人員，指定單位＝該單位人員）；
+ *   人員名單以 users 集合為準，頁面開啟內頁時才載入（不做後台派案）。
+ * - 簽收方式三種並列（系統簽核／手機／平板簽名／輸入記名，T4-4 定案「都可以」）；
+ *   簽收紀錄 append-only（簽收後不可改寫，管理員刪除重簽除外，見規則層）。
+ */
+export const RECEIPTS_COLLECTION = "guidelineDocReceipts";
+
+/** 閱讀簽收一筆（人×版本；id＝文件 id＋版次＋職編，同一人同一版只一筆）。 */
+export interface DocumentReceipt {
+  id: string;
+  docId: string;
+  code: string;
+  name: string;
+  version: string;
+  staffId: string;
+  staffName: string;
+  unitCode: string;
+  method: "" | "系統簽核" | "手機／平板簽名" | "輸入記名";
+  signedAt: string;
+  note: string;
+}
+
+export function receiptIdFor(docId: string, version: string, staffId: string): string {
+  return `${docId}__${version}__${staffId}`;
+}
+
+/** 簽收對象（純函式）：適用範圍內的人員；全院＝全部，指定單位＝單位代碼在列者。 */
+export function receiptAudience(
+  doc: GuidelineDoc,
+  users: { staffId: string; name: string; unitCode: string }[],
+): { staffId: string; name: string; unitCode: string }[] {
+  if (doc.scope !== "指定單位") return users;
+  const codes = new Set(doc.scopeUnitCodes);
+  return users.filter((user) => codes.has(user.unitCode));
+}
+
+/** 簽收進度（人×版本）：已簽人數／應簽人數／未簽名單（列管用，不擋事）。 */
+export function receiptProgress(
+  audience: { staffId: string; name: string; unitCode: string }[],
+  receipts: DocumentReceipt[],
+): {
+  total: number;
+  signed: number;
+  pending: { staffId: string; name: string; unitCode: string }[];
+} {
+  const signedIds = new Set(receipts.map((item) => item.staffId));
+  const pending = audience.filter((user) => !signedIds.has(user.staffId));
+  return { total: audience.length, signed: audience.length - pending.length, pending };
+}
+
+/** 建簽收紀錄（純函式）：同一人同一版只一筆，重複簽收由呼叫端先查 receiptProgress 擋下。 */
+export function buildReceipt(
+  doc: GuidelineDoc,
+  user: { staffId: string; name: string; unitCode: string },
+  method: DocumentReceipt["method"],
+  note = "",
+): DocumentReceipt {
+  return {
+    id: receiptIdFor(doc.id, doc.version, user.staffId),
+    docId: doc.id,
+    code: doc.code,
+    name: doc.name,
+    version: doc.version,
+    staffId: user.staffId,
+    staffName: user.name,
+    unitCode: user.unitCode,
+    method,
+    signedAt: new Date().toISOString(),
+    note,
+  };
+}
+
+/** 簽收前置檢查（純函式）：正式文件才可簽收、須在適用範圍內、同一版不可重複簽收。 */
+export function canSignReceipt(
+  doc: GuidelineDoc,
+  user: { staffId: string; name: string; unitCode: string },
+  receipts: DocumentReceipt[],
+  method: string,
+): { ok: boolean; reason: string } {
+  if (doc.status !== "正式") return { ok: false, reason: "只有正式文件開放簽收。" };
+  const audience = receiptAudience(doc, [user]);
+  if (audience.length === 0) return { ok: false, reason: "此文件適用範圍不含你的單位，不用簽收。" };
+  if (method !== "系統簽核" && method !== "手機／平板簽名" && method !== "輸入記名") {
+    return { ok: false, reason: "請先選簽收方式（系統簽核／手機／平板簽名／輸入記名）。" };
+  }
+  if (receipts.some((item) => item.staffId === user.staffId && item.version === doc.version)) {
+    return { ok: false, reason: `此版 ${doc.version} 你已簽收，不可重複簽收。` };
+  }
+  return { ok: true, reason: "" };
+}
+
+export function normalizeReceipt(id: string, raw: unknown): DocumentReceipt {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const method = asString(data.method);
+  return {
+    id,
+    docId: asString(data.docId),
+    code: asString(data.code),
+    name: asString(data.name),
+    version: asString(data.version, "v1.0"),
+    staffId: asString(data.staffId),
+    staffName: asString(data.staffName),
+    unitCode: asString(data.unitCode),
+    method:
+      method === "系統簽核" || method === "手機／平板簽名" || method === "輸入記名"
+        ? method
+        : "",
+    signedAt: asString(data.signedAt),
+    note: asString(data.note),
+  };
+}
+
+/** 讀取某份文件某版的簽收紀錄（人×版本；只讀該版，不含舊版簽收）。 */
+export async function loadReceiptsForDoc(docId: string, version: string): Promise<DocumentReceipt[]> {
+  const snapshot = await getDocs(
+    query(collection(db(), RECEIPTS_COLLECTION), where("docId", "==", docId), where("version", "==", version)),
+  );
+  return snapshot.docs.map((item) => normalizeReceipt(item.id, item.data()));
+}
+
+export async function saveReceipt(
+  item: DocumentReceipt,
+  actor: { id: string; name: string },
+): Promise<void> {
+  await setDoc(doc(db(), RECEIPTS_COLLECTION, item.id), { ...item }, { merge: true });
+  logAudit(db(), {
+    actor: actor.id,
+    actorName: actor.name,
+    action: "文件閱讀簽收",
+    targetType: "guidelineDocReceipt",
+    targetId: item.id,
+    detail: `${item.code}｜${item.name}｜${item.version}｜${item.staffName}｜${item.method}`,
+  });
 }
 
 
@@ -560,6 +1378,13 @@ export interface GuidelineDoc {
   /** 最近一次退回原因；退回次數（不限次數重送，T2 未定前先這樣）。 */
   lastReturnReason: string;
   returnCount: number;
+  /**
+   * 第 3 期修訂：發起修訂時的舊版版號（正式→草稿時填入，核准後清空；
+   * 舊版全文以 guidelineDocs/{id}/versions/{舊版號} 快照為準）。
+   */
+  revisionOfVersion: string;
+  /** 第 3 期修訂：送審時比對舊版快照產生的新舊 diff 摘要行（審查人看得到才准生效）。 */
+  revisionDiff: string[];
   /** 審核軌跡（申請／審閱／核准／退回／生效，隨主檔存，另寫 auditLogs）。 */
   history: DocumentHistoryEntry[];
   createdAt: string;
@@ -600,6 +1425,8 @@ export function emptyGuidelineDoc(): Omit<GuidelineDoc, "id" | "createdAt" | "up
     templateKey: "",
     lastReturnReason: "",
     returnCount: 0,
+    revisionOfVersion: "",
+    revisionDiff: [],
     history: [],
   };
 }
@@ -709,6 +1536,8 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     templateKey: asString(data.templateKey),
     lastReturnReason: asString(data.lastReturnReason),
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
+    revisionOfVersion: asString(data.revisionOfVersion),
+    revisionDiff: asStringArray(data.revisionDiff),
     history: normalizeHistory(data.history),
     createdAt: asString(data.createdAt),
     updatedAt: asString(data.updatedAt),

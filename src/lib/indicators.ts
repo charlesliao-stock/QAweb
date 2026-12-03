@@ -882,3 +882,249 @@ export function normalizeAuditFormValue(
   };
   return isNewAuditFormTemplate(data) ? value : resetAuditFormValue(value);
 }
+
+/* ================= 第 3 期：版本凍結（2026-12-03；不升版） ================= */
+
+/**
+ * 計分欄位（改動即等同改版，見 isScoringChange）：
+ * 分組計分、分組開關、受審者分開計分。改其中任一項，舊結果的計分
+ * 方式就不再適用，必須以新版本儲存、走新版審查，舊結果不追溯改寫。
+ */
+export interface ScoringFlags {
+  useQuestionGroups?: unknown;
+  groupScoring?: unknown;
+  revieweeSeparateScoring?: unknown;
+}
+
+/** 計分是否變更：三個計分開關任一不同即 true。 */
+export function isScoringChange(oldForm: ScoringFlags, newForm: ScoringFlags): boolean {
+  return (
+    Boolean(oldForm.useQuestionGroups) !== Boolean(newForm.useQuestionGroups) ||
+    Boolean(oldForm.groupScoring) !== Boolean(newForm.groupScoring) ||
+    Boolean(oldForm.revieweeSeparateScoring) !== Boolean(newForm.revieweeSeparateScoring)
+  );
+}
+
+/** 計分變更的欄位名（供 diff 摘要顯示，繁中）。 */
+export function changedScoringFields(oldForm: ScoringFlags, newForm: ScoringFlags): string[] {
+  const changed: string[] = [];
+  if (Boolean(oldForm.useQuestionGroups) !== Boolean(newForm.useQuestionGroups)) changed.push("題目分組開關");
+  if (Boolean(oldForm.groupScoring) !== Boolean(newForm.groupScoring)) changed.push("分組計分");
+  if (Boolean(oldForm.revieweeSeparateScoring) !== Boolean(newForm.revieweeSeparateScoring)) changed.push("受審者分開計分");
+  return changed;
+}
+
+/** 新舊題目 diff：以題目 id 對齊；新增／刪除／修改（文字、選項集、指引、分組）逐題列出。 */
+export interface AuditQuestionDiff {
+  added: AuditQuestion[];
+  removed: AuditQuestion[];
+  changed: { id: string; itemText: string; changes: string[] }[];
+}
+
+export function diffAuditQuestions(
+  oldQuestions: AuditQuestion[],
+  newQuestions: AuditQuestion[],
+): AuditQuestionDiff {
+  const oldById = new Map(oldQuestions.map((q) => [q.id, q]));
+  const newById = new Map(newQuestions.map((q) => [q.id, q]));
+  const added = newQuestions.filter((q) => !oldById.has(q.id));
+  const removed = oldQuestions.filter((q) => !newById.has(q.id));
+  const changed: AuditQuestionDiff["changed"] = [];
+  for (const next of newQuestions) {
+    const prev = oldById.get(next.id);
+    if (!prev) continue;
+    const changes: string[] = [];
+    if (prev.itemText !== next.itemText) changes.push(`題目文字「${prev.itemText}」→「${next.itemText}」`);
+    if (prev.optionSet !== next.optionSet) changes.push(`選項集 ${prev.optionSet}→${next.optionSet}`);
+    if (prev.guidance !== next.guidance) changes.push("審核指引已修改");
+    if ((prev.groupId ?? null) !== (next.groupId ?? null)) {
+      changes.push(`分組「${prev.groupName || "未分組"}」→「${next.groupName || "未分組"}」`);
+    }
+    if (changes.length > 0) {
+      changed.push({ id: next.id, itemText: next.itemText, changes });
+    }
+  }
+  return { added, removed, changed };
+}
+
+/** 題目 diff 是否有任何變動。 */
+export function hasQuestionDiff(diff: AuditQuestionDiff): boolean {
+  return diff.added.length > 0 || diff.removed.length > 0 || diff.changed.length > 0;
+}
+
+/** 題目 diff 轉成人看的摘要行（修訂送審時附在版本快照 note 與確認訊息內）。 */
+export function buildQuestionDiffSummary(diff: AuditQuestionDiff): string[] {
+  const lines: string[] = [];
+  for (const q of diff.added) lines.push(`新增題目：${q.itemText || "（未填題目文字）"}`);
+  for (const q of diff.removed) lines.push(`刪除題目：${q.itemText || "（未填題目文字）"}`);
+  for (const row of diff.changed) {
+    lines.push(`修改題目「${row.itemText}」：${row.changes.join("；")}`);
+  }
+  return lines;
+}
+
+/** 凍結選題結果：用哪一版題目、是否退回最新版、畫面顯示的註記。 */
+export interface FrozenAuditFormPick {
+  audit: AuditFormValue;
+  /** 實際使用的審查表版次（AUDIT_FORM_VERSION 或快照內的 auditFormVersion）。 */
+  auditFormVersion: number;
+  /** 實際使用的指標版號。 */
+  usedVersion: string;
+  /** true＝凍結快照不存在或任務未凍結，改讀最新版（不可靜默，須顯示 note）。 */
+  fellBack: boolean;
+  /** 顯示給審查員的註記；凍結版正常命中時為空字串。 */
+  note: string;
+}
+
+function auditFormVersionOf(data: Record<string, unknown>): number {
+  if (typeof data.auditFormVersion === "number") return data.auditFormVersion;
+  return isNewAuditFormTemplate(data) ? AUDIT_FORM_VERSION : 1;
+}
+
+/**
+ * 時間戳轉毫秒（舊任務錨點用）：
+ * Firestore Timestamp（toDate／seconds）、毫秒數、ISO 字串、Date 皆可；
+ * 解析不到回 null，呼叫端改用排程起始年月當錨點。
+ */
+export function parseTimestampMs(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 1e12 ? value : value * 1000;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    if (typeof row.toDate === "function") {
+      const date = (row.toDate as () => unknown)();
+      if (date instanceof Date) {
+        const ms = date.getTime();
+        return Number.isFinite(ms) ? ms : null;
+      }
+    }
+    if (typeof row.seconds === "number") {
+      const ms = row.seconds * 1000 + (typeof row.nanoseconds === "number" ? Math.floor(row.nanoseconds / 1e6) : 0);
+      return Number.isFinite(ms) ? ms : null;
+    }
+  }
+  return null;
+}
+
+/** 版號轉數字（v1.0→1.0、v1.10→1.10；格式不符回 0，排序時排最前）。 */
+function versionNumber(version: string): number {
+  const m = /^v(\d+)\.(\d+)$/.exec(version.trim());
+  if (!m) return 0;
+  return Number(m[1]) + Number(m[2]) / 100;
+}
+
+/** 舊任務用的版本快照一筆（版號＋建立時間＋全文資料）。 */
+export interface LegacyVersionSnapshot {
+  version: string;
+  createdAt?: unknown;
+  data: Record<string, unknown>;
+}
+
+/**
+ * 舊任務選題（2026-12-04 定案：舊任務沒有凍結版號時，繼續沿用舊版）：
+ * 以任務建立時間為錨點，取該時間前最新建立的指標版本快照；
+ * 錨點未給時，取最舊的一版快照（任務建立時唯一可能生效的舊版）。
+ * 完全找不到舊版快照（例如錨點前一版都還沒建）才退回最新版，並留註記說明原因。
+ * 任務有凍結版號者不走這裡，仍走 pickFrozenAuditForm。
+ * 舊結果不追溯：此函式只決定本次執行讀哪份題目，不改寫任何已送出的紀錄。
+ */
+export function pickLegacyFrozenAuditForm(
+  versions: LegacyVersionSnapshot[],
+  latestData: Record<string, unknown>,
+  anchorMs?: number | null,
+): FrozenAuditFormPick {
+  const latestVersion =
+    typeof latestData.version === "string" && latestData.version
+      ? latestData.version
+      : "v1.0";
+  const sorted = [...versions]
+    .filter((item) => item.version)
+    .sort((a, b) => {
+      const aMs = parseTimestampMs(a.createdAt);
+      const bMs = parseTimestampMs(b.createdAt);
+      if (aMs !== null && bMs !== null && aMs !== bMs) return aMs - bMs;
+      return versionNumber(a.version) - versionNumber(b.version);
+    });
+  if (sorted.length === 0) {
+    return {
+      audit: normalizeAuditFormValue(latestData),
+      auditFormVersion: auditFormVersionOf(latestData),
+      usedVersion: latestVersion,
+      fellBack: true,
+      note: "此任務建立時未凍結版本，沿用舊版：建立時尚無任何版本快照，改讀最新版。",
+    };
+  }
+  const candidates =
+    anchorMs != null
+      ? sorted.filter((item) => {
+          const ms = parseTimestampMs(item.createdAt);
+          return ms === null || ms <= anchorMs;
+        })
+      : sorted;
+  // 錨點前完全沒有快照（全部快照都在任務建立後才建）→ 無舊版可沿用，退回最新版。
+  if (candidates.length === 0) {
+    return {
+      audit: normalizeAuditFormValue(latestData),
+      auditFormVersion: auditFormVersionOf(latestData),
+      usedVersion: latestVersion,
+      fellBack: true,
+      note: "此任務建立時未凍結版本，沿用舊版：任務建立時尚無任何版本快照，改讀最新版。",
+    };
+  }
+  const legacy = anchorMs != null ? candidates[candidates.length - 1] : candidates[0];
+  return {
+    audit: normalizeAuditFormValue(legacy.data),
+    auditFormVersion: auditFormVersionOf(legacy.data),
+    usedVersion: legacy.version,
+    fellBack: false,
+    note: `此任務建立時未凍結版本，沿用舊版 ${legacy.version} 的題目快照。`,
+  };
+}
+
+/**
+ * 凍結選題（第 3 期核心規則）：
+ * - 任務有凍結版號且快照存在 → 用快照題目（進行中審查沿用舊版）。
+ * - 任務有凍結版號但快照不存在 → 退回最新版，並留「退回最新版」註記。
+ * - 任務無凍結版號（排程凍結上線前的舊任務）→ 請改用 pickLegacyFrozenAuditForm
+ *   沿用舊版（2026-12-04 定案）；本函式此分支僅為最後防線，仍沿用最新版
+ *   並留「未凍結」註記，不可靜默用新版。
+ * 舊結果不追溯：此函式只決定本次執行讀哪份題目，不改寫任何已送出的紀錄。
+ */
+export function pickFrozenAuditForm(
+  frozenData: Record<string, unknown> | null,
+  latestData: Record<string, unknown>,
+  frozenVersion?: string,
+): FrozenAuditFormPick {
+  if (frozenVersion && frozenData) {
+    return {
+      audit: normalizeAuditFormValue(frozenData),
+      auditFormVersion: auditFormVersionOf(frozenData),
+      usedVersion: frozenVersion,
+      fellBack: false,
+      note: "",
+    };
+  }
+  const latestVersion =
+    typeof latestData.version === "string" && latestData.version
+      ? latestData.version
+      : "v1.0";
+  return {
+    audit: normalizeAuditFormValue(latestData),
+    auditFormVersion: auditFormVersionOf(latestData),
+    usedVersion: latestVersion,
+    fellBack: true,
+    note: frozenVersion
+      ? `凍結版 ${frozenVersion} 的題目快照已不存在，改讀最新版 ${latestVersion}（退回最新版）。`
+      : "此任務建立時未凍結版本，沿用最新版題目。",
+  };
+}

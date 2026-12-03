@@ -1,16 +1,24 @@
 /**
- * 文件管理（第 2 期：審核流程）。
+ * 文件管理（第 1–6 期）。
  *
  * 第 1 期：清單＋查詢、新增／編輯、狀態切換、品管審核表欄位佔位。
  * 第 2 期：T1 B 動態簽核模板（依文件種類開關／排序關卡，預設附件三段）、
  *   兩段審查閘門（專業全過才進行政）、退回必填原因且不限次數重送、
  *   自審阻擋、審核完成才列正式文件；T4 提醒只存設定佔位，不做自動提醒。
- * 未做（第 3 期以後）：版本凍結、定期修審自動提醒、編號自動產生與
- *   舊文件批次匯入、閱讀簽收、廢止審核。
+ * 第 3 期：版本凍結——核准列正式文件時寫入版本快照（全文，append-only）；
+ *   正式文件修訂走「發起修訂→草稿→送審附舊版快照全文與新舊 diff→核准
+ *   後自動升小版」；直接編輯正式文件已擋下，須先發起修訂。
+ * 第 4 期：定期修審——每年審閱系統自動派案（頁面載入時執行，無後台排程）、
+ *   到期／逾期清單、提醒天數／次數與逾期升級對象可設定、手動發催繳（只記軌跡）。
+ * 第 5 期：編號沿用院內既有編號、紙本／Word 批次匯入（匯入時登錄各項資料及版本、
+ *   版本快照全文一併寫入）；衛教檔案本體維持現狀存放。
+ * 第 6 期：閱讀簽收——生效後適用人員簽收，完成度以「人×版本」追蹤；
+ *   簽收逾期只列管、不擋事（T5 未定）。
+ * 未做：廢止審核（附件未提，見 T2）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Plus, RefreshCw, X } from "lucide-react";
 import "./capa/capa.css";
 import {
@@ -26,6 +34,8 @@ import {
 } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
+import { loadRefCollection } from "../lib/refLoad";
+import { downloadTemplate, readWorkbookFile } from "../lib/sheetFile";
 import { maskName } from "../lib/mask";
 import { toErrorMessage } from "../lib/errors";
 import {
@@ -36,21 +46,41 @@ import {
   REVIEW_CONFIRM_ITEMS,
   abolishPrecheck,
   assignApprovalStepAssignee,
+  autoAssignReviewCases,
+  buildReceipt,
   canDecideStep,
+  canSignReceipt,
   cloneTemplateSteps,
+  completeReviewCase,
   currentApprovalStepIndex,
   decideApprovalStep,
+  diffGuidelineDoc,
+  documentImportTemplateRows,
+  dueReviewDocs,
   emptyGuidelineDoc,
   filterGuidelineDocs,
+  importGuidelineDocs,
   isFormalDocument,
   loadApprovalSettings,
+  loadGuidelineDocVersionSnapshot,
   loadGuidelineDocs,
+  loadReceiptsForDoc,
+  loadReviewCases,
+  manualRemindReviewCase,
   newGuidelineDocId,
   normalizeGuidelineDoc,
   professionalReviewComplete,
+  receiptAudience,
+  receiptProgress,
+  refreshReviewCaseStatus,
   resolveApprovalTemplateSteps,
+  reviewDueDates,
   saveApprovalSettings,
   saveGuidelineDoc,
+  saveGuidelineDocVersionSnapshot,
+  saveReceipt,
+  saveReviewCase,
+  startRevision,
   submitForReview,
   templateKeyFor,
   validateTemplateSteps,
@@ -58,6 +88,8 @@ import {
   type DocumentApprovalSettings,
   type DocumentApprovalTemplateStep,
   type DocumentCategory,
+  type DocumentReceipt,
+  type DocumentReviewCase,
   type DocumentStatus,
   type GuidelineDoc,
 } from "../lib/documents";
@@ -109,6 +141,20 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [assignName, setAssignName] = useState("");
   const [formalOnly, setFormalOnly] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  // 第 4 期：定期修審案（載入時系統自動派案；提醒管道為系統內清單）
+  const [reviewCases, setReviewCases] = useState<DocumentReviewCase[]>([]);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const autoAssignedRef = useRef(false);
+  // 第 5 期：批次匯入
+  const [importOpen, setImportOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[] }[]>([]);
+  const importFileRef = useRef<HTMLInputElement>(null);
+  // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄）
+  const [receiptUsers, setReceiptUsers] = useState<{ staffId: string; name: string; unitCode: string }[]>([]);
+  const [receipts, setReceipts] = useState<DocumentReceipt[]>([]);
+  const [receiptMethod, setReceiptMethod] = useState<DocumentReceipt["method"]>("");
+  const [receiptSigning, setReceiptSigning] = useState(false);
 
   const actor: ApprovalActor = {
     id: actorId,
@@ -124,13 +170,40 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     setLoading(true);
     setError("");
     try {
-      setDocs(await loadGuidelineDocs());
+      const rows = await loadGuidelineDocs();
+      setDocs(rows);
+      // 第 4 期：定期修審案一併載入；系統自動派案（T4-2 定案）——到期正式文件
+      // 無進行中審閱案即建案（只由管理員／幹事執行一次寫入，寫入失敗不擋清單）。
+      // 提醒管道為系統內清單，不發 LINE、不做即時通知。
+      try {
+        const cases = await loadReviewCases();
+        setReviewCases(cases);
+        const today = new Date().toISOString().slice(0, 10);
+        const refreshed = cases.map((item) => refreshReviewCaseStatus(item, today));
+        const overdueChanged = refreshed.filter((item, index) => item.status !== cases[index].status);
+        const reviewSettings = await loadApprovalSettings();
+        const created = canEdit
+          ? autoAssignReviewCases(rows, refreshed, { id: actorId, name: actorName }, today, reviewSettings.review)
+          : [];
+        for (const item of overdueChanged) {
+          await saveReviewCase(item, { id: actorId, name: actorName }, "審閱案逾期", `到期日 ${item.dueDate} 已過，狀態改記逾期`);
+        }
+        for (const item of created) {
+          await saveReviewCase(item, { id: actorId, name: actorName }, "系統自動派案", `${item.kind}到期，派給文件負責人 ${item.assignedName || item.assignedTo}`);
+        }
+        if (overdueChanged.length > 0 || created.length > 0) {
+          setReviewCases([...refreshed.filter((item) => !created.some((c) => c.id === item.id)), ...created]);
+        }
+        autoAssignedRef.current = true;
+      } catch {
+        /* 審閱案載入／派案失敗不擋文件清單 */
+      }
     } catch (cause) {
       setError(toErrorMessage(cause, "無法載入文件資料；請確認登入狀態與資料權限。"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canEdit, actorId, actorName]);
   useEffect(() => { void reload(); }, [reload]);
 
   // 審核設定（模板＋T4 佔位）：讀不到／未建過時用預設，頁面不因此報錯。
@@ -185,7 +258,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       };
       await saveApprovalSettings(next, { id: actorId, name: actorName });
       setSettings(next);
-      onAction("審核模板與定期審閱設定已儲存（提醒自動排程是第 4 期，本期只存設定）");
+      onAction("審核模板與定期審閱設定已儲存（第 4 期：提醒天數／次數與逾期升級對象皆可設定）");
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
     } finally {
@@ -209,11 +282,21 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
 
   const submitDoc = async () => {
     if (!selected || !canEdit) return;
-    const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, selected.category, selected.subCategory);
-    const result = submitForReview(selected, stepsForDoc, { id: actorId, name: actorName });
+    // 第 3 期：修訂案送審附舊版快照全文與新舊 diff（審查人看得到 diff 才准生效）。
+    // 舊版全文以核准時寫入的版本快照為準；快照不存在時把缺口寫進 diff，不靜默送審。
+    let docToSubmit = selected;
+    if (selected.revisionOfVersion) {
+      const oldSnapshot = await loadGuidelineDocVersionSnapshot(selected.id, selected.revisionOfVersion);
+      const diff = oldSnapshot
+        ? diffGuidelineDoc(oldSnapshot, selected)
+        : [`舊版 ${selected.revisionOfVersion} 的快照不存在，無法比對新舊內容（請確認該版核准時是否已寫入快照）。`];
+      docToSubmit = { ...selected, revisionDiff: diff.length > 0 ? diff : ["本次修訂無欄位變動（僅重新送審）。"] };
+    }
+    const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, docToSubmit.category, docToSubmit.subCategory);
+    const result = submitForReview(docToSubmit, stepsForDoc, { id: actorId, name: actorName });
     if (!result.ok || !result.doc) { setError(result.reason); return; }
     setDecisionNote("");
-    await persistReviewedDoc(result.doc, "送審文件", `已送審（${result.doc.templateKey}模板，共 ${result.doc.approvalSteps.length} 關）`);
+    await persistReviewedDoc(result.doc, "送審文件", `已送審（${result.doc.templateKey}模板，共 ${result.doc.approvalSteps.length} 關）${result.doc.revisionDiff.length > 0 ? `；修訂 diff 共 ${result.doc.revisionDiff.length} 項` : ""}`);
   };
 
   const decideStep = async (decision: "核准" | "退回") => {
@@ -223,13 +306,53 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     const result = decideApprovalStep(selected, index, actor, decision, decisionNote);
     if (!result.ok || !result.doc) { setError(result.reason); return; }
     setDecisionNote("");
+    // 第 3 期：核准列正式文件時，先寫入版本快照（全文，append-only），
+    // 快照寫入失敗就擋下，不讓文件先變正式、快照卻缺版。
+    // 注意：decideApprovalStep 核准修訂時已清空 revisionOfVersion，先記下是否為修訂案。
+    const wasRevision = !!selected.revisionOfVersion;
+    if (decision === "核准" && result.doc.status === "正式") {
+      setSaving(true);
+      try {
+        await saveGuidelineDocVersionSnapshot(
+          result.doc,
+          wasRevision ? "修訂核准" : "初版核准",
+          { id: actorId, name: actorName },
+        );
+      } catch (cause) {
+        setSaving(false);
+        setError(toErrorMessage(cause, "版本快照寫入失敗，文件尚未列為正式文件，請稍後重試核准。"));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
     await persistReviewedDoc(
       result.doc,
       decision === "核准" ? "審核核准" : "審核退回",
       decision === "核准"
-        ? result.doc.status === "正式" ? "全部核准，已列為正式文件，可用於審查" : `第 ${index + 1} 關核准`
+        ? result.doc.status === "正式" ? `全部核准，已列為正式文件 ${result.doc.version}，可用於審查（版本快照已寫入）` : `第 ${index + 1} 關核准`
         : `第 ${index + 1} 關退回修改（原因：${decisionNote.trim()}），請修改後重送`,
     );
+  };
+
+  /** 第 3 期：正式文件發起修訂（回草稿，舊版版號記在 revisionOfVersion，核准後自動升小版）。 */
+  const startRevisionFlow = async () => {
+    if (!selected || !canEdit) return;
+    const result = startRevision(selected, { id: actorId, name: actorName });
+    if (!result.ok || !result.doc) { setError(result.reason); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, "發起修訂", `修訂舊版 ${result.doc.revisionOfVersion}，須重新送審核准才生效`);
+      setDocs((current) => [result.doc!, ...current.filter((item) => item.id !== result.doc!.id)]);
+      setDraft(structuredClone(result.doc));
+      setFormOpen(true);
+      onAction(`已發起修訂（舊版 ${result.doc.revisionOfVersion}），請修改後送審`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "發起修訂失敗，請確認文件管理權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const assignStep = async () => {
@@ -248,8 +371,100 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     await persistReviewedDoc(
       selected,
       "手動發出定期審閱催繳",
-      "已記錄手動催繳（第 4 期佔位：只記軌跡，未實際發通知；自動提醒排程是第 4 期）",
+      "已記錄手動催繳（第 4 期：只記軌跡，未實際發通知；逾期催繳可設定、手動發，不自動升級）",
     );
+  };
+
+  // 第 4 期：審閱案手動發催繳（只記軌跡＋記次，升級對象取設定；未實際發通知）。
+  const remindCase = async (item: DocumentReviewCase) => {
+    if (!canEdit) return;
+    setSaving(true);
+    setError("");
+    try {
+      const next = manualRemindReviewCase(item, { id: actorId, name: actorName }, settings?.review.overdueEscalateRole ?? "");
+      await saveReviewCase(next, { id: actorId, name: actorName }, "手動發逾期催繳", `${item.code}｜${item.kind}｜已手動催繳 ${next.manualRemindCount} 次`);
+      setReviewCases((current) => current.map((row) => (row.id === item.id ? next : row)));
+      onAction("已記錄手動催繳（只記軌跡，未實際發通知）");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "手動催繳記錄失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // 第 4 期：審閱案完成（完成不改文件本身；文件修訂／審閱另走審核流程）。
+  const completeCase = async (item: DocumentReviewCase) => {
+    if (!canEdit) return;
+    setSaving(true);
+    setError("");
+    try {
+      const next = completeReviewCase(item, { id: actorId, name: actorName });
+      await saveReviewCase(next, { id: actorId, name: actorName }, "審閱案完成", `${item.code}｜${item.kind}`);
+      setReviewCases((current) => current.map((row) => (row.id === item.id ? next : row)));
+      onAction("審閱案已完成");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "審閱案完成失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // 第 5 期：下載批次匯入範本（工作表「文件清單」，一列一份文件）。
+  const downloadImportTemplate = async () => {
+    try {
+      await downloadTemplate(documentImportTemplateRows(), "文件清單", "文件批次匯入範本");
+      onAction("已下載文件批次匯入範本（工作表「文件清單」）");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "範本下載失敗，請稍後再試。"));
+    }
+  };
+
+  // 第 5 期：批次匯入（Excel／CSV；只擋錯誤的列，通過的照常匯入成正式文件第 1 版＋版本快照）。
+  const handleImportFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0 || !canEdit) return;
+    setImporting(true);
+    setError("");
+    try {
+      const results: { fileName: string; imported: number; errors: string[] }[] = [];
+      for (const file of list) {
+        const sheets = await readWorkbookFile(file);
+        const rows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
+        const existing = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
+        const result = await importGuidelineDocs(rows, existing, { id: actorId, name: actorName });
+        results.push({ fileName: file.name, imported: result.imported, errors: result.errors });
+      }
+      setImportResults(results);
+      await reload();
+      const total = results.reduce((sum, item) => sum + item.imported, 0);
+      onAction(`批次匯入完成：共匯入 ${total} 份文件（正式文件，版次於匯入時登錄）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "批次匯入失敗，請確認檔案格式（Excel／CSV，工作表「文件清單」）。"));
+    } finally {
+      setImporting(false);
+      if (importFileRef.current) importFileRef.current.value = "";
+    }
+  };
+
+  const signReceipt = async () => {
+    if (!selected) return;
+    const me = receiptUsers.find((item) => item.staffId === actorId);
+    if (!me) { setError("人員名單內找不到你的職編，無法簽收。"); return; }
+    const gate = canSignReceipt(selected, me, receipts, receiptMethod);
+    if (!gate.ok) { setError(gate.reason); return; }
+    setReceiptSigning(true);
+    setError("");
+    try {
+      const row = buildReceipt(selected, me, receiptMethod);
+      await saveReceipt(row, { id: actorId, name: actorName });
+      setReceipts((current) => [...current, row]);
+      setReceiptMethod("");
+      onAction(`已簽收 ${selected.version}（${receiptMethod}）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "簽收失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setReceiptSigning(false);
+    }
   };
 
   // 適用單位範圍：指定單位的文件，非適用單位且非管理員／幹事者不列出
@@ -291,6 +506,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const openEdit = () => {
     if (!selected || !canEdit) return;
     if (selected.status === "送審中") { setError("送審中不可編輯；退回修改後回到草稿再編輯。"); return; }
+    // 第 3 期：正式文件不可直接編輯（否則繞過修訂送審、舊版快照也對不上），須先按「發起修訂」。
+    if (selected.status === "正式") { setError("正式文件請先按「發起修訂」，修訂須重新送審、核准後才生效（版次自動升小版）。"); return; }
     setDraft(structuredClone(selected));
     setFormOpen(true);
   };
@@ -366,6 +583,44 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const currentGate = selected && currentStep ? canDecideStep(selected, currentStepIndex, actor) : null;
   const professionalDone = selected ? professionalReviewComplete(selected) : false;
 
+  // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄；人×版本）。
+  useEffect(() => {
+    if (!selected || selected.status !== "正式") { setReceiptUsers([]); setReceipts([]); return; }
+    let alive = true;
+    loadRefCollection("users")
+      .then((snap) => {
+        if (!alive) return;
+        setReceiptUsers(snap.docs.map((item) => {
+          const data = item.data() as Record<string, unknown>;
+          return {
+            staffId: item.id,
+            name: typeof data.name === "string" ? data.name : item.id,
+            unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
+          };
+        }));
+      })
+      .catch(() => { if (alive) setReceiptUsers([]); });
+    loadReceiptsForDoc(selected.id, selected.version)
+      .then((rows) => { if (alive) setReceipts(rows); })
+      .catch(() => { if (alive) setReceipts([]); });
+    return () => { alive = false; };
+  }, [selected?.id, selected?.status, selected?.version]);
+
+  // 第 4 期：到期清單（正式文件，每年審閱／3 年修訂即將到期或逾期者）。
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const dueRows = useMemo(
+    () => (settings ? dueReviewDocs(docs, todayISO, settings.review) : []),
+    [docs, settings, todayISO],
+  );
+  const openReviewCases = useMemo(
+    () => reviewCases.filter((item) => item.status !== "已完成"),
+    [reviewCases],
+  );
+  // 第 6 期：簽收進度（人×版本；未簽收只列管，不擋事）。
+  const receiptAudienceList = selected ? receiptAudience(selected, receiptUsers) : [];
+  const receiptStats = receiptProgress(receiptAudienceList, receipts);
+  const myReceipt = receipts.find((item) => item.staffId === actorId);
+
   return (
     <div className="documents-page">
       <PageHeading
@@ -373,7 +628,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
         action={canEdit ? <button className="button button-primary" onClick={openCreate}><Plus size={16} />新增文件</button> : undefined}
       />
       <p className="settings-note">
-        第 2 期審核流程：動態簽核模板（預設附件三段：專業審查 2 位專家＋督導→行政審查 審查員→組長→品管組召集人→副主任）、專業全過才進行政、退回必填原因且不限次數重送、送審者不可自審；審核完成才列正式文件、才能用於審查。定期審閱提醒本期只存設定，不做自動提醒（第 4 期）。
+        第 2 期審核流程：動態簽核模板（預設附件三段：專業審查 2 位專家＋督導→行政審查 審查員→組長→品管組召集人→副主任）、專業全過才進行政、退回必填原因且不限次數重送、送審者不可自審；審核完成才列正式文件、才能用於審查。第 4 期定期修審：每年審閱由系統自動派案、到期與逾期列在下方清單、手動發催繳只記軌跡；提醒管道為系統內清單，不發 LINE、不做即時通知。第 6 期閱讀簽收：正式文件內頁簽收，完成度以「人×版本」追蹤，未簽收只列管、不擋事。
         {!canEdit && " 此帳號僅可查看（建立與編輯限系統管理員／品管組執行幹事）。"}
       </p>
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
@@ -407,7 +662,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
-                    未設定的種類沿用預設模板。T4 提醒本期只存設定佔位（提醒天數／次數、逾期升級對象可設、手動催繳），自動提醒排程是第 4 期。
+                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定（第 4 期已做，預設提醒到期前 30 天 1 次，待定時限後再改）；每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。
                   </p>
                   <div className="capa-form-grid two">
                     <label className="form-field">模板對象
@@ -415,13 +670,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                         {templateKeyOptions.map((key) => <option key={key} value={key}>{key === "預設" ? "預設（全部種類未設定時沿用）" : key}</option>)}
                       </select>
                     </label>
-                    <label className="form-field">提醒天數（到期前幾天，以頓號分隔；佔位預設 30，待 T4 定案）
+                    <label className="form-field">提醒天數（到期前幾天，以頓號分隔；可設定，預設 30）
                       <input className="text-input" value={remindDaysText} onChange={(event) => setRemindDaysText(event.target.value)} placeholder="例如 60、30、7" />
                     </label>
-                    <label className="form-field">提醒次數（佔位預設 1，待 T4 定案）
+                    <label className="form-field">提醒次數（可設定，預設 1）
                       <input type="number" min={1} className="text-input" value={remindTimes} onChange={(event) => setRemindTimes(Number(event.target.value))} />
                     </label>
-                    <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定，待 T4 定案）
+                    <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定；手動發時顯示）
                       <input className="text-input" value={escalateRole} onChange={(event) => setEscalateRole(event.target.value)} placeholder="例如 組長／督導" />
                     </label>
                   </div>
@@ -448,6 +703,100 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               )}
             </section>
           )}
+          {/* 第 4 期：定期修審（每年審閱／3 年修訂） */}
+          <section className="panel">
+            <button type="button" className="button button-ghost button-sm" onClick={() => setReviewOpen((open) => !open)}>
+              {reviewOpen ? "收合定期修審（每年審閱／3 年修訂）" : `展開定期修審（每年審閱／3 年修訂）：到期 ${dueRows.length} 份、進行中審閱案 ${openReviewCases.length} 件`}
+            </button>
+            {reviewOpen && (
+              <>
+                <p className="settings-note">
+                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；3 年修訂到期日＝最近修訂日（無則公告日）＋3 年。
+                  提醒為系統內清單（到期前依設定天數列出），不發 LINE、不做即時通知；逾期催繳手動發、只記軌跡，不自動升級。
+                </p>
+                {dueRows.length === 0 ? (
+                  <p className="muted-text">目前無即將到期或逾期的正式文件。</p>
+                ) : (
+                  <table className="data-table">
+                    <thead><tr><th>編號</th><th>主題</th><th>版次</th><th>每年審閱</th><th>3 年修訂</th><th>負責人</th></tr></thead>
+                    <tbody>
+                      {dueRows.map((row) => {
+                        const dates = reviewDueDates(row.doc);
+                        return (
+                          <tr key={row.doc.id} tabIndex={0} onClick={() => setSelectedId(row.doc.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(row.doc.id); } }}>
+                            <td><b>{row.doc.code || "—"}</b></td>
+                            <td>{row.doc.name || "—"}</td>
+                            <td>{row.doc.version}</td>
+                            <td>{row.annual}{dates.annualDue ? `（${dates.annualDue}${row.annualDays !== null ? `，${row.annualDays < 0 ? `逾期 ${-row.annualDays} 天` : `剩 ${row.annualDays} 天`}` : ""}）` : "（未排定）"}</td>
+                            <td>{row.revision}{dates.revisionDue ? `（${dates.revisionDue}${row.revisionDays !== null ? `，${row.revisionDays < 0 ? `逾期 ${-row.revisionDays} 天` : `剩 ${row.revisionDays} 天`}` : ""}）` : "（未排定）"}</td>
+                            <td>{row.doc.ownerName ? maskName(row.doc.ownerName) : "未指派"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+                <h3>進行中審閱案（{openReviewCases.length} 件）</h3>
+                {openReviewCases.length === 0 ? (
+                  <p className="muted-text">目前無進行中的審閱案。</p>
+                ) : (
+                  <table className="data-table">
+                    <thead><tr><th>編號</th><th>種類</th><th>到期日</th><th>狀態</th><th>派給</th><th>手動催繳</th><th></th></tr></thead>
+                    <tbody>
+                      {openReviewCases.map((item) => (
+                        <tr key={item.id}>
+                          <td><b>{item.code || "—"}</b><small className="capa-cell-sub">{item.name}</small></td>
+                          <td>{item.kind}</td>
+                          <td>{item.dueDate || "—"}</td>
+                          <td><span className={`capa-pill ${item.status === "逾期" ? "red" : "blue"}`}>{item.status}</span></td>
+                          <td>{item.assignedName ? maskName(item.assignedName) : "未指派"}</td>
+                          <td>{item.manualRemindCount > 0 ? `已手動催繳 ${item.manualRemindCount} 次${item.escalatedTo ? `（升級至 ${item.escalatedTo}）` : ""}` : "尚未催繳"}</td>
+                          <td>
+                            {canEdit && (
+                              <span className="approval-actions">
+                                <button type="button" className="button button-outline button-sm" onClick={() => void remindCase(item)} disabled={saving}>手動發催繳</button>
+                                <button type="button" className="button button-secondary button-sm" onClick={() => void completeCase(item)} disabled={saving}>完成</button>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            )}
+          </section>
+
+          {/* 第 5 期：批次匯入（編號沿用院內既有編號；紙本／Word 匯入時登錄資料及版本） */}
+          {canEdit && (
+            <section className="panel">
+              <button type="button" className="button button-ghost button-sm" onClick={() => setImportOpen((open) => !open)}>
+                {importOpen ? "收合批次匯入（紙本／Word）" : "展開批次匯入（紙本／Word）"}
+              </button>
+              {importOpen && (
+                <>
+                  <p className="settings-note">
+                    編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號整列擋下）。
+                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件；匯入成正式文件，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
+                    衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
+                  </p>
+                  <div className="capa-action-bar">
+                    <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
+                    <button type="button" className="button button-primary" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇匯入檔（.xlsx／.csv）"}</button>
+                    <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(event) => void handleImportFiles(event.target.files ?? [])} />
+                  </div>
+                  {importResults.map((result, index) => (
+                    <div key={`${result.fileName}-${index}`}>
+                      <p><b>{result.fileName}：</b>匯入 {result.imported} 份{result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}。</p>
+                      {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
+                    </div>
+                  ))}
+                </>
+              )}
+            </section>
+          )}
+
           <ListPanel title="文件清單" count={sortedRows.length} actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
             {loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
               : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
@@ -502,6 +851,16 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           </div>
           {selected.revisionSummary && <p><b>修訂摘要：</b>{selected.revisionSummary}</p>}
           {selected.attachments.length > 0 && <p><b>附件：</b>{selected.attachments.join("、")}</p>}
+          {selected.revisionOfVersion && <p><b>修訂案：</b>修訂自舊版 {selected.revisionOfVersion}（舊版全文已封存於版本快照，核准後版次自動升小版）。</p>}
+          {selected.revisionDiff.length > 0 && (
+            <section className="panel">
+              <h3>修訂對照（新舊 diff）</h3>
+              <p className="settings-note">與舊版 {selected.revisionOfVersion || "—"} 快照全文比對；審查人以此確認修訂範圍，核准後才生效。</p>
+              {selected.revisionDiff.map((line, index) => (
+                <p key={`${index}-${line.slice(0, 12)}`}>• {line}</p>
+              ))}
+            </section>
+          )}
           <p><b>品管審核表：</b>編號 {selected.code || "—"}、主題 {selected.name || "—"}（系統自動抓取）；確認項目已勾 {REVIEW_CONFIRM_ITEMS.filter((item) => selected.reviewForm.confirmChecked[item]).length}／{REVIEW_CONFIRM_ITEMS.length} 項；簽名方式 {selected.reviewForm.signatureMethod || "未填"}；簽名人 {selected.reviewForm.signedName ? maskName(selected.reviewForm.signedName) : "未填"}；送審時須全數勾選並完成簽名（審核與審查表同時完成）。</p>
           {selected.status === "正式" && <p><b>正式文件：</b>審核已完成，可用於審查。</p>}
           {selected.status === "草稿" && selected.lastReturnReason && <p><b>最近一次退回原因：</b>{selected.lastReturnReason}（已退回 {selected.returnCount} 次，可修改後重送，不限次數）</p>}
@@ -569,6 +928,46 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             )}
           </section>
 
+          {/* 第 6 期：閱讀簽收（人×版本；未簽收只列管，不擋事） */}
+          {selected.status === "正式" && (
+            <section className="panel">
+              <h3>閱讀簽收（{selected.version}）</h3>
+              <p className="settings-note">
+                生效後適用人員簽收，完成度以「人×版本」追蹤（改版後舊版簽收不算新版已簽收）。
+                簽收逾期只列管、不擋審查、不擋使用（T5 未定）；適用範圍：{selected.scope}{selected.scope === "指定單位" && selected.scopeUnitCodes.length > 0 ? `（${selected.scopeUnitCodes.join("、")}）` : ""}。
+              </p>
+              <p><b>簽收進度：</b>{receiptStats.signed}／{receiptStats.total} 人已簽收{receiptStats.total === 0 ? "（適用範圍內尚無人員）" : ""}。</p>
+              {myReceipt ? (
+                <p>你已簽收此版（{myReceipt.method}，{myReceipt.signedAt.slice(0, 10)}），不可重複簽收。</p>
+              ) : (
+                <>
+                  <div className="capa-form-grid two">
+                    <label className="form-field">簽收方式
+                      <select className="text-input" value={receiptMethod} onChange={(event) => setReceiptMethod(event.target.value as DocumentReceipt["method"])}>
+                        <option value="">（請選擇）</option>
+                        <option value="系統簽核">系統簽核（護理職類）</option>
+                        <option value="手機／平板簽名">手機／平板簽名</option>
+                        <option value="輸入記名">輸入記名</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="capa-action-bar">
+                    <button className="button button-primary" onClick={() => void signReceipt()} disabled={receiptSigning || !receiptMethod}>簽收此版</button>
+                  </div>
+                </>
+              )}
+              {receiptStats.pending.length > 0 && (
+                <>
+                  <h3>未簽收清單（列管，不擋事；{receiptStats.pending.length} 人）</h3>
+                  <p><small>{receiptStats.pending.slice(0, 20).map((item) => maskName(item.name)).join("、")}{receiptStats.pending.length > 20 ? ` 等 ${receiptStats.pending.length} 人` : ""}</small></p>
+                </>
+              )}
+              {receipts.length > 0 && (
+                <p><small>已簽收：{receipts.map((item) => `${maskName(item.staffName)}（${item.method}）`).join("、")}</small></p>
+              )}
+            </section>
+          )}
+
           {selected.history.length > 0 && (
             <section className="panel">
               <h3>審核軌跡</h3>
@@ -580,7 +979,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           {selected.status === "廢止" && selected.abolishReason && <p><b>廢止理由：</b>{selected.abolishReason}</p>}
           {canEdit && selected.status !== "廢止" && selected.status !== "送審中" && (
             <div className="capa-action-bar">
-              <button className="button button-secondary" onClick={openEdit}>編輯</button>
+              {selected.status === "正式" ? (
+                <button className="button button-primary" onClick={() => void startRevisionFlow()} disabled={saving}>發起修訂</button>
+              ) : (
+                <button className="button button-secondary" onClick={openEdit}>編輯</button>
+              )}
               <button className="button button-outline" onClick={() => { setAbolishOpen((open) => !open); setAbolishReason(""); }}>廢止</button>
             </div>
           )}
@@ -676,7 +1079,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           </div>
           <p className="settings-note">已勾選 {checkedCount}／{REVIEW_CONFIRM_ITEMS.length} 項。</p>
           <div className="capa-form-grid two">
-            <label className="form-field">簽名方式（待定案，先並列）
+            <label className="form-field">簽名方式（T4-4 定案：三種都可以）
               <select className="text-input" value={draft.reviewForm.signatureMethod} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signatureMethod: event.target.value as GuidelineDoc["reviewForm"]["signatureMethod"] } })}>
                 <option value="">（未填）</option>
                 <option value="系統簽核">系統簽核（護理職類）</option>
@@ -691,7 +1094,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <input type="date" className="text-input" value={draft.reviewForm.signedAt} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signedAt: event.target.value } })} />
             </label>
             <label className="form-field">簽名備註
-              <input className="text-input" value={draft.reviewForm.signatureNote} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signatureNote: event.target.value } })} placeholder="簽名圖檔存放位置等，待 T1 加註定案" />
+              <input className="text-input" value={draft.reviewForm.signatureNote} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signatureNote: event.target.value } })} placeholder="簽名圖檔存放位置等（存檔方式與效力待定）" />
             </label>
           </div>
           <div className="capa-action-bar">

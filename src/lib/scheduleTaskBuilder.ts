@@ -18,7 +18,7 @@ import {
   type IndicatorAssignment,
   type IndicatorSchedule,
 } from "./scheduling";
-import { effectiveThreshold } from "./indicators";
+import { AUDIT_FORM_VERSION, effectiveThreshold } from "./indicators";
 
 /**
  * 依排程展開審查任務。
@@ -38,6 +38,18 @@ export async function buildTasksFromSchedule(
     : {};
   const indicatorVersionAtSchedule =
     typeof indicatorData.version === "string" ? indicatorData.version : "v1.0";
+  // 第 3 期：審查建立時凍結三元組（文件版×指標版×審查表版）。
+  // 審查表版取排程當下主檔的 auditFormVersion；文件版目前無來源（指標
+  // 尚未連結文件），有連結版次欄位時才寫入，否則不寫（執行頁不依賴它）。
+  const auditFormVersionAtSchedule =
+    typeof indicatorData.auditFormVersion === "number"
+      ? indicatorData.auditFormVersion
+      : AUDIT_FORM_VERSION;
+  const documentVersionAtSchedule =
+    typeof indicatorData.documentVersion === "string" &&
+    indicatorData.documentVersion
+      ? indicatorData.documentVersion
+      : undefined;
   const thresholdAtSchedule = effectiveThreshold(indicatorData);
   const reviewMonths = scheduleReviewCalendarMonths(sched);
   const items = assignments?.items ?? [];
@@ -214,6 +226,10 @@ export async function buildTasksFromSchedule(
         scheduleCategory: sched.category,
         schedulePeriod: sched.period,
         indicatorVersionAtSchedule,
+        auditFormVersionAtSchedule,
+        ...(documentVersionAtSchedule
+          ? { documentVersionAtSchedule }
+          : {}),
         thresholdAtSchedule,
         thresholdRuleAtSchedule: ">=",
         scheduleStartYear: quotaInterval?.start.year ?? task.year,

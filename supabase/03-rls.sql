@@ -105,12 +105,14 @@ language sql immutable as $$
   select case
     when c in ('systemParams','configs','uiThemes','roles','roleLevels','permissionTemplates') then 'admin'
     when c in ('units','groups','titles','titleLevels','indicators','guidelineDocs','reviewReviewers',
-               'indicatorYearSchedules','indicatorSchedules','indicatorAssignments') then 'ganshi'
+               'indicatorYearSchedules','indicatorSchedules','indicatorAssignments',
+               'guidelineDocReviews') then 'ganshi'
     when c like 'indicators/%/versions' then 'ganshi'
+    when c like 'guidelineDocs/%/versions' then 'ganshi'
     when c in ('schedules','reviews','capa','reportTemplates') then 'open'
     when c in ('users','reviewSummaries','notifications','auditLogs','reviewTasks','reviewQuotaGroups',
                'reviewRecords','reviewArchives','reviewEditRequests','reviewDrafts','reviewReservations',
-               'unlockRequests') then 'special'
+               'unlockRequests','guidelineDocReceipts') then 'special'
     else 'unknown'
   end
 $$;
@@ -211,6 +213,7 @@ language sql stable as $$
                                      and coalesce(d->>'ownerId', '') = app.staff_id()
       when 'unlockRequests' then coalesce(d->>'requestedBy', '') = app.staff_id()
                                  and coalesce(d->>'status', '') = 'pending'
+      when 'guidelineDocReceipts' then coalesce(d->>'staffId', '') = app.staff_id()
       else false
     end
     else false
@@ -287,6 +290,7 @@ language sql stable as $$
                                or app.task_reviewer(coalesce(o->>'taskId', '')) = app.staff_id()
       when 'reviewReservations' then coalesce(o->>'ownerId', '') = app.staff_id()
           or app.can_read_all_reviews() or app.can_manage_schedule()
+      when 'guidelineDocReceipts' then app.is_admin()
       else false
     end
     else false
