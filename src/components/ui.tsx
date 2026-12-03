@@ -32,6 +32,10 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "指標總覽",
       description: "一列一支指標：管理、排程、審查、結果分析與 CAPA 的整合入口",
     },
+    documents: {
+      title: "文件管理",
+      description: "管理照護標準、護理技術、作業指導書、護理指標與衛教教材的制定、修訂、審閱與廢止",
+    },
     indicators: {
       title: "指標管理",
       description: "管理指標版本、閾值與審核狀態",

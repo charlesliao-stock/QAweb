@@ -4,6 +4,7 @@ import { UNGROUPED_GROUP_ID, type Membership } from "./roleIdentity";
 /** 導覽頁面與功能權限使用同一矩陣；尚未實作的 reviewers 不列入。 */
 export const PAGE_PERMISSION_KEYS = {
   dashboard: "page.dashboard",
+  documents: "page.documents",
   indicators: "page.indicators",
   schedule: "page.schedule",
   audit: "page.audit",
@@ -24,6 +25,7 @@ export const PAGE_PERMISSION_KEYS = {
 
 export const PAGE_PERMISSION_ITEMS = [
   { key: "page.dashboard", label: "總覽儀表板" },
+  { key: "page.documents", label: "文件管理" },
   { key: "page.indicators", label: "指標管理" },
   { key: "page.schedule", label: "品管審查排程" },
   { key: "page.audit", label: "品管審查" },
@@ -60,7 +62,7 @@ export const PERM_LABELS: Record<PermKey, string> = Object.fromEntries(
 /**
  * 權限鍵分組（v1.37.0 權限管理重建）：
  * - 共用 7 鍵：單位職稱、單位角色、群組角色三類都列；
- * - 群組專屬 4 鍵：只有群組角色列；
+ * - 群組專屬 5 鍵：只有群組角色列；
  * - 管理員專屬 4 鍵：永不列出（系統管理員另有 bypass）。
  */
 export const SHARED_PERM_KEYS = [
@@ -74,6 +76,7 @@ export const SHARED_PERM_KEYS = [
 ] as const satisfies readonly PermKey[];
 
 export const GROUP_ONLY_PERM_KEYS = [
+  "page.documents",
   "page.indicators",
   "page.handoff",
   "manageSchedule",

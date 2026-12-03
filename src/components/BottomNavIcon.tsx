@@ -14,6 +14,7 @@ import { useId } from "react";
 export type BottomNavIconKind =
   | "dashboard"
   | "overview"
+  | "documents"
   | "audit"
   | "results"
   | "more"
@@ -28,6 +29,7 @@ export type BottomNavIconKind =
 const PALETTES: Record<BottomNavIconKind, [string, string, string]> = {
   dashboard: ["#5eead4", "#14b8a6", "#0f766e"], // 首頁 teal
   overview: ["#93c5fd", "#3b82f6", "#1e40af"], // 總覽 藍
+  documents: ["#7dd3fc", "#0284c7", "#075985"], // 文件管理 天空藍
   audit: ["#86efac", "#22c55e", "#15803d"], // 審查 綠
   results: ["#fcd34d", "#f59e0b", "#b45309"], // 分析 琥珀
   more: ["#d8b4fe", "#a855f7", "#7e22ce"], // 更多 紫
@@ -114,6 +116,19 @@ export function BottomNavIcon({
                 <rect x="9.5" y={cy - 1.4} width={11 - i * 2} height="2.8" rx="1.4" fill={`url(#${g})`} />
               </g>
             ))}
+          </>
+        )}
+        {kind === "documents" && (
+          <>
+            <path
+              d="M6 3.5h8l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5z"
+              fill={`url(#${g})`}
+            />
+            <path d="M14 3.5V8h4.5" fill={dark} />
+            <Highlight x={7.5} y={5} w={4.5} h={1.6} />
+            <rect x="7.5" y="11" width="9" height="1.9" rx="0.95" fill="#ffffff" opacity="0.9" />
+            <rect x="7.5" y="14.8" width="9" height="1.9" rx="0.95" fill="#ffffff" opacity="0.65" />
+            <rect x="7.5" y="18.6" width="6" height="1.9" rx="0.95" fill="#ffffff" opacity="0.45" />
           </>
         )}
         {kind === "audit" && (

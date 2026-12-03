@@ -48,6 +48,12 @@ const AuditPage = lazy(() =>
 const CapaPage = lazy(() =>
   import("../features/CapaPage").then((m) => ({ default: m.CapaPage })),
 );
+// 第 1 期文件管理骨架：導覽／路由／權限鍵 page.documents；審核流程見第 2 期。
+const DocumentsPage = lazy(() =>
+  import("../features/DocumentsPage").then((m) => ({
+    default: m.DocumentsPage,
+  })),
+);
 const GroupsPage = lazy(() =>
   import("../features/GroupsPage").then((m) => ({ default: m.GroupsPage })),
 );
@@ -111,6 +117,8 @@ const NAV_GROUPS = [
       // 指標管理已整合進總覽（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列「指標管理」入口，頁面本身保留供總覽深連。
       { id: "overview", label: "指標總覽", kind: "overview" as BottomNavIconKind },
+      // 第 1 期文件管理：文件是基礎，指標依文件制定，審查用指標，故列於總覽之後。
+      { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
       { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
@@ -742,7 +750,7 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
   // 從總覽進指標編輯頁的返回：清掉帶入參數、回到指標總覽
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -1048,6 +1056,7 @@ function Shell() {
                     onBackToOverview={backToOverview}
                   />
                 )}
+                {page === "documents" && <DocumentsPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}
@@ -1147,6 +1156,7 @@ function Shell() {
               {[
                 // 「指標管理」已整合進指標總覽，更多選單不再單列入口；
                 // 指標頁本身仍可由總覽深連進入（見 MORE_PAGE_IDS 註解）。
+                { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },
                 { id: "capa", label: "CAPA", kind: "capa" as BottomNavIconKind },
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },

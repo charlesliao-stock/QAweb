@@ -260,6 +260,10 @@
     "scripts/test-v1.88.46-result-import.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.15-documents-approval-phase2.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }
