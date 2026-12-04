@@ -1,0 +1,64 @@
+name: Document review digest
+
+# NQMIS 三項 (b)：定期修審彙整寄信（每日一次，一人一封 Email）。
+# 比照 quota-monitor.yml（Actions 定時 cron＋GCP_SERVICE_ACCOUNT_JSON＋
+# scripts/*.mjs，不需 Blaze／Functions、不改寄信架構）。
+#
+# 寄信憑證現況（未補齊前不可正式寄送）：
+# - 預設只跑 dry-run（列出提醒名單與信件內容、不寄信、不寫回 Firestore）。
+# - 正式寄送須他定案 Gmail API 授權與寄件者信箱，並把 GMAIL_ACCESS_TOKEN
+#   存入 GitHub Secrets；之後才可手動觸發時把 send 設為 true。
+# - 每日 cron 同樣只跑 dry-run，直到憑證定案為止（避免對真人誤寄）。
+#
+# 寄送時刻：每日 07:00 Asia/Taipei（＝前一日 23:00 UTC），時刻本身亦待他確認。
+
+on:
+  schedule:
+    - cron: "0 23 * * *"
+  workflow_dispatch:
+    inputs:
+      send:
+        description: "正式寄信（須 GMAIL_ACCESS_TOKEN；預設 false＝dry-run，只列清單不寄信）"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      date:
+        description: "覆寫「今天」（YYYY-MM-DD，預設 Asia/Taipei 當日）"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doc-review-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: Build reminder list and send digest mail
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22"
+
+      - name: Run document review digest
+        env:
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GMAIL_ACCESS_TOKEN: ${{ secrets.GMAIL_ACCESS_TOKEN }}
+          GCP_PROJECT_ID: nurseboard-492316
+        run: |
+          if [ "${{ inputs.send }}" = "true" ]; then
+            node scripts/doc-review-digest.mjs --send ${{ inputs.date != '' && format('--date {0}', inputs.date) || '' }}
+          else
+            node scripts/doc-review-digest.mjs --dry-run ${{ inputs.date != '' && format('--date {0}', inputs.date) || '' }}
+          fi
