@@ -1073,6 +1073,8 @@ export async function saveReviewCase(
  * - 紙本／Word 批次匯入：匯入檔為 Excel／CSV（Word 內容請先整理進範本表格），
  *   工作表「文件清單」，一列一份文件；匯入成第 1 版（版次欄位有填用填的，
  *   未填預設 v1.0），各項資料及版本於匯入時登錄，版本快照全文一併寫入。
+ *   （2026-12-05 新增 Word 直匯：.docx 一檔一份文件，見 parseGuidelineDocFromWordText，
+ *   Word 內容不再需要先整理進範本表格。）
  * - 匯入的文件是院內既有正式文件：狀態直接記「正式」（不重跑審核流程），
  *   軌跡記「批次匯入」；日後修訂仍須走審核流程。
  * - 衛教影音／電子書檔案本體維持現狀存放：匯入只登錄附件名稱／連結，
@@ -1215,6 +1217,160 @@ export function parseGuidelineDocImportRows(
     });
   }
   return { valid, errors };
+}
+
+/**
+ * Word 內文標記對照（第 5 期 Word 批次匯入，2026-12-05：.docx 一檔一份文件，
+ * 與 Excel／CSV 入口並列；純函式）。
+ * mammoth 抽出的全文是段落＋表格（表格每格各成一段、保留順序），欄位認兩種寫法：
+ * 段落「標記：值」（半形／全形冒號皆認）、表格鍵值對（鍵一行、值在下一行）；
+ * 標記值留空時取下一行非標記行當值（表格「鍵：」＋值在下一格的寫法）。
+ * 下次審閱日不從內文解析（沿用第 4 期定期修審設定由系統算，匯入時留空）；
+ * 附件不從內文解析（衛教檔案本體維持現狀存放）。
+ */
+type WordDocField =
+  | "code"
+  | "name"
+  | "category"
+  | "subCategory"
+  | "ownerUnit"
+  | "ownerName"
+  | "version"
+  | "announceDate"
+  | "lastRevisionDate"
+  | "lastReviewDate"
+  | "scope"
+  | "revisionSummary";
+
+const WORD_DOC_MARKERS: Record<string, WordDocField> = {
+  "編號": "code",
+  "文件編號": "code",
+  "主題": "name",
+  "名稱": "name",
+  "類別": "category",
+  "子類": "subCategory",
+  "擬定單位": "ownerUnit",
+  "文件負責人": "ownerName",
+  "負責人": "ownerName",
+  "版次": "version",
+  "版本": "version",
+  "公告日": "announceDate",
+  "最近修訂日": "lastRevisionDate",
+  "最近審閱日": "lastReviewDate",
+  "適用範圍": "scope",
+  "修訂摘要": "revisionSummary",
+};
+
+/**
+ * Word 全文轉匯入列（純函式）：先依上表抽欄位，再走同一套
+ * parseGuidelineDocImportRows 驗證（編號必填且唯一永不重用、主題必填、
+ * 類別五類、子類合乎類別、版次 vX.Y；版次未填預設 v1.0、類別未填預設
+ * 照護標準、適用範圍未填預設全院）。
+ * 主題備援：第一個非標記行（第一個標題行）→ 檔名（去副檔名）；
+ * 編號無備援，找不到＝該檔失敗。
+ */
+export function parseGuidelineDocFromWordText(
+  text: string,
+  fileName: string,
+  existingCodes: Set<string>,
+): { row: GuidelineDocImportRow | null; error: string } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const values: Partial<Record<WordDocField, string>> = {};
+  const consumed = new Set<number>();
+  const markerKeyOf = (line: string): WordDocField | undefined => {
+    const match = line.match(/^([^:：]+?)\s*[:：]/);
+    return match ? WORD_DOC_MARKERS[match[1].trim()] : undefined;
+  };
+  const isBareKeyLine = (line: string): boolean => line in WORD_DOC_MARKERS;
+  // 下一個可當值的行（非標記行、非鍵行、未被取用）
+  const nextValueIndex = (from: number): number => {
+    for (let j = from + 1; j < lines.length; j++) {
+      if (consumed.has(j)) continue;
+      if (markerKeyOf(lines[j]) !== undefined || isBareKeyLine(lines[j])) continue;
+      return j;
+    }
+    return -1;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (consumed.has(i)) continue;
+    const line = lines[i];
+    if (isBareKeyLine(line)) {
+      const field = WORD_DOC_MARKERS[line];
+      const valueIndex = nextValueIndex(i);
+      if (valueIndex >= 0) {
+        if (!(field in values)) values[field] = lines[valueIndex];
+        consumed.add(valueIndex);
+      }
+      consumed.add(i);
+      continue;
+    }
+    const match = line.match(/^([^:：]+?)\s*[:：]\s*(.*)$/);
+    if (!match) continue;
+    const field = WORD_DOC_MARKERS[match[1].trim()];
+    if (!field) continue;
+    let value = match[2].trim();
+    if (!value) {
+      const valueIndex = nextValueIndex(i);
+      if (valueIndex >= 0) {
+        value = lines[valueIndex];
+        consumed.add(valueIndex);
+      }
+    }
+    if (value && !(field in values)) values[field] = value;
+    consumed.add(i);
+  }
+  // 主題備援：第一個未被取用的非標記行（第一個標題行）→ 檔名（去副檔名）
+  if (!values.name) {
+    const titleIndex = lines.findIndex(
+      (line, index) =>
+        !consumed.has(index) && markerKeyOf(line) === undefined && !isBareKeyLine(line),
+    );
+    values.name =
+      titleIndex >= 0 ? lines[titleIndex] : fileName.replace(/\.[^.]+$/, "").trim();
+  }
+  const row: string[] = [...DOCUMENT_IMPORT_HEADERS].map((header) => {
+    switch (header) {
+      case "編號":
+        return values.code ?? "";
+      case "主題":
+        return values.name ?? "";
+      case "類別":
+        return values.category ?? "";
+      case "子類":
+        return values.subCategory ?? "";
+      case "擬定單位":
+        return values.ownerUnit ?? "";
+      case "文件負責人":
+        return values.ownerName ?? "";
+      case "版次":
+        return values.version ?? "";
+      case "公告日":
+        return values.announceDate ?? "";
+      case "最近修訂日":
+        return values.lastRevisionDate ?? "";
+      case "最近審閱日":
+        return values.lastReviewDate ?? "";
+      case "下次審閱日":
+        return "";
+      case "適用範圍":
+        return values.scope ?? "";
+      case "附件":
+        return "";
+      case "修訂摘要":
+        return values.revisionSummary ?? "";
+      default:
+        return "";
+    }
+  });
+  const { valid, errors } = parseGuidelineDocImportRows(
+    [[...DOCUMENT_IMPORT_HEADERS], row],
+    existingCodes,
+  );
+  if (valid.length > 0) return { row: valid[0], error: "" };
+  return { row: null, error: errors[0] ?? "Word 內容解析失敗。" };
 }
 
 /** 匯入列轉文件（純函式）：狀態直接記「正式」，軌跡記批次匯入；版次即登錄的版本。 */

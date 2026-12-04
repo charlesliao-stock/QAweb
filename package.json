@@ -1,7 +1,7 @@
 {
   "name": "nursing-quality-demo",
   "private": true,
-  "version": "1.89.18",
+  "version": "1.89.19",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
@@ -19,6 +19,7 @@
     "@zxing/browser": "^0.2.1",
     "firebase": "^11.1.0",
     "lucide-react": "^0.468.0",
+    "mammoth": "^1.13.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

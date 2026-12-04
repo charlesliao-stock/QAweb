@@ -273,6 +273,10 @@
       "suite": "static",
       "expect": "pass"
     },
+    "scripts/test-v1.89.18-doc-batch-word-import.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
     "scripts/test-v1.25-nqmis-3items.mjs": {
       "suite": "bundle",
       "expect": "pass"

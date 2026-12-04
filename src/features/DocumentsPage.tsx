@@ -36,6 +36,7 @@ import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import { loadRefCollection } from "../lib/refLoad";
 import { downloadTemplate, readWorkbookFile } from "../lib/sheetFile";
+import { extractDocxText } from "../lib/docxFile";
 import { maskName } from "../lib/mask";
 import { toErrorMessage } from "../lib/errors";
 import {
@@ -49,6 +50,7 @@ import {
   approvalChecklistProgress,
   assignApprovalStepAssignee,
   autoAssignReviewCases,
+  buildImportedGuidelineDoc,
   buildReceipt,
   canDecideStep,
   canSignReceipt,
@@ -71,6 +73,7 @@ import {
   manualRemindReviewCase,
   newGuidelineDocId,
   normalizeGuidelineDoc,
+  parseGuidelineDocFromWordText,
   professionalReviewComplete,
   receiptAudience,
   receiptProgress,
@@ -152,8 +155,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[] }[]>([]);
+  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; code?: string; version?: string }[]>([]);
   const importFileRef = useRef<HTMLInputElement>(null);
+  const importWordFileRef = useRef<HTMLInputElement>(null);
   // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄）
   const [receiptUsers, setReceiptUsers] = useState<{ staffId: string; name: string; unitCode: string }[]>([]);
   const [receipts, setReceipts] = useState<DocumentReceipt[]>([]);
@@ -451,6 +455,50 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     } finally {
       setImporting(false);
       if (importFileRef.current) importFileRef.current.value = "";
+    }
+  };
+
+  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；只擋錯誤的檔，通過的照常匯入成正式文件第 1 版＋版本快照）。
+  // 不支援 .doc（舊版二進位格式）、PDF、圖片掃描檔——選到時逐檔擋下並列原因，不擋其他正確檔案。
+  const handleImportWordFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0 || !canEdit) return;
+    setImporting(true);
+    setError("");
+    try {
+      const results: { fileName: string; imported: number; errors: string[]; code?: string; version?: string }[] = [];
+      const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
+      for (const file of list) {
+        if (!/\.docx$/i.test(file.name)) {
+          const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "（無副檔名）";
+          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`] });
+          continue;
+        }
+        try {
+          const text = await extractDocxText(file);
+          const { row, error } = parseGuidelineDocFromWordText(text, file.name, seen);
+          if (!row) {
+            results.push({ fileName: file.name, imported: 0, errors: [error] });
+            continue;
+          }
+          const doc = buildImportedGuidelineDoc(row, { id: actorId, name: actorName });
+          await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
+          await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
+          seen.add(row.code);
+          results.push({ fileName: file.name, imported: 1, errors: [], code: row.code, version: row.version });
+        } catch (cause) {
+          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")] });
+        }
+      }
+      setImportResults(results);
+      await reload();
+      const succeeded = results.filter((item) => item.imported > 0).length;
+      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded} 件（正式文件，版次於匯入時登錄）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "Word 批次匯入失敗，請確認檔案格式（.docx，一檔一份文件）。"));
+    } finally {
+      setImporting(false);
+      if (importWordFileRef.current) importWordFileRef.current.value = "";
     }
   };
 
@@ -792,17 +840,20 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號整列擋下）。
-                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件；匯入成正式文件，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
+                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／主題：／類別：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
+                    匯入成正式文件，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
                     衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
                   </p>
                   <div className="capa-action-bar">
                     <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
                     <button type="button" className="button button-primary" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇匯入檔（.xlsx／.csv）"}</button>
-                    <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(event) => void handleImportFiles(event.target.files ?? [])} />
+                    <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(event) => void handleImportFiles(event.target.files ?? [])} />
+                    <button type="button" className="button button-primary" onClick={() => importWordFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇 Word 檔（.docx，可多選）"}</button>
+                    <input ref={importWordFileRef} type="file" accept=".docx" multiple hidden onChange={(event) => void handleImportWordFiles(event.target.files ?? [])} />
                   </div>
                   {importResults.map((result, index) => (
                     <div key={`${result.fileName}-${index}`}>
-                      <p><b>{result.fileName}：</b>匯入 {result.imported} 份{result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}。</p>
+                      <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `匯入 ${result.imported} 份${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}。`}</p>
                       {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
                     </div>
                   ))}
