@@ -62,7 +62,7 @@ import { isDemoMode } from "../lib/demoMode";
 import { useAuth } from "../lib/auth";
 import { applyTheme } from "../lib/uiPrefs";
 import { staffLabel } from "../lib/mask";
-import { filterAuditRows, type AuditActionFilter } from "../lib/audit";
+import { filterAuditRows, filterPersonalDataQueryRows, type AuditActionFilter } from "../lib/audit";
 import {
   DEFAULT_SYSTEM_PARAMS,
   SYSTEM_PARAM_LABELS,
@@ -1495,6 +1495,277 @@ function AuditLogSection({ canManageRoles }: { canManageRoles: boolean }) {
 }
 
 /**
+ * NQMIS 三項 (c)：個人資料查詢紀錄（唯讀列表；查詢限系統管理員，見 firestore.rules）。
+ * 來源集合 personalDataQueryLogs（與 auditLogs 分開，讀取不混入寫入軌跡）。
+ * 欄位即原型治理頁七欄：時間、查詢人、對象、用途、來源 IP、授權編號、狀態。
+ * 授權編號流程未定案，現行授權編號為空、狀態記「未授權查閱」。
+ */
+interface PersonalDataQueryRow {
+  id: string;
+  timeText: string;
+  dateKey: string;
+  ts: number;
+  actorLabel: string;
+  targetLabel: string;
+  purpose: string;
+  ip: string;
+  authCode: string;
+  status: string;
+  source: string;
+}
+
+function PersonalDataQueryLogSection() {
+  const [rows, setRows] = useState<PersonalDataQueryRow[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [keywordDraft, setKeywordDraft] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const cursorRef = useRef<any>(null);
+
+  const toRow = (d: { id: string; data: () => Record<string, unknown> }): PersonalDataQueryRow => {
+    const data = d.data();
+    const queriedAt = (data.queriedAt as { toDate?: () => Date } | undefined)?.toDate?.();
+    const y = queriedAt ? queriedAt.getFullYear() : 0;
+    const m = queriedAt ? pad2(queriedAt.getMonth() + 1) : "00";
+    const day = queriedAt ? pad2(queriedAt.getDate()) : "00";
+    const actor = typeof data.actor === "string" ? data.actor : "";
+    const actorName = typeof data.actorName === "string" ? data.actorName : "";
+    const target = typeof data.targetStaffId === "string" ? data.targetStaffId : "";
+    const targetName = typeof data.targetName === "string" ? data.targetName : "";
+    return {
+      id: `pdq:${d.id}`,
+      timeText: queriedAt ? fmtDateTime(queriedAt) : "—",
+      dateKey: `${y}-${m}-${day}`,
+      ts: queriedAt ? queriedAt.getTime() : 0,
+      actorLabel: staffLabel(actor, actorName),
+      targetLabel: staffLabel(target, targetName),
+      purpose: typeof data.purpose === "string" ? data.purpose : "",
+      ip: typeof data.ip === "string" ? data.ip : "",
+      authCode: typeof data.authCode === "string" ? data.authCode : "",
+      status: typeof data.status === "string" ? data.status : "",
+      source: typeof data.source === "string" ? data.source : "",
+    };
+  };
+
+  const loadPage = useCallback(async () => {
+    const q = cursorRef.current
+      ? rawQuery(
+          rawCollection(getFirebaseDb(), "personalDataQueryLogs"),
+          rawOrderBy("queriedAt", "desc"),
+          rawStartAfter(cursorRef.current),
+          rawLimit(AUDIT_PAGE_SIZE),
+        )
+      : rawQuery(
+          rawCollection(getFirebaseDb(), "personalDataQueryLogs"),
+          rawOrderBy("queriedAt", "desc"),
+          rawLimit(AUDIT_PAGE_SIZE),
+        );
+    const snap = await rawGetDocs(q);
+    cursorRef.current = snap.docs[snap.docs.length - 1] ?? null;
+    setHasMore(snap.docs.length === AUDIT_PAGE_SIZE);
+    return snap.docs.map(toRow).sort((a, b) => b.ts - a.ts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!open || rows !== null) return;
+    let cancelled = false;
+    loadPage()
+      .then((pageRows) => {
+        if (!cancelled) setRows(pageRows);
+      })
+      .catch(() => {
+        if (!cancelled) setRows([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, rows, loadPage]);
+
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    loadPage()
+      .then((pageRows) => {
+        setRows((prev) => (prev ? [...prev, ...pageRows].sort((a, b) => b.ts - a.ts) : pageRows));
+      })
+      .catch(() => {
+        /* 載入更多失敗不清空已顯示的紀錄 */
+      })
+      .finally(() => setLoadingMore(false));
+  };
+
+  const refresh = () => {
+    cursorRef.current = null;
+    setHasMore(false);
+    setRows(null);
+  };
+
+  const filtered = useMemo(
+    () => (rows ? filterPersonalDataQueryRows(rows, keyword, dateFilter) : []),
+    [rows, keyword, dateFilter],
+  );
+
+  const {
+    sortedRows: sortedLogs,
+    sort: logSort,
+    toggleSort: toggleLogSort,
+  } = useTableSort<PersonalDataQueryRow, "time" | "actor" | "target" | "purpose" | "ip" | "authCode" | "status">(
+    filtered,
+    {
+      time: (r) => r.dateKey,
+      actor: (r) => r.actorLabel,
+      target: (r) => r.targetLabel,
+      purpose: (r) => r.purpose,
+      ip: (r) => r.ip,
+      authCode: (r) => r.authCode,
+      status: (r) => r.status,
+    },
+  );
+
+  const toggleButton = (
+    <button
+      className="text-button"
+      onClick={() => setOpen((o) => !o)}
+      aria-expanded={open}
+    >
+      {open ? "收合" : "展開"}{" "}
+      <ChevronRight
+        size={14}
+        style={{
+          transform: open ? "rotate(90deg)" : undefined,
+          verticalAlign: "-2px",
+        }}
+      />
+    </button>
+  );
+
+  if (!open || rows === null) {
+    return (
+      <section className="panel data-panel">
+        <div className="panel-inset">
+          <SectionTitle
+            title="個人資料查詢紀錄"
+            note="每頁 50 筆，可載入更多；只記個人資料查詢（結果下鑽到個人），僅系統管理員可查閱"
+            action={toggleButton}
+          />
+        </div>
+        <div className="panel-inset">
+          <p className="settings-note">
+            {!open
+              ? "平時隱藏，需要時點右上「展開」查看，可關鍵字搜尋與日期篩選。授權編號流程未定案，現行授權編號為空、狀態記「未授權查閱」；讀取紀錄與寫入稽核軌跡（auditLogs）分開存放。"
+              : "讀取中…"}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      <FilterPanel
+        actions={
+          (keyword.trim() || dateFilter) && (
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => {
+                setKeyword("");
+                setKeywordDraft("");
+                setDateFilter("");
+              }}
+            >
+              清除篩選
+            </button>
+          )
+        }
+      >
+        <FilterSearchField
+          label="關鍵字搜尋"
+          placeholder="查詢人／對象／用途／授權編號／狀態"
+          value={keywordDraft}
+          onChange={setKeywordDraft}
+          onSearch={() => setKeyword(keywordDraft)}
+        />
+        <div className="form-field">
+          <label className="field-label">日期篩選</label>
+          <input
+            className="text-input"
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+          />
+        </div>
+      </FilterPanel>
+      <ListPanel
+        title="個人資料查詢紀錄"
+        count={filtered.length}
+        actions={
+          <>
+            <button type="button" className="text-button" onClick={refresh}>
+              重新整理
+            </button>{" "}
+            {toggleButton}
+          </>
+        }
+      >
+        {filtered.length === 0 ? (
+          <EmptyState
+            title={rows.length === 0 ? "尚無查詢紀錄" : "沒有符合的紀錄"}
+            description={
+              rows.length === 0
+                ? "結果下鑽到個人時，系統會自動寫入一筆查詢紀錄。"
+                : "請調整關鍵字或日期條件。"
+            }
+          />
+        ) : (
+          <table className="permission-table">
+            <thead>
+              <tr>
+                <SortableTh label="時間" sortKey="time" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="查詢人" sortKey="actor" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="對象" sortKey="target" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="用途" sortKey="purpose" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="來源 IP" sortKey="ip" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="授權編號" sortKey="authCode" sort={logSort} onSort={toggleLogSort} />
+                <SortableTh label="狀態" sortKey="status" sort={logSort} onSort={toggleLogSort} />
+              </tr>
+            </thead>
+            <tbody>
+              {sortedLogs.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.timeText}</td>
+                  <td>{r.actorLabel}</td>
+                  <td>{r.targetLabel}</td>
+                  <td>{r.purpose || "—"}{r.source ? <small className="capa-cell-sub">{r.source}</small> : null}</td>
+                  <td>{r.ip || "—"}</td>
+                  <td>{r.authCode || "—"}</td>
+                  <td>{r.status || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {hasMore && (
+          <div style={{ marginTop: 12, textAlign: "center" }}>
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={loadMore}
+              disabled={loadingMore}
+            >
+              {loadingMore ? "載入中…" : "載入更多（再 50 筆）"}
+            </button>
+          </div>
+        )}
+      </ListPanel>
+    </>
+  );
+}
+
+/**
  * 流量控管設定區（v1.41.0，僅系統管理員可見、可改）：
  * 提醒門檻 %、關站門檻 %、監測開關、LINE 提醒開關，存於
  * configs/quotaSettings；目前維護狀態讀自 configs/system_status，
@@ -1834,7 +2105,7 @@ function QuotaUsageBars({
   );
 }
 
-type AdminTab = "parameters" | "cleanup" | "quota" | "themes" | "audit" | "capa" | "audit-policy" | "announcements" | "mail-log";
+type AdminTab = "parameters" | "cleanup" | "quota" | "themes" | "audit" | "personal-query-log" | "capa" | "audit-policy" | "announcements" | "mail-log";
 
 export function AdminPage({
   onAction,
@@ -1851,6 +2122,7 @@ export function AdminPage({
     ...(isAdmin ? [{ id: "announcements" as const, label: "公告管理", icon: Megaphone }] : []),
     ...(canManageRoles ? [{ id: "quota" as const, label: "流量控管", icon: Gauge }, { id: "themes" as const, label: "主題模板", icon: Eye }] : []),
     { id: "audit", label: "稽核軌跡", icon: ShieldCheck },
+    ...(isAdmin ? [{ id: "personal-query-log" as const, label: "個人資料查詢紀錄", icon: ShieldCheck }] : []),
     ...(isAdmin ? [{ id: "capa" as const, label: "CAPA 管理", icon: ClipboardCheck }, { id: "cleanup" as const, label: "資料清理", icon: Trash2 }, { id: "mail-log" as const, label: "寄信記錄", icon: Mail }] : []),
     { id: "audit-policy", label: "稽核政策", icon: Check },
   ];
@@ -1899,6 +2171,7 @@ export function AdminPage({
         {activeTab === "quota" && canManageRoles && <QuotaControlSection onAction={onAction} />}
         {activeTab === "themes" && canManageRoles && <TemplateManagementSection onAction={onAction} onThemeChanged={() => setThemeTick((t) => t + 1)} />}
         {activeTab === "audit" && <AuditLogSection canManageRoles={canManageRoles} />}
+        {activeTab === "personal-query-log" && isAdmin && <PersonalDataQueryLogSection />}
         {activeTab === "cleanup" && isAdmin && <AdminCleanupSection onAction={onAction} />}
         {activeTab === "mail-log" && isAdmin && <MailLogSection onAction={onAction} />}
         {activeTab === "capa" && isAdmin && <CapaPage onAction={onAction} managementOnly />}

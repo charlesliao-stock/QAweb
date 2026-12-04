@@ -95,6 +95,94 @@ export interface LoginFailureAttempt {
   userAgent?: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* NQMIS 三項 (c)：個人資料查詢留痕（讀取稽核）                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 個人資料查詢紀錄（新集合 personalDataQueryLogs，與 auditLogs 分開，
+ * 避免讀取紀錄污染寫入軌跡與保留政策）。
+ * 欄位即原型治理頁七欄：時間、查詢人、對象、用途、來源 IP、授權編號、狀態。
+ * - 授權編號機制未定案：authCode 現行一律空字串，status 記「未授權查閱」；
+ *   授權申請／核准／效期流程定案後再由該流程填入，不在此自創授權流程。
+ * - 寫入點只限個人資料查詢（結果下鑽到個人；現行站無獨立個人檔案頁），
+ *   不做全站無差別讀取紀錄；不記密碼／token。
+ * - 寫入走 raw Firestore（比照 logLoginFailureAttempt），不走雙寫層
+ *   （Supabase 尚無此表）；寫入失敗靜默忽略，不擋主流程。
+ */
+export const PERSONAL_DATA_QUERY_LOGS_COLLECTION = "personalDataQueryLogs";
+
+/** 查詢狀態：授權編號未定案前，有編號記已授權、無編號記未授權查閱。 */
+export type PersonalDataQueryStatus = "已授權" | "未授權查閱" | "授權逾期";
+
+export interface PersonalDataQueryEntry {
+  /** 查詢人職編（已驗證） */
+  actor: string;
+  /** 查詢人姓名快照 */
+  actorName?: string;
+  /** 查詢對象職編 */
+  targetStaffId: string;
+  /** 查詢對象姓名快照 */
+  targetName?: string;
+  /** 用途（必填，例如「結果下鑽（個人審查結果）」） */
+  purpose: string;
+  /** 客戶端出口 IP（完整存；取不到記 ""） */
+  ip?: string;
+  /** 授權編號（未定案，現行空字串） */
+  authCode?: string;
+  /** 狀態（未傳時由有無授權編號推導） */
+  status?: PersonalDataQueryStatus;
+  /** 來源頁面（例如「結果下鑽」） */
+  source?: string;
+}
+
+export function logPersonalDataQuery(entry: PersonalDataQueryEntry): void {
+  if (!entry.actor || !entry.targetStaffId || !entry.purpose.trim()) return;
+  const authCode = (entry.authCode ?? "").slice(0, 40);
+  try {
+    void addDoc(rawCollection(getFirebaseDb(), PERSONAL_DATA_QUERY_LOGS_COLLECTION), {
+      actor: entry.actor.slice(0, 32),
+      actorName: (entry.actorName ?? "").slice(0, 50),
+      targetStaffId: entry.targetStaffId.slice(0, 32),
+      targetName: (entry.targetName ?? "").slice(0, 50),
+      purpose: entry.purpose.slice(0, 100),
+      ip: (entry.ip ?? "").slice(0, 45),
+      authCode,
+      status: entry.status ?? (authCode ? "已授權" : "未授權查閱"),
+      source: (entry.source ?? "").slice(0, 40),
+      queriedAt: rawServerTimestamp(),
+    }).catch(() => undefined);
+  } catch {
+    /* 記錄失敗不影響查詢主流程 */
+  }
+}
+
+export interface PersonalDataQueryFilterRow {
+  actorLabel: string;
+  targetLabel: string;
+  purpose: string;
+  authCode: string;
+  status: string;
+  /** YYYY-MM-DD（本地日期） */
+  dateKey: string;
+}
+
+/** 個人資料查詢紀錄篩選（純函式）：關鍵字比對查詢人／對象／用途／授權編號／狀態＋日期相等。 */
+export function filterPersonalDataQueryRows<T extends PersonalDataQueryFilterRow>(
+  rows: T[],
+  keyword: string,
+  dateFilter: string,
+): T[] {
+  const kw = keyword.trim().toLowerCase();
+  return rows.filter((r) => {
+    if (dateFilter && r.dateKey !== dateFilter) return false;
+    if (!kw) return true;
+    return [r.actorLabel, r.targetLabel, r.purpose, r.authCode, r.status].some((f) =>
+      f.toLowerCase().includes(kw),
+    );
+  });
+}
+
 /**
  * 登入失敗寫入 authLoginAttempts（raw Firestore，只寫 Firebase，不進 Supabase）。
  * 未登入／已登出狀態皆可寫（rules 只驗欄位形狀）；寫入失敗靜默忽略，不擋登入流程。

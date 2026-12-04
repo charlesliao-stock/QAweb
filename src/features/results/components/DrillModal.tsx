@@ -2,8 +2,12 @@ import type { DrillState, IndicatorOpt, CellValue } from "../model/types";
 import { type SummaryCell as ArchiveCell, passRateFromCells, unitPassRateFromCells } from "../../../lib/reviewSummary";
 import { type RecordIndex, recordsForIndex } from "../../../lib/resultsMatrix";
 import type { RowSpan } from "../../../lib/analysisSpans";
-import { useCallback, useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { visibleDrillMonths, drillPersonRows } from "../../../lib/drillMonths";
+import { useAuth } from "../../../lib/auth";
+import { getClientIp } from "../../../lib/clientIp";
+import { logPersonalDataQuery } from "../../../lib/audit";
+import { isDemoMode } from "../../../lib/demoMode";
 import { staffLabel } from "../../../lib/mask";
 import type { CapaCase, CapaSettings } from "../../capa/model";
 import { loadCapaCasesByIndicator, loadCapaSettings } from "../../capa/store";
@@ -261,6 +265,40 @@ export function DrillModal({
     const recs = frec(recordsForIndex(recordIndex, drill.indicatorId, col.months, drill.scopeUnitId));
     return drillPersonRows(recs);
   }, [monthly, drill.mode, recordIndex, drill.indicatorId, drill.scopeUnitId, col.months]);
+
+  /**
+   * NQMIS 三項 (c)：個人資料查詢留痕——結果下鑽到「個人」時寫入一筆
+   * personalDataQueryLogs（查詢人／對象／用途／IP／授權編號／狀態）。
+   * 只記「看到特定人員審查結果」這一步，不記單位層級下鑽、不記全站讀取；
+   * 寫入失敗不擋畫面；同一人同一月在同一視窗內只記一次。
+   * 授權編號流程未定案，現行 authCode 為空、狀態記「未授權查閱」。
+   */
+  const { user } = useAuth();
+  const loggedPersonKeysRef = useRef(new Set<string>());
+  useEffect(() => {
+    const empNo = drill.l2PersonEmpNo;
+    if (!empNo || drill.mode !== "person") return;
+    const month = drill.l2Months?.[0];
+    const key = `${drill.indicatorId}|${empNo}|${month ? `${month.year}-${month.month}` : ""}`;
+    if (loggedPersonKeysRef.current.has(key)) return;
+    loggedPersonKeysRef.current.add(key);
+    if (isDemoMode()) return;
+    const actorId = user?.staffId ?? "";
+    if (!actorId) return;
+    const target = personRows.find((row) => row.empNo === empNo);
+    void getClientIp().then((ip) => {
+      logPersonalDataQuery({
+        actor: actorId,
+        actorName: user?.name ?? "",
+        targetStaffId: empNo,
+        targetName: target?.name ?? "",
+        purpose: "結果下鑽（個人審查結果）",
+        ip,
+        authCode: "",
+        source: "結果下鑽",
+      });
+    });
+  }, [drill.l2PersonEmpNo, drill.mode, drill.indicatorId, drill.l2Months, personRows, user]);
   /**
    * 逐月格：口徑與組別分析矩陣 cellValue 一致——單位模式為該單位該月
    * 是否達閾值（unitPassRate，單一單位＝100%／0%）；人次模式為該單位／

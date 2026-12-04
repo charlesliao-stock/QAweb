@@ -10,8 +10,11 @@
  *   自審阻擋、審核完成才列正式文件。
  * - 第 4 期（2026-12-04，T4 定案）：定期修審——每年審閱系統自動派案、
  *   到期／逾期清單、手動發催繳（只記軌跡）；提醒天數／次數與逾期升級
- *   對象可設定，預設提醒到期前 30 天 1 次（佔位，待設定頁定時限）。
- * - 第 5 期（2026-12-04，T12 定案 A）：編號沿用院內既有編號、紙本／Word
+ *   對象可設定，預設提醒到期前 30 天 1 次。
+ *   NQMIS 三項（2026-12-05）：年度審閱間隔（預設 12 個月）與修訂間隔
+ *   （預設 36 個月）亦改為可設定，存同一 review 設定；每年審閱到期日
+ *   仍讀匯入／人工填的 nextReviewDate（是否改以 lastReviewDate＋月數重算
+ *   未定案，不擅自改），修訂到期日改為（最近修訂日或公告日）＋修訂間隔月數。
  *   批次匯入（匯入時登錄資料及版本，版本快照全文一併寫入）。
  * - 第 6 期（2026-12-04，T5 未定，先做「只列管、不擋」）：閱讀簽收，
  *   完成度以「人×版本」追蹤。
@@ -204,20 +207,24 @@ export function buildApprovalSteps(
 }
 
 /**
- * T4「可設定」佔位（第 2 期只存設定，不做自動提醒排程，那是第 4 期）：
+ * T4「可設定」（第 2 期只存設定，不做自動提醒排程，那是第 4 期）：
  * 提醒天數／次數、逾期升級對象可設；手動發催繳按鈕另見頁面。
- * 預設值未定案（T4 只定「可設定」，未定時限與頻率）：提醒到期前 30 天、
- * 提醒 1 次、逾期升級對象未填，皆為佔位，待 T4 定案後改。
+ * NQMIS 三項（2026-12-05）：年度審閱間隔與修訂間隔亦可設，
+ * 預設 12 個月／36 個月、到期前 30 天提醒 1 次（已定案，非佔位）。
  */
 export interface DocumentReviewSettings {
-  /** 到期前幾天提醒（可多段，例 [60, 30, 7]；佔位預設 [30]）。 */
+  /** 到期前幾天提醒（可多段，例 [60, 30, 7]；預設 [30]）。 */
   remindDaysBefore: number[];
-  /** 提醒次數（佔位預設 1）。 */
+  /** 提醒次數（預設 1）。 */
   remindTimes: number;
-  /** 逾期催繳升級對象（角色名，例「組長／督導」；佔位預設空＝未設定）。 */
+  /** 逾期催繳升級對象（角色名，例「組長／督導」；預設空＝未設定）。 */
   overdueEscalateRole: string;
-  /** 是否開放手動發催繳（佔位預設開啟）。 */
+  /** 是否開放手動發催繳（預設開啟）。 */
   manualRemindEnabled: boolean;
+  /** 年度審閱間隔月數（可設定，預設 12；到期日計算方式未定案，現行仍讀 nextReviewDate）。 */
+  annualReviewMonths: number;
+  /** 修訂間隔月數（可設定，預設 36；修訂到期＝最近修訂日或公告日＋此月數）。 */
+  revisionIntervalMonths: number;
 }
 
 export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
@@ -225,6 +232,8 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
   remindTimes: 1,
   overdueEscalateRole: "",
   manualRemindEnabled: true,
+  annualReviewMonths: 12,
+  revisionIntervalMonths: 36,
 };
 
 /** 審核設定（模板＋T4 佔位），存 systemParams/documentApprovalSettings。 */
@@ -275,6 +284,10 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
           .map((item) => Number(item))
           .filter((item) => Number.isFinite(item) && item > 0)
       : [];
+    const positiveMonths = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+    };
     base.review = {
       remindDaysBefore: days.length > 0 ? days : [30],
       remindTimes:
@@ -284,6 +297,8 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
       overdueEscalateRole:
         typeof review.overdueEscalateRole === "string" ? review.overdueEscalateRole : "",
       manualRemindEnabled: review.manualRemindEnabled !== false,
+      annualReviewMonths: positiveMonths(review.annualReviewMonths, 12),
+      revisionIntervalMonths: positiveMonths(review.revisionIntervalMonths, 36),
     };
   }
   return base;
@@ -310,7 +325,7 @@ export async function saveApprovalSettings(
     action: "更新文件審核模板與定期審閱設定",
     targetType: "documentApprovalSettings",
     targetId: DOCUMENT_APPROVAL_SETTINGS_DOC,
-    detail: "簽核模板（關卡開關／順序）與 T4 提醒設定佔位",
+    detail: "簽核模板（關卡開關／順序）與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
   });
 }
 
@@ -340,6 +355,48 @@ export function currentApprovalStepIndex(item: GuidelineDoc): number {
 export function professionalReviewComplete(item: GuidelineDoc): boolean {
   const professional = item.approvalSteps.filter((step) => step.phase === "專業審查");
   return professional.length > 0 && professional.every((step) => step.decision === "核准");
+}
+
+/**
+ * NQMIS 三項 (a)：文件申請 checklist 進度（純函式，由現有欄位算出，不新增集合）。
+ * 審查順序（原型設計）：提出申請 → 文件管理員立案 → 兩位專業審查者 →
+ * 督導／行政審查 → 核准簽核 → KM 公告。
+ * 現行對照：立案與 KM 公告尚無獨立關卡（未定案，不擅自加關卡改流程），
+ * 故進度以「已核准關卡數／總關卡數」計，KM 公告另以 announceDate 是否已填
+ * 單獨呈現（announced）；公告日未填時不算完成。submitForReview() 的
+ * 8 項審查表阻擋條件不動，原型前四項是否併入亦未定案、不併入。
+ */
+export const DOCUMENT_REVIEW_ORDER = [
+  "提出申請",
+  "文件管理員立案",
+  "兩位專業審查者",
+  "督導／行政審查",
+  "核准簽核",
+  "KM 公告",
+] as const;
+
+export function approvalChecklistProgress(item: GuidelineDoc): {
+  /** 已核准關卡數 */
+  approved: number;
+  /** 總關卡數（送審時依模板建出；草稿未送審為 0） */
+  total: number;
+  /** KM 公告日是否已填（公告日即生效日候選；全部核准時自動填今天） */
+  announced: boolean;
+  /** 已完成項（含公告）：已核准關卡數＋公告已填 1 */
+  done: number;
+  /** 總項數（含公告）：總關卡數＋1 */
+  totalWithAnnounce: number;
+} {
+  const approved = item.approvalSteps.filter((step) => step.decision === "核准").length;
+  const total = item.approvalSteps.length;
+  const announced = item.announceDate.trim() !== "";
+  return {
+    approved,
+    total,
+    announced,
+    done: approved + (announced ? 1 : 0),
+    totalWithAnnounce: total + 1,
+  };
 }
 
 /** 審核完成（全部關卡核准）才列正式文件；草稿／審核中不列入。 */
@@ -685,8 +742,10 @@ export async function loadGuidelineDocVersionSnapshot(
  * - 逾期催繳：可設定、手動發（不做自動升級；手動催繳按鈕只寫軌跡＋記次，
  *   未實際發通知；升級對象填在設定裡，催繳時顯示給催繳人看）。
  * - 非護理簽名兩種都留（見審查表，第 2 期已做）。
- * 版次與生效日、效期未定案：修訂到期以「最近修訂日（無則公告日）＋3 年」算，
- * 效期本身不寫死；預設提醒值為佔位（到期前 30 天提醒 1 次），待設定頁定時限。
+ * 版次與生效日、效期未定案：修訂到期以「最近修訂日（無則公告日）＋修訂間隔月數」
+ * 算（NQMIS 三項 (b)：間隔可設定，預設 36 個月）；效期本身不寫死。
+ * 每年審閱到期仍讀 nextReviewDate（是否改以設定重算未定案，見 reviewDueDates）。
+ * 提醒預設值已定案：到期前 30 天提醒 1 次，管理者可改。
  */
 export const REVIEW_CASES_COLLECTION = "guidelineDocReviews";
 export type ReviewCaseKind = "每年審閱" | "3年修訂";
@@ -730,6 +789,22 @@ export function addYearsToISODate(iso: string, years: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+/**
+ * 日期加月（NQMIS 三項 (b)：修訂間隔月數可設定用；月底順延比照 addYearsToISODate，
+ * 例 2024-01-31＋1 個月＝2024-02-29、2023-01-31＋1 個月＝2023-02-28）。
+ */
+export function addMonthsToISODate(iso: string, months: number): string {
+  const base = toISODate(iso);
+  if (!base) return "";
+  const [y, m, d] = base.split("-").map(Number);
+  const totalMonths = (y * 12 + (m - 1) + Math.floor(months));
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = totalMonths % 12;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const day = Math.min(d, lastDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 /** 到期日減今天的天數（負數＝已逾期；日期非法回 null）。 */
 export function daysToDue(todayISO: string, dueISO: string): number | null {
   const today = toISODate(todayISO);
@@ -741,11 +816,23 @@ export function daysToDue(todayISO: string, dueISO: string): number | null {
   );
 }
 
-/** 某份文件的兩種到期日：每年審閱＝下次審閱日；3 年修訂＝最近修訂日（無則公告日）＋3 年。 */
-export function reviewDueDates(doc: GuidelineDoc): { annualDue: string; revisionDue: string } {
+/**
+ * 某份文件的兩種到期日：
+ * - 每年審閱＝下次審閱日（直接讀 nextReviewDate；是否改以 lastReviewDate＋
+ *   annualReviewMonths 重算未定案，現行不改，設定只影響新文件到期日的預期）。
+ * - 修訂＝最近修訂日（無則公告日）＋修訂間隔月數（設定 revisionIntervalMonths，預設 36）。
+ * 未傳設定時用預設值（36 個月），與舊行為（＋3 年）一致。
+ */
+export function reviewDueDates(
+  doc: GuidelineDoc,
+  settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
+): { annualDue: string; revisionDue: string } {
   return {
     annualDue: toISODate(doc.nextReviewDate),
-    revisionDue: addYearsToISODate(doc.lastRevisionDate || doc.announceDate, 3),
+    revisionDue: addMonthsToISODate(
+      doc.lastRevisionDate || doc.announceDate,
+      settings.revisionIntervalMonths,
+    ),
   };
 }
 
@@ -770,7 +857,7 @@ export function reviewDueStatus(
   todayISO: string,
   settings: DocumentReviewSettings,
 ): { annual: ReviewDueState; revision: ReviewDueState; annualDays: number | null; revisionDays: number | null } {
-  const { annualDue, revisionDue } = reviewDueDates(doc);
+  const { annualDue, revisionDue } = reviewDueDates(doc, settings);
   return {
     annual: reviewDueState(annualDue, todayISO, settings.remindDaysBefore),
     revision: reviewDueState(revisionDue, todayISO, settings.remindDaysBefore),
@@ -838,7 +925,7 @@ export function shouldAutoAssign(
   settings: DocumentReviewSettings,
 ): boolean {
   if (doc.status !== "正式") return false;
-  const { annualDue, revisionDue } = reviewDueDates(doc);
+  const { annualDue, revisionDue } = reviewDueDates(doc, settings);
   const due = kind === "每年審閱" ? annualDue : revisionDue;
   const state = reviewDueState(due, todayISO, settings.remindDaysBefore);
   if (state !== "即將到期" && state !== "逾期") return false;
@@ -858,7 +945,7 @@ export function autoAssignReviewCases(
   const created: DocumentReviewCase[] = [];
   const pool = [...openCases];
   for (const doc of docs) {
-    const { annualDue, revisionDue } = reviewDueDates(doc);
+    const { annualDue, revisionDue } = reviewDueDates(doc, settings);
     const kinds: { kind: ReviewCaseKind; due: string }[] = [
       { kind: "每年審閱", due: annualDue },
       { kind: "3年修訂", due: revisionDue },

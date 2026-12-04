@@ -253,6 +253,22 @@ async function main() {
   await check("管理員讀登入失敗紀錄應放行", assertSucceeds(getDoc(doc(dbAdmin, "authLoginAttempts", "att1"))));
   await check("登入失敗紀錄不可更新", assertFails(updateDoc(doc(dbAdmin, "authLoginAttempts", "att1"), { reason: "竄改" })));
 
+  console.log("== personalDataQueryLogs（NQMIS 三項 (c) 個人資料查詢紀錄）==");
+  const validPdq = () => ({ actor: "2222222", actorName: "審查員A", targetStaffId: "9999999", targetName: "受審者", purpose: "結果下鑽（個人審查結果）", ip: "203.0.113.1", authCode: "", status: "未授權查閱", source: "結果下鑽", queriedAt: serverTimestamp() });
+  await check("有效查詢紀錄應放行", assertSucceeds(setDoc(doc(dbA, "personalDataQueryLogs", "pdq1"), validPdq())));
+  await check("查詢紀錄多寫白名單外欄位應擋", assertFails(setDoc(doc(dbA, "personalDataQueryLogs", "pdq2"), { ...validPdq(), forged: "x" })));
+  await check("查詢紀錄缺用途應擋", assertFails(setDoc(doc(dbA, "personalDataQueryLogs", "pdq3"), (() => { const r = validPdq(); delete r.purpose; return r; })())));
+  await check("查詢紀錄缺 queriedAt 應擋", assertFails(setDoc(doc(dbA, "personalDataQueryLogs", "pdq4"), (() => { const r = validPdq(); delete r.queriedAt; return r; })())));
+  await check("未登入寫查詢紀錄應擋", assertFails(setDoc(doc(dbU, "personalDataQueryLogs", "pdq5"), validPdq())));
+  await check("一般登入者讀查詢紀錄應擋", assertFails(getDoc(doc(dbA, "personalDataQueryLogs", "pdq1"))));
+  await check("管理員讀查詢紀錄應放行", assertSucceeds(getDoc(doc(dbAdmin, "personalDataQueryLogs", "pdq1"))));
+  await check("查詢紀錄不可更新", assertFails(updateDoc(doc(dbAdmin, "personalDataQueryLogs", "pdq1"), { status: "已授權" })));
+  await check("查詢紀錄不可刪除", assertFails(deleteDoc(doc(dbAdmin, "personalDataQueryLogs", "pdq1"))));
+
+  console.log("== docReviewMailLogs（NQMIS 三項 (b) 彙整寄信紀錄）==");
+  await check("用戶端建寄信紀錄應擋（僅服務帳號寫入）", assertFails(setDoc(doc(dbAdmin, "docReviewMailLogs", "drm1"), { sentAt: serverTimestamp(), toStaffId: "2222222", toEmail: "2222222@kmuh.org.tw", docIds: ["gd1"], count: 1, result: "sent" })));
+  await check("一般登入者讀寄信紀錄應擋", assertFails(getDoc(doc(dbA, "docReviewMailLogs", "drm1"))));
+
   console.log("== users ==");
   await check("本人改自己職稱應擋", assertFails(updateDoc(doc(dbA, "users", "2222222"), { title: "護理長" })));
   await check("本人改自己姓名應放行", assertSucceeds(updateDoc(doc(dbA, "users", "2222222"), { name: "審查員A2" })));

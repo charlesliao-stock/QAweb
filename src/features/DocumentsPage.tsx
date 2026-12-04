@@ -41,10 +41,12 @@ import { toErrorMessage } from "../lib/errors";
 import {
   DEFAULT_APPROVAL_TEMPLATE_STEPS,
   DOCUMENT_CATEGORIES,
+  DOCUMENT_REVIEW_ORDER,
   DOCUMENT_STATUSES,
   DOCUMENT_SUBCATEGORIES,
   REVIEW_CONFIRM_ITEMS,
   abolishPrecheck,
+  approvalChecklistProgress,
   assignApprovalStepAssignee,
   autoAssignReviewCases,
   buildReceipt,
@@ -134,6 +136,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [templateSteps, setTemplateSteps] = useState<DocumentApprovalTemplateStep[]>(() => cloneTemplateSteps());
   const [remindDaysText, setRemindDaysText] = useState("30");
   const [remindTimes, setRemindTimes] = useState(1);
+  const [annualReviewMonths, setAnnualReviewMonths] = useState(12);
+  const [revisionIntervalMonths, setRevisionIntervalMonths] = useState(36);
   const [escalateRole, setEscalateRole] = useState("");
   const [manualRemindEnabled, setManualRemindEnabled] = useState(true);
   const [decisionNote, setDecisionNote] = useState("");
@@ -223,6 +227,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     if (settings) {
       setRemindDaysText(settings.review.remindDaysBefore.join("、"));
       setRemindTimes(settings.review.remindTimes);
+      setAnnualReviewMonths(settings.review.annualReviewMonths);
+      setRevisionIntervalMonths(settings.review.revisionIntervalMonths);
       setEscalateRole(settings.review.overdueEscalateRole);
       setManualRemindEnabled(settings.review.manualRemindEnabled);
     }
@@ -252,13 +258,15 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
         review: {
           remindDaysBefore: days,
           remindTimes: Math.max(1, Math.floor(remindTimes) || 1),
+          annualReviewMonths: Math.max(1, Math.floor(annualReviewMonths) || 12),
+          revisionIntervalMonths: Math.max(1, Math.floor(revisionIntervalMonths) || 36),
           overdueEscalateRole: escalateRole.trim(),
           manualRemindEnabled,
         },
       };
       await saveApprovalSettings(next, { id: actorId, name: actorName });
       setSettings(next);
-      onAction("審核模板與定期審閱設定已儲存（第 4 期：提醒天數／次數與逾期升級對象皆可設定）");
+      onAction("審核模板與定期審閱設定已儲存（第 4 期：提醒天數／次數、年度審閱與修訂間隔月數與逾期升級對象皆可設定）");
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
     } finally {
@@ -662,7 +670,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
-                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定（第 4 期已做，預設提醒到期前 30 天 1 次，待定時限後再改）；每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。
+                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（是否改以設定重算未定案）；修訂到期日＝最近修訂日（無則公告日）＋修訂間隔月數。
                   </p>
                   <div className="capa-form-grid two">
                     <label className="form-field">模板對象
@@ -675,6 +683,12 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                     </label>
                     <label className="form-field">提醒次數（可設定，預設 1）
                       <input type="number" min={1} className="text-input" value={remindTimes} onChange={(event) => setRemindTimes(Number(event.target.value))} />
+                    </label>
+                    <label className="form-field">年度審閱間隔（月，可設定，預設 12）
+                      <input type="number" min={1} className="text-input" value={annualReviewMonths} onChange={(event) => setAnnualReviewMonths(Number(event.target.value))} />
+                    </label>
+                    <label className="form-field">修訂間隔（月，可設定，預設 36）
+                      <input type="number" min={1} className="text-input" value={revisionIntervalMonths} onChange={(event) => setRevisionIntervalMonths(Number(event.target.value))} />
                     </label>
                     <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定；手動發時顯示）
                       <input className="text-input" value={escalateRole} onChange={(event) => setEscalateRole(event.target.value)} placeholder="例如 組長／督導" />
@@ -711,8 +725,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             {reviewOpen && (
               <>
                 <p className="settings-note">
-                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；3 年修訂到期日＝最近修訂日（無則公告日）＋3 年。
-                  提醒為系統內清單（到期前依設定天數列出），不發 LINE、不做即時通知；逾期催繳手動發、只記軌跡，不自動升級。
+                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；修訂到期日＝最近修訂日（無則公告日）＋修訂間隔月數（設定，預設 36 個月）。
+                  提醒為系統內清單（到期前依設定天數列出），不發 LINE、不做即時通知；逾期催繳手動發、只記軌跡，不自動升級。Email 彙整提醒由每日定時排程寄送（見 doc-review-digest workflow，寄信憑證待補，現行先以 dry-run 列清單）。
                 </p>
                 {dueRows.length === 0 ? (
                   <p className="muted-text">目前無即將到期或逾期的正式文件。</p>
@@ -721,7 +735,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                     <thead><tr><th>編號</th><th>主題</th><th>版次</th><th>每年審閱</th><th>3 年修訂</th><th>負責人</th></tr></thead>
                     <tbody>
                       {dueRows.map((row) => {
-                        const dates = reviewDueDates(row.doc);
+                        const dates = reviewDueDates(row.doc, settings?.review);
                         return (
                           <tr key={row.doc.id} tabIndex={0} onClick={() => setSelectedId(row.doc.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(row.doc.id); } }}>
                             <td><b>{row.doc.code || "—"}</b></td>
@@ -809,6 +823,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   <SortTh label="負責人／擬定單位" k="owner" />
                   <SortTh label="版次" k="version" />
                   <SortTh label="狀態" k="status" />
+                  <th>審查 checklist</th>
                   <SortTh label="下次審閱日" k="nextReviewDate" />
                   <SortTh label="更新時間" k="updatedAt" />
                 </tr></thead>
@@ -821,6 +836,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                       <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}{item.ownerUnit ? <small className="capa-cell-sub">{item.ownerUnit}</small> : null}</td>
                       <td>{item.version}</td>
                       <td><span className={`capa-pill ${STATUS_PILL[item.status]}`}>{item.status}</span></td>
+                      <td>{(() => { const p = approvalChecklistProgress(item); return item.approvalSteps.length === 0 ? "尚未送審" : `${p.approved}／${p.total} 關${p.announced ? " · 公告日已填" : " · 公告日未填"}`; })()}</td>
                       <td>{item.nextReviewDate || "—"}</td>
                       <td>{item.updatedAt ? item.updatedAt.slice(0, 10) : "—"}</td>
                     </tr>
@@ -867,6 +883,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
 
           <section className="panel">
             <h3>審核流程（{selected.templateKey ? `套用「${selected.templateKey}」模板` : "尚未送審"}）</h3>
+            <p className="settings-note">
+              審查順序：{DOCUMENT_REVIEW_ORDER.join(" → ")}。
+              {selected.approvalSteps.length > 0
+                ? (() => { const p = approvalChecklistProgress(selected); return `審查 checklist：${p.approved}／${p.total} 關已核准，KM 公告日${p.announced ? `已填（${selected.announceDate}）` : "未填"}（共 ${p.done}／${p.totalWithAnnounce} 項）。`; })()
+                : "尚未送審，尚無 checklist 進度。"}
+              文件管理員立案與 KM 公告尚無獨立關卡（待定案：立案是否為一關、公告是否為核准後獨立待辦），現行進度以簽核關卡＋公告日計。
+            </p>
             {selected.status === "草稿" && (
               <>
                 <p className="settings-note">

@@ -477,6 +477,43 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // NQMIS 三項 (c)：個人資料查詢紀錄（讀取稽核，與 auditLogs 分開）。
+    // 欄位白名單比照 auditLogValid：時間、查詢人、對象、用途、來源 IP、
+    // 授權編號、狀態、來源頁面；queriedAt 不得晚於伺服器時間；append-only，
+    // 查詢限管理員。授權編號流程未定案，現行 authCode 為空字串。
+    function personalDataQueryLogValid(data) {
+      return data.keys().hasOnly([
+          'actor', 'actorName', 'targetStaffId', 'targetName', 'purpose',
+          'ip', 'authCode', 'status', 'source', 'queriedAt'])
+        && strOk(data.get('actor', ''), 32)
+        && optStr(data, 'actorName', 50)
+        && strOk(data.get('targetStaffId', ''), 32)
+        && optStr(data, 'targetName', 50)
+        && strOk(data.get('purpose', ''), 100)
+        && optStr(data, 'ip', 45)
+        && optStr(data, 'authCode', 40)
+        && strOk(data.get('status', ''), 20)
+        && optStr(data, 'source', 40)
+        && data.get('queriedAt', null) is timestamp
+        && data.get('queriedAt', null) <= request.time;
+    }
+
+    match /personalDataQueryLogs/{id} {
+      allow get, list: if isAdmin();
+      allow create: if isAuthed() && personalDataQueryLogValid(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // NQMIS 三項 (b)：定期修審彙整寄信紀錄（doc-review-digest workflow 寫入）。
+    // 僅服務帳號寫入（服務帳號經 REST 以 OAuth token 呼叫時繞過 rules，
+    // 比照 quota-monitor 寫 configs/system_status 的既有模式）；用戶端
+    // 一律不得建立／修改／刪除，查詢限管理員（比照 notifications
+    // 「不得由用戶端建立」寫法）。
+    match /docReviewMailLogs/{id} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // 登入失敗紀錄（v1.89.11，前端回報、僅供參考）：登入失敗時尚未登入，
     // 所以允許未登入建立，但只收固定欄位與長度、時間不得晚於伺服器時間；
     // 僅管理員可讀，不可修改。attemptedStaffId 為輸入職編原文、未驗證，
