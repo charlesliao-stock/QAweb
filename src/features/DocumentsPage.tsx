@@ -1,7 +1,9 @@
 /**
  * 文件管理（第 1–6 期）。
  *
- * 第 1 期：清單＋查詢、新增／編輯、狀態切換、品管審核表欄位佔位。
+ * 第 1 期：清單＋查詢、新增／編輯、狀態切換。
+ * 品管審核表已從本頁移除（2026-12-05，使用者要求：只移除 UI，資料不刪）；
+ * 送審不再以審核表擋下，見 src/lib/documents.ts 的 submitForReview。
  * 第 2 期：T1 B 動態簽核模板（依文件種類開關／排序關卡，預設附件三段）、
  *   兩段審查閘門（專業全過才進行政）、退回必填原因且不限次數重送、
  *   自審阻擋、審核完成才列正式文件；T4 提醒只存設定佔位，不做自動提醒。
@@ -51,8 +53,7 @@ import {
   DOCUMENT_CATEGORIES,
   DOCUMENT_REVIEW_ORDER,
   DOCUMENT_STATUSES,
-  DOCUMENT_SUBCATEGORIES,
-  REVIEW_CONFIRM_ITEMS,
+  DOCUMENT_STATUS_MANUAL_TEST_MODE,
   abolishPrecheck,
   approvalChecklistProgress,
   assignApprovalStepAssignee,
@@ -754,18 +755,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  const subCategories = draft ? DOCUMENT_SUBCATEGORIES[draft.category] : [];
-  const checkedCount = draft
-    ? REVIEW_CONFIRM_ITEMS.filter((item) => draft.reviewForm.confirmChecked[item]).length
-    : 0;
-  // 模板設定對象：預設＋五類＋有子類的類別／子類（不新增關卡名稱，只開關／排序）。
-  const templateKeyOptions = useMemo(() => {
-    const keys = ["預設", ...DOCUMENT_CATEGORIES];
-    for (const category of DOCUMENT_CATEGORIES) {
-      for (const sub of DOCUMENT_SUBCATEGORIES[category]) keys.push(`${category}／${sub}`);
-    }
-    return keys;
-  }, []);
+  // 模板設定對象：預設＋五類（子類已從基本資料移除，2026-12-05；
+  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用，只是不再提供選取）。
+  // 不新增關卡名稱，只開關／排序。
+  const templateKeyOptions = useMemo(() => ["預設", ...DOCUMENT_CATEGORIES], []);
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
@@ -867,7 +860,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
-                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（是否改以設定重算未定案）；修訂到期日＝最近修訂日（無則公告日）＋修訂間隔月數。
+                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（該欄已從表單／範本隱藏，新文件恆空、每年審閱未排定；是否改以設定重算未定案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。
                   </p>
                   <div className="capa-form-grid two">
                     <label className="form-field">模板對象
@@ -922,7 +915,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             {reviewOpen && (
               <>
                 <p className="settings-note">
-                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；修訂到期日＝最近修訂日（無則公告日）＋修訂間隔月數（設定，預設 36 個月）。
+                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數（設定，預設 36 個月）。
                   提醒為系統內清單（到期前依設定天數列出），不發 LINE、不做即時通知；逾期催繳手動發、只記軌跡，不自動升級。Email 彙整提醒由每日定時排程寄送（見 doc-review-digest workflow，寄信憑證待補，現行先以 dry-run 列清單）。
                 </p>
                 {dueRows.length === 0 ? (
@@ -1086,17 +1079,15 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           <button type="button" className="button button-ghost button-sm" onClick={() => { setSelectedId(""); setAbolishOpen(false); setAbolishReason(""); }}><ChevronLeft size={15} />返回文件清單</button>
           <h2>{selected.name || "未命名文件"}</h2>
           <p className="settings-note">
-            編號 {selected.code || "—"} · {selected.category}{selected.subCategory ? `／${selected.subCategory}` : ""} · 版次 {selected.version} · 狀態 {selected.status}
+            編號 {selected.code || "—"} · {selected.category} · 版次 {selected.version} · 狀態 {selected.status}
           </p>
           <div className="capa-detail-meta">
             <span><b>擬定單位</b>{selected.ownerUnit || "—"}</span>
             <span><b>文件負責人</b>{selected.ownerName ? maskName(selected.ownerName) : "—"}</span>
-            <span><b>公告日</b>{selected.announceDate || "—"}</span>
-            <span><b>最近修訂日</b>{selected.lastRevisionDate || "—"}</span>
-            <span><b>最近審閱日</b>{selected.lastReviewDate || "—"}</span>
-            <span><b>下次審閱日</b>{selected.nextReviewDate || "—"}</span>
+            <span><b>制定日期</b>{selected.announceDate || "—"}</span>
+            <span><b>修訂日期</b>{selected.lastRevisionDate || "—"}</span>
+            <span><b>審閱日期</b>{selected.lastReviewDate || "—"}</span>
             <span><b>工讀生備註</b>{formatWorkNotes(selected.workNotes)}</span>
-            <span><b>適用範圍</b>{selected.scope}{selected.scope === "指定單位" && selected.scopeUnitCodes.length > 0 ? `（${selected.scopeUnitCodes.join("、")}）` : ""}</span>
             <span><b>關聯指標</b>{selected.relatedIndicatorIds.length > 0 ? `${selected.relatedIndicatorIds.length} 支` : "無（接指標模組後系統自動產生）"}</span>
           </div>
           {selected.revisionSummary && <p><b>修訂摘要：</b>{selected.revisionSummary}</p>}
@@ -1111,7 +1102,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               ))}
             </section>
           )}
-          <p><b>品管審核表：</b>編號 {selected.code || "—"}、主題 {selected.name || "—"}（系統自動抓取）；確認項目已勾 {REVIEW_CONFIRM_ITEMS.filter((item) => selected.reviewForm.confirmChecked[item]).length}／{REVIEW_CONFIRM_ITEMS.length} 項；簽名方式 {selected.reviewForm.signatureMethod || "未填"}；簽名人 {selected.reviewForm.signedName ? maskName(selected.reviewForm.signedName) : "未填"}；送審時須全數勾選並完成簽名（審核與審查表同時完成）。</p>
           {selected.status === "正式" && <p><b>正式文件：</b>審核已完成，可用於審查。</p>}
           {selected.status === "草稿" && selected.lastReturnReason && <p><b>最近一次退回原因：</b>{selected.lastReturnReason}（已退回 {selected.returnCount} 次，可修改後重送，不限次數）</p>}
 
@@ -1120,16 +1110,14 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             <p className="settings-note">
               審查順序：{DOCUMENT_REVIEW_ORDER.join(" → ")}。
               {selected.approvalSteps.length > 0
-                ? (() => { const p = approvalChecklistProgress(selected); return `審查 checklist：${p.approved}／${p.total} 關已核准，KM 公告日${p.announced ? `已填（${selected.announceDate}）` : "未填"}（共 ${p.done}／${p.totalWithAnnounce} 項）。`; })()
+                ? (() => { const p = approvalChecklistProgress(selected); return `審查 checklist：${p.approved}／${p.total} 關已核准，制定日期${p.announced ? `已填（${selected.announceDate}）` : "未填"}（共 ${p.done}／${p.totalWithAnnounce} 項）。`; })()
                 : "尚未送審，尚無 checklist 進度。"}
-              文件管理員立案與 KM 公告尚無獨立關卡（待定案：立案是否為一關、公告是否為核准後獨立待辦），現行進度以簽核關卡＋公告日計。
+              文件管理員立案與 KM 公告尚無獨立關卡（待定案：立案是否為一關、公告是否為核准後獨立待辦），現行進度以簽核關卡＋制定日期計。
             </p>
             {selected.status === "草稿" && (
               <>
                 <p className="settings-note">
-                  送審前置檢查：確認項目 {REVIEW_CONFIRM_ITEMS.filter((item) => selected.reviewForm.confirmChecked[item]).length}／{REVIEW_CONFIRM_ITEMS.length} 項已勾；
-                  簽名{selected.reviewForm.signatureMethod && selected.reviewForm.signedName ? "已完成" : "未完成"}；
-                  模板「{templateKeyFor(selected.category, selected.subCategory)}」共 {resolveApprovalTemplateSteps(settings?.templates ?? {}, selected.category, selected.subCategory).filter((step) => step.enabled).length} 關（專業審查→行政審查）。
+                  送審前置檢查：模板「{templateKeyFor(selected.category, selected.subCategory)}」共 {resolveApprovalTemplateSteps(settings?.templates ?? {}, selected.category, selected.subCategory).filter((step) => step.enabled).length} 關（專業審查→行政審查）。
                   送審者：{selected.ownerName ? maskName(selected.ownerName) : actorName}。
                 </p>
                 {canEdit && <div className="capa-action-bar"><button className="button button-primary" onClick={() => void submitDoc()} disabled={saving}>送審</button></div>}
@@ -1191,9 +1179,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <h3>閱讀簽收（{selected.version}）</h3>
               <p className="settings-note">
                 生效後適用人員簽收，完成度以「人×版本」追蹤（改版後舊版簽收不算新版已簽收）。
-                簽收逾期只列管、不擋審查、不擋使用（T5 未定）；適用範圍：{selected.scope}{selected.scope === "指定單位" && selected.scopeUnitCodes.length > 0 ? `（${selected.scopeUnitCodes.join("、")}）` : ""}。
+                簽收逾期只列管、不擋審查、不擋使用（T5 未定）。
               </p>
-              <p><b>簽收進度：</b>{receiptStats.signed}／{receiptStats.total} 人已簽收{receiptStats.total === 0 ? "（適用範圍內尚無人員）" : ""}。</p>
+              <p><b>簽收進度：</b>{receiptStats.signed}／{receiptStats.total} 人已簽收{receiptStats.total === 0 ? "（尚無應簽人員）" : ""}。</p>
               {myReceipt ? (
                 <p>你已簽收此版（{myReceipt.method}，{myReceipt.signedAt.slice(0, 10)}），不可重複簽收。</p>
               ) : (
@@ -1262,7 +1250,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       )}
 
       {formOpen && draft && (
-        <Modal title={docs.some((item) => item.id === draft.id) ? "編輯文件" : "新增文件"} note="狀態由審核流程決定，不可手填：草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。" onClose={() => { setFormOpen(false); setDraft(null); }} wide>
+        <Modal title={docs.some((item) => item.id === draft.id) ? "編輯文件" : "新增文件"} note={DOCUMENT_STATUS_MANUAL_TEST_MODE ? "測試期間：狀態欄可手動調整（正式上線前改回依審核流程，見 DOCUMENT_STATUS_MANUAL_TEST_MODE）；草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。" : "狀態由審核流程決定，不可手填：草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。"} onClose={() => { setFormOpen(false); setDraft(null); }} wide>
           <div className="capa-form-grid two">
             <label className="form-field">編號（必填，唯一、永不重用）
               <input className="text-input" value={draft.code} onChange={(event) => updateDraft({ code: event.target.value })} placeholder="例如 護理-腫瘤-3-0029" />
@@ -1275,12 +1263,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </label>
-            <label className="form-field">子類
-              <select className="text-input" value={draft.subCategory} onChange={(event) => updateDraft({ subCategory: event.target.value })} disabled={subCategories.length === 0}>
-                <option value="">（無子類）</option>
-                {subCategories.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-            </label>
             <label className="form-field">擬定單位
               <input className="text-input" value={draft.ownerUnit} onChange={(event) => updateDraft({ ownerUnit: event.target.value })} />
             </label>
@@ -1290,29 +1272,25 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             <label className="form-field">版次
               <input className="text-input" value={draft.version} onChange={(event) => updateDraft({ version: event.target.value })} />
             </label>
-            <label className="form-field">狀態（由審核流程決定，不可手填）
-              <input className="text-input" value={draft.status} disabled />
-            </label>
-            <label className="form-field">公告日
+            {DOCUMENT_STATUS_MANUAL_TEST_MODE ? (
+              <label className="form-field">狀態（測試期間可手動調整；正式上線前改回依審核流程）
+                <select className="text-input" value={draft.status} onChange={(event) => updateDraft({ status: event.target.value as GuidelineDoc["status"] })}>
+                  {DOCUMENT_STATUSES.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+            ) : (
+              <label className="form-field">狀態（由審核流程決定，不可手填）
+                <input className="text-input" value={draft.status} disabled />
+              </label>
+            )}
+            <label className="form-field">制定日期
               <input type="date" className="text-input" value={draft.announceDate} onChange={(event) => updateDraft({ announceDate: event.target.value })} />
             </label>
-            <label className="form-field">最近修訂日
+            <label className="form-field">修訂日期
               <input type="date" className="text-input" value={draft.lastRevisionDate} onChange={(event) => updateDraft({ lastRevisionDate: event.target.value })} />
             </label>
-            <label className="form-field">最近審閱日
+            <label className="form-field">審閱日期
               <input type="date" className="text-input" value={draft.lastReviewDate} onChange={(event) => updateDraft({ lastReviewDate: event.target.value })} />
-            </label>
-            <label className="form-field">下次審閱日
-              <input type="date" className="text-input" value={draft.nextReviewDate} onChange={(event) => updateDraft({ nextReviewDate: event.target.value })} />
-            </label>
-            <label className="form-field">適用單位範圍
-              <select className="text-input" value={draft.scope} onChange={(event) => updateDraft({ scope: event.target.value as "全院" | "指定單位" })}>
-                <option value="全院">全院</option>
-                <option value="指定單位">指定單位</option>
-              </select>
-            </label>
-            <label className="form-field">指定單位代碼（適用範圍為指定單位時填，以頓號分隔）
-              <input className="text-input" value={draft.scopeUnitCodes.join("、")} onChange={(event) => updateDraft({ scopeUnitCodes: event.target.value.split("、").map((s) => s.trim()).filter(Boolean) })} disabled={draft.scope !== "指定單位"} />
             </label>
           </div>
           <label className="form-field">修訂摘要
@@ -1321,39 +1299,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           <label className="form-field">附件（名稱／連結，每行一筆）
             <textarea className="text-input" value={draft.attachments.join("\n")} onChange={(event) => updateDraft({ attachments: event.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
           </label>
-          <h3>品管審核表（送審時須全部勾選並完成簽名，審核與審查表同時完成）</h3>
-          <p className="settings-note">編號與主題由系統自動抓取（即上方編號／名稱欄位）。確認項目由送審者勾選；簽名方式三種並列（系統簽核、手機／平板簽名、輸入記名，T4-4 定案「都可以」，全留）；衛教教材表面效度請以手機／平板簽名。</p>
-          <div className="capa-form-grid two">
-            {REVIEW_CONFIRM_ITEMS.map((item) => (
-              <label key={item} className="form-field">
-                <input
-                  type="checkbox"
-                  checked={draft.reviewForm.confirmChecked[item] === true}
-                  onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, confirmChecked: { ...draft.reviewForm.confirmChecked, [item]: event.target.checked } } })}
-                /> {item}
-              </label>
-            ))}
-          </div>
-          <p className="settings-note">已勾選 {checkedCount}／{REVIEW_CONFIRM_ITEMS.length} 項。</p>
-          <div className="capa-form-grid two">
-            <label className="form-field">簽名方式（T4-4 定案：三種都可以）
-              <select className="text-input" value={draft.reviewForm.signatureMethod} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signatureMethod: event.target.value as GuidelineDoc["reviewForm"]["signatureMethod"] } })}>
-                <option value="">（未填）</option>
-                <option value="系統簽核">系統簽核（護理職類）</option>
-                <option value="手機／平板簽名">手機／平板簽名</option>
-                <option value="輸入記名">輸入記名</option>
-              </select>
-            </label>
-            <label className="form-field">簽名人姓名
-              <input className="text-input" value={draft.reviewForm.signedName} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signedName: event.target.value } })} />
-            </label>
-            <label className="form-field">簽名時間
-              <input type="date" className="text-input" value={draft.reviewForm.signedAt} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signedAt: event.target.value } })} />
-            </label>
-            <label className="form-field">簽名備註
-              <input className="text-input" value={draft.reviewForm.signatureNote} onChange={(event) => updateDraft({ reviewForm: { ...draft.reviewForm, signatureNote: event.target.value } })} placeholder="簽名圖檔存放位置等（存檔方式與效力待定）" />
-            </label>
-          </div>
           <div className="capa-action-bar">
             <button className="button button-secondary" onClick={() => { setFormOpen(false); setDraft(null); }}>取消</button>
             <button className="button button-primary" onClick={() => void saveForm()} disabled={saving}>{saving ? "儲存中…" : "儲存"}</button>

@@ -134,7 +134,7 @@ check("第 4 期：到期日——每年審閱取下次審閱日，3 年修訂�
   if (dates.annualDue !== "2025-01-15") throw new Error(`每年審閱到期日應為 2025-01-15，實為 ${dates.annualDue}`);
   if (dates.revisionDue !== "2027-01-15") throw new Error(`3 年修訂到期日應為 2027-01-15，實為 ${dates.revisionDue}`);
   const noRevision = lib.reviewDueDates(makeDoc({ lastRevisionDate: "", announceDate: "2023-02-28" }));
-  if (noRevision.revisionDue !== "2026-02-28") throw new Error(`無修訂日時應以公告日＋3 年，實為 ${noRevision.revisionDue}`);
+  if (noRevision.revisionDue !== "2026-02-28") throw new Error(`無修訂日時應以制定日期＋3 年，實為 ${noRevision.revisionDue}`);
 });
 
 check("第 4 期：到期狀態——逾期／即將到期（設定天數內）／正常／未排定", () => {
@@ -194,14 +194,15 @@ check("第 5 期：匯入範本表頭依序為類別／編號／名稱／負責�
     throw new Error(`範本表頭前 9 欄應為 ${expectedHead.join("／")}，實為 ${template[0].slice(0, 9).join("／")}`);
   }
   if (!template[0].includes("版次")) throw new Error("範本表頭應含版次");
+  // 2026-12-05：範本改為 12 欄（子類／下次審閱日／適用範圍已移除），列資料同步新表頭。
   const header = template[0];
   const rows = [
     header,
-    ["照護標準", "護理-腫瘤-3-0029", "照護標準甲", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "專科", "v2.0", "2025-01-15", "全院", "", ""],
-    ["照護標準", "護理-腫瘤-3-0029", "重複編號", "9B", "廖O凱", "", "", "", "", "專科", "", "", "全院", "", ""],
-    ["照護標準", "", "缺編號", "", "", "", "", "", "", "", "", "", "", "", ""],
-    ["不是五類", "C-999", "類別錯誤", "", "", "", "", "", "", "", "", "", "", "", ""],
-    ["護理技術", "C-100", "版次預設", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["照護標準", "護理-腫瘤-3-0029", "照護標準甲", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "v2.0", "", ""],
+    ["照護標準", "護理-腫瘤-3-0029", "重複編號", "9B", "廖O凱", "", "", "", "", "", "", ""],
+    ["照護標準", "", "缺編號", "", "", "", "", "", "", "", "", ""],
+    ["不是五類", "C-999", "類別錯誤", "", "", "", "", "", "", "", "", ""],
+    ["護理技術", "C-100", "版次預設", "", "", "", "", "", "", "", "", ""],
   ];
   const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set());
   if (valid.length !== 2) throw new Error(`應通過 2 列，實為 ${valid.length} 列`);
@@ -216,7 +217,7 @@ check("第 5 期：匯入範本表頭依序為類別／編號／名稱／負責�
 
 check("第 5 期：匯入成正式文件，版次於匯入時登錄、軌跡記批次匯入", () => {
   const { valid } = lib.parseGuidelineDocImportRows(lib.documentImportTemplateRows().slice(0, 1).concat([
-    ["照護標準", "護理-腫瘤-3-0029", "非黑色素瘤皮膚癌照護標準", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "專科", "v1.0", "2025-01-15", "全院", "", "紙本匯入"],
+    ["照護標準", "護理-腫瘤-3-0029", "非黑色素瘤皮膚癌照護標準", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "v1.0", "", "紙本匯入"],
   ]), new Set());
   const doc = lib.buildImportedGuidelineDoc(valid[0], actor);
   if (doc.status !== "正式") throw new Error("匯入文件狀態應為正式");

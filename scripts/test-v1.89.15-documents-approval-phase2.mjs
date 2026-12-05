@@ -1,6 +1,8 @@
 /**
  * 文件管理第 2 期審核流程斷言測試（2026-12-03，函式驗證，無需 emulator）：
- * 1. 送審前置檢查：確認項目未全勾、簽名未完成皆擋下；齊全才送審，建出預設七關。
+ * 1. 送審前置檢查：編號／主題未填、模板兩段缺關皆擋下；齊全才送審，建出預設七關。
+ *    （2026-12-05 品管審核表已從文件管理頁移除，送審不再以審查表全勾／簽名擋下；
+ *    既有 reviewForm 資料保留在文件主檔內，不刪除。）
  * 2. T1 B 動態模板：預設七關順序正確；關卡可關閉；專業／行政各至少留一關；
  *    不可發明關卡名稱；子類模板優先於類別，類別優先於預設。
  * 3. 兩段審查閘門：依序審核不可跳關；專業未全部完成不開放行政審查；
@@ -86,15 +88,25 @@ function submitOk(doc) {
   return result.doc;
 }
 
-check("送審前置檢查：確認項目未全勾、簽名未完成皆擋下", () => {
+check("送審前置檢查：品管審核表已移除，未全勾／未簽名不再擋送審", () => {
   const unchecked = makeDraft();
   unchecked.reviewForm.confirmChecked["內容"] = false;
   const r1 = lib.submitForReview(unchecked, lib.cloneTemplateSteps(), submitter);
-  if (r1.ok) throw new Error("未全勾應擋下");
+  if (!r1.ok) throw new Error(`審核表未全勾不應再擋送審，實為：${r1.reason}`);
   const unsigned = makeDraft();
   unsigned.reviewForm.signedName = "";
   const r2 = lib.submitForReview(unsigned, lib.cloneTemplateSteps(), submitter);
-  if (r2.ok) throw new Error("未簽名應擋下");
+  if (!r2.ok) throw new Error(`審核表未簽名不應再擋送審，實為：${r2.reason}`);
+});
+check("送審前置檢查：編號／主題未填仍擋下", () => {
+  const noCode = makeDraft();
+  noCode.code = "";
+  const r1 = lib.submitForReview(noCode, lib.cloneTemplateSteps(), submitter);
+  if (r1.ok) throw new Error("編號未填應擋下");
+  const noName = makeDraft();
+  noName.name = "";
+  const r2 = lib.submitForReview(noName, lib.cloneTemplateSteps(), submitter);
+  if (r2.ok) throw new Error("名稱未填應擋下");
 });
 
 check("送審成功：狀態送審中、預設七關、送審者與模板 key 正確", () => {
@@ -181,7 +193,7 @@ check("完整流程：送審→專業→行政→核准→正式；每關依序�
     doc = decided.doc;
   }
   if (doc.status !== "正式") throw new Error(`全部核准後狀態應為正式，實為 ${doc.status}`);
-  if (!doc.announceDate) throw new Error("列正式時公告日應自動填入");
+  if (!doc.announceDate) throw new Error("列正式時制定日期應自動填入");
   if (!lib.isFormalDocument(doc)) throw new Error("正式文件應列入可用於審查");
 });
 

@@ -84,8 +84,8 @@ function makeDoc(over = {}) {
 {
   assert("(2) 草稿顯示 --", L.documentReviewStatusText(makeDoc({ status: "草稿" })) === "--");
   assert("(2) 廢止顯示 --", L.documentReviewStatusText(makeDoc({ status: "廢止" })) === "--");
-  assert("(2) 正式且公告日已填顯示 --", L.documentReviewStatusText(makeDoc({ status: "正式", announceDate: "2026-01-01" })) === "--");
-  assert("(2) 正式但公告日未填顯示 送審完成，待公告", L.documentReviewStatusText(makeDoc({ status: "正式", announceDate: "" })) === "送審完成，待公告");
+  assert("(2) 正式且制定日期已填顯示 --", L.documentReviewStatusText(makeDoc({ status: "正式", announceDate: "2026-01-01" })) === "--");
+  assert("(2) 正式但制定日期未填顯示 送審完成，待公告", L.documentReviewStatusText(makeDoc({ status: "正式", announceDate: "" })) === "送審完成，待公告");
   const withAssignee = makeDoc({
     status: "送審中",
     approvalSteps: L.buildApprovalSteps(L.cloneTemplateSteps()),

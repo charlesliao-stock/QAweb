@@ -4,7 +4,7 @@
  * - 集合名沿用 guidelineDocs：firestore.rules 與 supabase/03-rls.sql 已預先放行
  *  （ganshi 類：登入可讀、幹事可寫），全程式原本零引用，本模組首次使用。
  * - 資料層一律走 src/lib/db.ts 雙寫，勿直接 import "firebase/firestore"。
- * - 第 1 期只做：清單＋查詢、CRUD＋狀態、品管審核表欄位佔位。
+ * - 第 1 期只做：清單＋查詢、CRUD＋狀態（品管審核表欄位佔位已於 2026-12-05 從頁面移除，資料保留）。
  * - 第 2 期（2026-12-03 定案，T1 B／T4 可設定）：動態簽核模板
  *   （依文件種類增減關卡，預設附件三段）、兩段審查閘門、退回重送、
  *   自審阻擋、審核完成才列正式文件。
@@ -14,7 +14,9 @@
  *   NQMIS 三項（2026-12-05）：年度審閱間隔（預設 12 個月）與修訂間隔
  *   （預設 36 個月）亦改為可設定，存同一 review 設定；每年審閱到期日
  *   仍讀匯入／人工填的 nextReviewDate（是否改以 lastReviewDate＋月數重算
- *   未定案，不擅自改），修訂到期日改為（最近修訂日或公告日）＋修訂間隔月數。
+ *   未定案，不擅自改），修訂到期日改為（修訂日期或制定日期）＋修訂間隔月數。
+ *   下次審閱日欄位已從表單／範本隱藏（2026-12-05），新文件該欄恆空，
+ *   每年審閱到期對新文件永遠「未排定」，見 reviewDueDates。
  *   批次匯入（匯入時登錄資料及版本，版本快照全文一併寫入）。
  * - 第 6 期（2026-12-04，T5 未定，先做「只列管、不擋」）：閱讀簽收，
  *   完成度以「人×版本」追蹤。
@@ -42,7 +44,8 @@ export const DOCUMENT_CATEGORIES = [
 ] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
-/** 子類：照護標準（專科／技術／管路）、護理指標（結構／過程／結果）、衛教教材（書面／影音／電子書）。 */
+/** 子類：照護標準（專科／技術／管路）、護理指標（結構／過程／結果）、衛教教材（書面／影音／電子書）。
+ * 表單已不再提供子類選項（2026-12-05），此對照僅供舊檔匯入驗證與既有審核模板 key 沿用。 */
 export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
   照護標準: ["專科", "技術", "管路"],
   護理技術: [],
@@ -224,7 +227,7 @@ export interface DocumentReviewSettings {
   manualRemindEnabled: boolean;
   /** 年度審閱間隔月數（可設定，預設 12；到期日計算方式未定案，現行仍讀 nextReviewDate）。 */
   annualReviewMonths: number;
-  /** 修訂間隔月數（可設定，預設 36；修訂到期＝最近修訂日或公告日＋此月數）。 */
+  /** 修訂間隔月數（可設定，預設 36；修訂到期＝修訂日期（無則制定日期）＋此月數）。 */
   revisionIntervalMonths: number;
 }
 
@@ -363,8 +366,8 @@ export function professionalReviewComplete(item: GuidelineDoc): boolean {
  * 審查順序（原型設計）：提出申請 → 文件管理員立案 → 兩位專業審查者 →
  * 督導／行政審查 → 核准簽核 → KM 公告。
  * 現行對照：立案與 KM 公告尚無獨立關卡（未定案，不擅自加關卡改流程），
- * 故進度以「已核准關卡數／總關卡數」計，KM 公告另以 announceDate 是否已填
- * 單獨呈現（announced）；公告日未填時不算完成。submitForReview() 的
+ * 故進度以「已核准關卡數／總關卡數」計，制定日期另以 announceDate 是否已填
+ * 單獨呈現（announced）；制定日期未填時不算完成。submitForReview() 的
  * 8 項審查表阻擋條件不動，原型前四項是否併入亦未定案、不併入。
  */
 export const DOCUMENT_REVIEW_ORDER = [
@@ -381,7 +384,7 @@ export function approvalChecklistProgress(item: GuidelineDoc): {
   approved: number;
   /** 總關卡數（送審時依模板建出；草稿未送審為 0） */
   total: number;
-  /** KM 公告日是否已填（公告日即生效日候選；全部核准時自動填今天） */
+  /** 制定日期是否已填（制定日期即生效日候選；全部核准時自動填今天） */
   announced: boolean;
   /** 已完成項（含公告）：已核准關卡數＋公告已填 1 */
   done: number;
@@ -455,7 +458,10 @@ export function canDecideStep(
   return { ok: false, reason: `此關卡須由「${step.role}」審核。` };
 }
 
-/** 送審前置檢查：編號／主題、審查表全勾、簽名方式＋簽名人、模板兩段各至少一關。 */
+/** 送審前置檢查：編號／主題、模板兩段各至少一關。
+ * 品管審核表已從文件管理頁移除（2026-12-05，使用者要求：只移除 UI，資料不刪），
+ * 送審不再要求審查表全勾與簽名；既有 reviewForm 資料仍保留在文件主檔與版本快照內，
+ * 不刪除、不改寫。 */
 export function submitForReview(
   item: GuidelineDoc,
   templateSteps: DocumentApprovalTemplateStep[],
@@ -464,15 +470,6 @@ export function submitForReview(
   if (item.status !== "草稿") return { ok: false, reason: "只有草稿可以送審（退回修改後會回到草稿再重送）。" };
   if (!item.code.trim()) return { ok: false, reason: "請先填寫編號。" };
   if (!item.name.trim()) return { ok: false, reason: "請先填寫文件名稱／主題。" };
-  const unchecked = REVIEW_CONFIRM_ITEMS.filter(
-    (name) => item.reviewForm.confirmChecked[name] !== true,
-  );
-  if (unchecked.length > 0) {
-    return { ok: false, reason: `審查表確認項目尚未全部勾選（未勾：${unchecked.join("、")}）。` };
-  }
-  if (!item.reviewForm.signatureMethod || !item.reviewForm.signedName.trim()) {
-    return { ok: false, reason: "審查表簽名尚未完成（請選簽名方式並填簽名人姓名）。" };
-  }
   const templateCheck = validateTemplateSteps(templateSteps);
   if (!templateCheck.ok) return templateCheck;
   const steps = buildApprovalSteps(templateSteps);
@@ -493,7 +490,7 @@ export function submitForReview(
 
 /**
  * 核准／退回一關（純函式，不寫庫）：
- * - 核准：記決定；全部關卡核准 → 狀態「正式」，公告日未填時填今天（公告日即生效日候選）。
+ * - 核准：記決定；全部關卡核准 → 狀態「正式」，制定日期未填時填今天（制定日期即生效日候選）。
  * - 退回：原因必填；整鏈重置為待審核、狀態回草稿，修改後重送（不限次數，T2 未定前先這樣）。
  */
 export function decideApprovalStep(
@@ -608,7 +605,8 @@ export function nextDocumentVersion(version: string): string {
 
 /**
  * 文件新舊 diff（欄位級，修訂送審時比對舊版快照全文產生）：
- * 編號／名稱／類別／擬定單位／負責人／適用範圍／附件／修訂摘要。
+ * 編號／名稱／類別／擬定單位／負責人／附件／修訂摘要。
+ * 子類與適用範圍已從基本資料移除顯示（2026-12-05），diff 不再比對這兩欄；
  * 內容相同回空陣列；審查人看得到 diff 才准生效（頁面在送審時算出、
  * 存進 revisionDiff，內頁顯示）。
  */
@@ -619,14 +617,9 @@ export function diffGuidelineDoc(oldDoc: GuidelineDoc, newDoc: GuidelineDoc): st
   };
   show("編號", oldDoc.code, newDoc.code);
   show("名稱／主題", oldDoc.name, newDoc.name);
-  show("類別", `${oldDoc.category}${oldDoc.subCategory ? `／${oldDoc.subCategory}` : ""}`, `${newDoc.category}${newDoc.subCategory ? `／${newDoc.subCategory}` : ""}`);
+  show("類別", oldDoc.category, newDoc.category);
   show("擬定單位", oldDoc.ownerUnit, newDoc.ownerUnit);
   show("文件負責人", oldDoc.ownerName || oldDoc.ownerId, newDoc.ownerName || newDoc.ownerId);
-  show(
-    "適用範圍",
-    oldDoc.scope === "指定單位" ? `指定單位（${oldDoc.scopeUnitCodes.join("、")}）` : "全院",
-    newDoc.scope === "指定單位" ? `指定單位（${newDoc.scopeUnitCodes.join("、")}）` : "全院",
-  );
   const oldAttachments = oldDoc.attachments.join("、");
   const newAttachments = newDoc.attachments.join("、");
   if (oldAttachments !== newAttachments) lines.push(`附件：「${oldAttachments || "—"}」→「${newAttachments || "—"}」`);
@@ -743,9 +736,10 @@ export async function loadGuidelineDocVersionSnapshot(
  * - 逾期催繳：可設定、手動發（不做自動升級；手動催繳按鈕只寫軌跡＋記次，
  *   未實際發通知；升級對象填在設定裡，催繳時顯示給催繳人看）。
  * - 非護理簽名兩種都留（見審查表，第 2 期已做）。
- * 版次與生效日、效期未定案：修訂到期以「最近修訂日（無則公告日）＋修訂間隔月數」
+ * 版次與生效日、效期未定案：修訂到期以「修訂日期（無則制定日期）＋修訂間隔月數」
  * 算（NQMIS 三項 (b)：間隔可設定，預設 36 個月）；效期本身不寫死。
- * 每年審閱到期仍讀 nextReviewDate（是否改以設定重算未定案，見 reviewDueDates）。
+ * 每年審閱到期仍讀 nextReviewDate（是否改以設定重算未定案，見 reviewDueDates；
+ * 下次審閱日欄位已隱藏，新文件該欄恆空，每年審閱對新文件永遠「未排定」）。
  * 提醒預設值已定案：到期前 30 天提醒 1 次，管理者可改。
  */
 export const REVIEW_CASES_COLLECTION = "guidelineDocReviews";
@@ -820,8 +814,10 @@ export function daysToDue(todayISO: string, dueISO: string): number | null {
 /**
  * 某份文件的兩種到期日：
  * - 每年審閱＝下次審閱日（直接讀 nextReviewDate；是否改以 lastReviewDate＋
- *   annualReviewMonths 重算未定案，現行不改，設定只影響新文件到期日的預期）。
- * - 修訂＝最近修訂日（無則公告日）＋修訂間隔月數（設定 revisionIntervalMonths，預設 36）。
+ *   annualReviewMonths 重算未定案，現行不改，設定只影響新文件到期日的預期；
+ *   下次審閱日欄位已從表單／範本隱藏，新文件該欄恆空 → 每年審閱「未排定」，
+ *   待使用者確認是否改以審閱日期＋間隔重算）。
+ * - 修訂＝修訂日期（無則制定日期）＋修訂間隔月數（設定 revisionIntervalMonths，預設 36）。
  * 未傳設定時用預設值（36 個月），與舊行為（＋3 年）一致。
  */
 export function reviewDueDates(
@@ -904,7 +900,7 @@ export function todayLocalISODate(now: Date = new Date()): string {
  * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → Y+3年必須修訂；
  * D>=2+7/12 → Y+2年審閱，Y+3年須修訂；D>=1+7/12 → Y+1–Y+2年審閱；
  * D>=7/12 → Y+1年審閱；其餘或修訂日期缺失／無效 → 空白（不報錯）。
- * 注意：與第 4 期 reviewDueDates（修訂到期＝最近修訂日＋修訂間隔月數）
+ * 注意：與第 4 期 reviewDueDates（修訂到期＝修訂日期＋修訂間隔月數）
  * 是兩套並存的推估，本欄只做顯示，不取代現行到期清單與自動派案。
  */
 export function reviewScheduleText(
@@ -929,10 +925,10 @@ export function reviewScheduleText(
  * 清單「狀態」顯示（純函式）：
  * - 送審中 →「送審中：待OOO確認」，OOO＝目前待審關卡的具名指派者，
  *   未具名指派時以關卡角色代之（姓名沿用 maskName 遮罩）；
- * - 全部關卡核准、狀態正式、但公告日未填 →「送審完成，待公告」
- *   （正常流程最終核准時會自動填公告日為當天，此狀態主要出現在
+ * - 全部關卡核准、狀態正式、但制定日期未填 →「送審完成，待公告」
+ *   （正常流程最終核准時會自動填制定日期為當天，此狀態主要出現在
  *   匯入／舊資料的正式文件）；
- * - 其餘（草稿／廢止／正式且公告日已填）→「--」。
+ * - 其餘（草稿／廢止／正式且制定日期已填）→「--」。
  */
 export function documentReviewStatusText(item: GuidelineDoc): string {
   if (item.status === "送審中") {
@@ -1183,9 +1179,22 @@ export async function saveReviewCase(
 export const DOCUMENT_IMPORT_LENIENT_TEST_MODE = true;
 
 /**
- * 批次匯入範本表頭（2026-12-05 使用者指定順序）：
+ * 狀態手動調整測試開關（2026-12-05，使用者要求）：
+ * - true（測試期間）：文件表單的狀態欄位可手動調整（草稿／送審中／正式／廢止四項下拉），
+ *   方便測試；正式上線前須改回 false。
+ * - false（正式）：狀態欄位不可手填，狀態由審核流程決定（草稿送審→送審中，
+ *   全部核准→正式，退回→草稿，廢止按鈕→廢止）；表單只顯示目前狀態。
+ * 注意：此開關只影響表單手填，審核流程本身的狀態轉換（送審／核准／退回）不受開關影響。
+ */
+export const DOCUMENT_STATUS_MANUAL_TEST_MODE = true;
+
+/**
+ * 批次匯入範本表頭（2026-12-05 使用者指定順序，2026-12-05 基本資料改動後）：
  * 類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態在前，
- * 其餘既有欄（子類、版次、下次審閱日、適用範圍、附件、修訂摘要）在後；
+ * 其餘欄（版次、附件、修訂摘要）在後；
+ * 子類／下次審閱日／適用範圍已從範本移除（基本資料不再顯示、不再必填），
+ * 既有資料仍保留在模型內（見 GuidelineDoc），舊檔含這三欄仍可匯入（legacy 欄位，
+ * 見 parseGuidelineDocImportRows），只是新範本不再提供。
  * 欄名用畫面清單上的中文（名稱／負責單位／負責人／制定日期／修訂日期／審閱日期／狀態）。
  * 狀態值沿用 DOCUMENT_STATUSES（草稿、送審中、正式、廢止），未填預設「正式」。
  */
@@ -1199,10 +1208,7 @@ export const DOCUMENT_IMPORT_HEADERS = [
   "修訂日期",
   "審閱日期",
   "狀態",
-  "子類",
   "版次",
-  "下次審閱日",
-  "適用範圍",
   "附件",
   "修訂摘要",
 ] as const;
@@ -1231,10 +1237,7 @@ export function documentImportTemplateRows(): string[][] {
       "2024-01-15",
       "2024-01-15",
       "正式",
-      "專科",
       "v1.0",
-      "2025-01-15",
-      "全院",
       "",
       "紙本／Word 既有文件批次匯入",
     ],
@@ -1271,6 +1274,8 @@ function normalizeImportVersion(raw: string): { version: string; error: string }
 /**
  * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（新欄名為主，舊欄名為別名，
  * 見 DOCUMENT_IMPORT_HEADER_ALIASES；主題／名稱皆認）；
+ * 子類／下次審閱日／適用範圍三欄已不在新範本，但舊檔含這三欄時仍照常讀入存檔
+ * （legacy 欄位，不再顯示、不再必填；子類不合仍擋列，沿用舊驗證）；
  * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯、
  * 狀態不在四項；嚴格模式另擋名稱未填、負責人查無此人），通過的列照常匯入；
  * 回傳可匯入列、逐列錯誤與逐列警告。
@@ -1531,14 +1536,8 @@ export function parseGuidelineDocFromWordText(
         return values.lastReviewDate ?? "";
       case "狀態":
         return values.status ?? "";
-      case "子類":
-        return values.subCategory ?? "";
       case "版次":
         return values.version ?? "";
-      case "下次審閱日":
-        return "";
-      case "適用範圍":
-        return values.scope ?? "";
       case "附件":
         return "";
       case "修訂摘要":
@@ -1552,6 +1551,31 @@ export function parseGuidelineDocFromWordText(
     existingCodes,
     options,
   );
+  // 子類／適用範圍已不在新範本表頭（基本資料改動），但 Word 內文舊標記仍認：
+  // 解析出的值補回匯入列（存入模型、不顯示），舊 Word 檔仍可匯入。
+  // 子類不合仍擋下（新範本無此欄、解析函式不再驗，Word 路徑在此補驗）。
+  if (valid.length > 0) {
+    if (values.subCategory !== undefined) {
+      const allowedSubs =
+        (DOCUMENT_SUBCATEGORIES as Record<string, string[]>)[valid[0].category] ?? [];
+      if (
+        values.subCategory &&
+        allowedSubs.length > 0 &&
+        !allowedSubs.includes(values.subCategory)
+      ) {
+        return {
+          row: null,
+          error: `子類「${values.subCategory}」不屬於「${valid[0].category}」（可用：${allowedSubs.join("、")}）。`,
+          warnings,
+        };
+      }
+      if (values.subCategory && allowedSubs.length === 0) {
+        return { row: null, error: `「${valid[0].category}」無子類，請留空。`, warnings };
+      }
+      valid[0].subCategory = values.subCategory;
+    }
+    if (values.scope !== undefined) valid[0].scope = values.scope;
+  }
   if (valid.length > 0) return { row: valid[0], error: "", warnings };
   return { row: null, error: errors[0] ?? "Word 內容解析失敗。", warnings };
 }
@@ -1777,7 +1801,7 @@ export interface GuidelineDoc {
   ownerName: string;
   /** 版次（第 1 期先手填，預設 v1.0；版次與生效日規則見 T4）。 */
   version: string;
-  /** 公告日／最近修訂日／最近審閱日／下次審閱日（YYYY-MM-DD，可空）。 */
+  /** 制定日期／修訂日期／審閱日期／下次審閱日（YYYY-MM-DD，可空；下次審閱日欄位已隱藏，僅既有資料）。 */
   announceDate: string;
   lastRevisionDate: string;
   lastReviewDate: string;
@@ -1792,7 +1816,7 @@ export interface GuidelineDoc {
   revisionSummary: string;
   /** 關聯指標（系統自動產生；第 1 期尚未接指標模組，先留空陣列）。 */
   relatedIndicatorIds: string[];
-  /** 品管審核表（第 1 期佔位，第 2 期審核流程才真正使用）。 */
+  /** 品管審核表（2026-12-05 已從文件管理頁移除顯示與入口，資料保留；送審不再以它擋下）。 */
   reviewForm: DocumentReviewForm;
   /** 廢止理由（狀態為廢止時必填；第 2 期廢止審核上線後改由審核流程填寫）。 */
   abolishReason: string;

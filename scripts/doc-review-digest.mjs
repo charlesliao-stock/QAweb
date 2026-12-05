@@ -7,7 +7,9 @@
 * 1. 用 service account 讀 Firestore（guidelineDocs＋guidelineDocReviews＋
 * systemParams/documentApprovalSettings），以與前端 src/lib/documents.ts
 * 同等邏輯算出「即將到期／逾期」清單（每年審閱到期讀 nextReviewDate；
-* 修訂到期＝最近修訂日或公告日＋修訂間隔月數，皆吃設定值，不寫死）。
+* 修訂到期＝修訂日期（無則制定日期）＋修訂間隔月數，皆吃設定值，不寫死）。
+* 注意：下次審閱日欄位已從表單／範本隱藏（2026-12-05），新文件該欄恆空，
+* 每年審閱對新文件永遠未排定；此處仍讀既有資料的 nextReviewDate，不擅自重算。
 * 2. 按負責人彙整成一人一封 Email（收件信箱沿用開通帳號既有規則：
 * 職編去掉開頭的 0＋@kmuh.org.tw；無 ownerId 者不寄、列入待補名單）。
 * 3. 防重寄：同一案件同一到期區間內不重複寄——以 guidelineDocReviews 的
