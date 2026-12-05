@@ -187,32 +187,36 @@ check("第 4 期：到期清單只列正式文件且到期者；手動催繳只�
 
 /* ---------------- 2. 第 5 期編號與匯入 ---------------- */
 
-check("第 5 期：匯入範本表頭含編號／主題／類別／版次；解析只擋錯誤的列", () => {
+check("第 5 期：匯入範本表頭依序為類別／編號／名稱／負責單位／負責人／制定日期／修訂日期／審閱日期／狀態；解析只擋錯誤的列", () => {
   const template = lib.documentImportTemplateRows();
-  if (!template[0].includes("編號") || !template[0].includes("主題") || !template[0].includes("版次")) {
-    throw new Error("範本表頭應含編號／主題／版次");
+  const expectedHead = ["類別", "編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "狀態"];
+  if (JSON.stringify(template[0].slice(0, 9)) !== JSON.stringify(expectedHead)) {
+    throw new Error(`範本表頭前 9 欄應為 ${expectedHead.join("／")}，實為 ${template[0].slice(0, 9).join("／")}`);
   }
+  if (!template[0].includes("版次")) throw new Error("範本表頭應含版次");
   const header = template[0];
   const rows = [
     header,
-    ["護理-腫瘤-3-0029", "照護標準甲", "照護標準", "專科", "9B", "廖O凱", "v2.0", "2024-01-15", "2024-01-15", "2024-01-15", "2025-01-15", "全院", "", ""],
-    ["護理-腫瘤-3-0029", "重複編號", "照護標準", "專科", "9B", "廖O凱", "", "", "", "", "", "全院", "", ""],
-    ["", "缺編號", "照護標準", "", "", "", "", "", "", "", "", "", "", ""],
-    ["C-999", "類別錯誤", "不是五類", "", "", "", "", "", "", "", "", "", "", ""],
-    ["C-100", "版次預設", "護理技術", "", "", "", "", "", "", "", "", "", "", ""],
+    ["照護標準", "護理-腫瘤-3-0029", "照護標準甲", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "專科", "v2.0", "2025-01-15", "全院", "", ""],
+    ["照護標準", "護理-腫瘤-3-0029", "重複編號", "9B", "廖O凱", "", "", "", "", "專科", "", "", "全院", "", ""],
+    ["照護標準", "", "缺編號", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["不是五類", "C-999", "類別錯誤", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["護理技術", "C-100", "版次預設", "", "", "", "", "", "", "", "", "", "", "", ""],
   ];
   const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set());
   if (valid.length !== 2) throw new Error(`應通過 2 列，實為 ${valid.length} 列`);
   if (errors.length !== 3) throw new Error(`應擋 3 列，實為 ${errors.length} 列：${errors.join("｜")}`);
   if (valid[0].version !== "v2.0") throw new Error("版次有填應用填的版次");
   if (valid[1].version !== "v1.0") throw new Error("版次未填應預設 v1.0");
+  if (valid[0].status !== "正式") throw new Error("狀態有填「正式」應用填的狀態");
+  if (valid[1].status !== "正式") throw new Error("狀態未填應預設正式");
   const existing = lib.parseGuidelineDocImportRows(rows, new Set(["護理-腫瘤-3-0029"]));
   if (existing.valid.length !== 1) throw new Error("既有編號應整列擋下");
 });
 
 check("第 5 期：匯入成正式文件，版次於匯入時登錄、軌跡記批次匯入", () => {
   const { valid } = lib.parseGuidelineDocImportRows(lib.documentImportTemplateRows().slice(0, 1).concat([
-    ["護理-腫瘤-3-0029", "非黑色素瘤皮膚癌照護標準", "照護標準", "專科", "9B", "廖O凱", "v1.0", "2024-01-15", "2024-01-15", "2024-01-15", "2025-01-15", "全院", "", "紙本匯入"],
+    ["照護標準", "護理-腫瘤-3-0029", "非黑色素瘤皮膚癌照護標準", "9B", "廖O凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "專科", "v1.0", "2025-01-15", "全院", "", "紙本匯入"],
   ]), new Set());
   const doc = lib.buildImportedGuidelineDoc(valid[0], actor);
   if (doc.status !== "正式") throw new Error("匯入文件狀態應為正式");

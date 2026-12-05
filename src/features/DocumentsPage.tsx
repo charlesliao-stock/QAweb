@@ -233,7 +233,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; code?: string; version?: string }[]>([]);
+  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; warnings: string[]; code?: string; version?: string }[]>([]);
   const importFileRef = useRef<HTMLInputElement>(null);
   const importWordFileRef = useRef<HTMLInputElement>(null);
   // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄）
@@ -542,25 +542,40 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 第 5 期：批次匯入（Excel／CSV；只擋錯誤的列，通過的照常匯入成正式文件第 1 版＋版本快照）。
+  // 第 5 期：批次匯入（Excel／CSV；只擋錯誤的列，通過的照常匯入成第 1 版＋版本快照；
+  // 狀態依「狀態」欄，未填預設正式；測試期間欄位缺值／負責人查無此人只警告不擋列）。
+  // 負責人比對用人員名單（users 集合姓名）：載入失敗時回傳 undefined，略過比對、不擋匯入。
+  const loadKnownOwnerNames = async (): Promise<Set<string> | undefined> => {
+    try {
+      const snap = await loadRefCollection("users");
+      return new Set(snap.docs.map((item) => {
+        const data = item.data() as Record<string, unknown>;
+        return typeof data.name === "string" ? data.name.trim() : "";
+      }).filter(Boolean));
+    } catch {
+      return undefined;
+    }
+  };
+
   const handleImportFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0 || !canEdit) return;
     setImporting(true);
     setError("");
     try {
-      const results: { fileName: string; imported: number; errors: string[] }[] = [];
+      const knownOwnerNames = await loadKnownOwnerNames();
+      const results: { fileName: string; imported: number; errors: string[]; warnings: string[] }[] = [];
       for (const file of list) {
         const sheets = await readWorkbookFile(file);
         const rows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
         const existing = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
-        const result = await importGuidelineDocs(rows, existing, { id: actorId, name: actorName });
-        results.push({ fileName: file.name, imported: result.imported, errors: result.errors });
+        const result = await importGuidelineDocs(rows, existing, { id: actorId, name: actorName }, { knownOwnerNames });
+        results.push({ fileName: file.name, imported: result.imported, errors: result.errors, warnings: result.warnings });
       }
       setImportResults(results);
       await reload();
       const total = results.reduce((sum, item) => sum + item.imported, 0);
-      onAction(`批次匯入完成：共匯入 ${total} 份文件（正式文件，版次於匯入時登錄）`);
+      onAction(`批次匯入完成：共匯入 ${total} 份文件（版次於匯入時登錄）`);
     } catch (cause) {
       setError(toErrorMessage(cause, "批次匯入失敗，請確認檔案格式（Excel／CSV，工作表「文件清單」）。"));
     } finally {
@@ -569,7 +584,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；只擋錯誤的檔，通過的照常匯入成正式文件第 1 版＋版本快照）。
+  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；只擋錯誤的檔，通過的照常匯入成第 1 版＋版本快照；
+  // 狀態依內文「狀態：」標記，未填預設正式；測試期間欄位缺值／負責人查無此人只警告不擋）。
   // 不支援 .doc（舊版二進位格式）、PDF、圖片掃描檔——選到時逐檔擋下並列原因，不擋其他正確檔案。
   const handleImportWordFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
@@ -577,34 +593,35 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     setImporting(true);
     setError("");
     try {
-      const results: { fileName: string; imported: number; errors: string[]; code?: string; version?: string }[] = [];
+      const knownOwnerNames = await loadKnownOwnerNames();
+      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; code?: string; version?: string }[] = [];
       const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
       for (const file of list) {
         if (!/\.docx$/i.test(file.name)) {
           const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "（無副檔名）";
-          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`] });
+          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`], warnings: [] });
           continue;
         }
         try {
           const text = await extractDocxText(file);
-          const { row, error } = parseGuidelineDocFromWordText(text, file.name, seen);
+          const { row, error, warnings } = parseGuidelineDocFromWordText(text, file.name, seen, { knownOwnerNames });
           if (!row) {
-            results.push({ fileName: file.name, imported: 0, errors: [error] });
+            results.push({ fileName: file.name, imported: 0, errors: [error], warnings: [] });
             continue;
           }
           const doc = buildImportedGuidelineDoc(row, { id: actorId, name: actorName });
           await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
           await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
           seen.add(row.code);
-          results.push({ fileName: file.name, imported: 1, errors: [], code: row.code, version: row.version });
+          results.push({ fileName: file.name, imported: 1, errors: [], warnings, code: row.code, version: row.version });
         } catch (cause) {
-          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")] });
+          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")], warnings: [] });
         }
       }
       setImportResults(results);
       await reload();
       const succeeded = results.filter((item) => item.imported > 0).length;
-      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded} 件（正式文件，版次於匯入時登錄）`);
+      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded} 件（版次於匯入時登錄）`);
     } catch (cause) {
       setError(toErrorMessage(cause, "Word 批次匯入失敗，請確認檔案格式（.docx，一檔一份文件）。"));
     } finally {
@@ -972,9 +989,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號整列擋下）。
-                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／主題：／類別：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
-                    匯入成正式文件，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
+                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態（狀態：草稿／送審中／正式／廢止，未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
+                    匯入成第 1 版，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
                     衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
+                    測試期間寬鬆驗證：欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。
                   </p>
                   <div className="capa-action-bar">
                     <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
@@ -987,6 +1005,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                     <div key={`${result.fileName}-${index}`}>
                       <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `匯入 ${result.imported} 份${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}。`}</p>
                       {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
+                      {result.warnings.map((line, lineIndex) => <p key={`warn-${lineIndex}`}><small>提醒：{line}</small></p>)}
                     </div>
                   ))}
                 </>

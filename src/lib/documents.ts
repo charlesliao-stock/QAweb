@@ -1166,43 +1166,73 @@ export async function saveReviewCase(
  *   未填預設 v1.0），各項資料及版本於匯入時登錄，版本快照全文一併寫入。
  *   （2026-12-05 新增 Word 直匯：.docx 一檔一份文件，見 parseGuidelineDocFromWordText，
  *   Word 內容不再需要先整理進範本表格。）
- * - 匯入的文件是院內既有正式文件：狀態直接記「正式」（不重跑審核流程），
- *   軌跡記「批次匯入」；日後修訂仍須走審核流程。
+ * - 匯入的文件是院內既有正式文件：狀態依「狀態」欄（草稿、送審中、正式、廢止），
+ *   未填預設「正式」（不重跑審核流程），軌跡記「批次匯入」；日後修訂仍須走審核流程。
  * - 衛教影音／電子書檔案本體維持現狀存放：匯入只登錄附件名稱／連結，
  *   不搬移、不改存放方式（存放方式定案原文未提，仍待確認）。
  */
+/**
+ * 測試期間寬鬆驗證開關（2026-12-05，使用者要求）：
+ * - true（測試期間）：欄位缺值、負責人查無此人不擋該筆，通過並在匯入結果列警告，
+ *   讓使用者事後補；正式上線前須改回 false。
+ * - false（正式）：名稱未填擋列、負責人有填但在人員名單內查無此人擋列，
+ *   其餘缺值仍只警告（見 parseGuidelineDocImportRows）。
+ * 編號缺失／重複、類別不在五類、子類不合、版次格式錯、狀態不在四項，
+ * 兩種模式皆擋列（編號是唯一鍵，無編號無法建檔與去重）。
+ */
+export const DOCUMENT_IMPORT_LENIENT_TEST_MODE = true;
+
+/**
+ * 批次匯入範本表頭（2026-12-05 使用者指定順序）：
+ * 類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態在前，
+ * 其餘既有欄（子類、版次、下次審閱日、適用範圍、附件、修訂摘要）在後；
+ * 欄名用畫面清單上的中文（名稱／負責單位／負責人／制定日期／修訂日期／審閱日期／狀態）。
+ * 狀態值沿用 DOCUMENT_STATUSES（草稿、送審中、正式、廢止），未填預設「正式」。
+ */
 export const DOCUMENT_IMPORT_HEADERS = [
-  "編號",
-  "主題",
   "類別",
+  "編號",
+  "名稱",
+  "負責單位",
+  "負責人",
+  "制定日期",
+  "修訂日期",
+  "審閱日期",
+  "狀態",
   "子類",
-  "擬定單位",
-  "文件負責人",
   "版次",
-  "公告日",
-  "最近修訂日",
-  "最近審閱日",
   "下次審閱日",
   "適用範圍",
   "附件",
   "修訂摘要",
 ] as const;
 
+/** 舊欄名別名（舊範本／舊檔仍可匯入：表頭舊名對照到新欄名）。 */
+const DOCUMENT_IMPORT_HEADER_ALIASES: Record<string, string> = {
+  "主題": "名稱",
+  "擬定單位": "負責單位",
+  "文件負責人": "負責人",
+  "公告日": "制定日期",
+  "最近修訂日": "修訂日期",
+  "最近審閱日": "審閱日期",
+};
+
 /** 匯入範本表頭＋一列範例（下載範本用；範例列不匯入）。 */
 export function documentImportTemplateRows(): string[][] {
   return [
     [...DOCUMENT_IMPORT_HEADERS],
     [
+      "照護標準",
       "護理-腫瘤-3-0029",
       "非黑色素瘤皮膚癌照護標準",
-      "照護標準",
-      "專科",
       "9B",
       "廖O凱",
+      "2024-01-15",
+      "2024-01-15",
+      "2024-01-15",
+      "正式",
+      "專科",
       "v1.0",
-      "2024-01-15",
-      "2024-01-15",
-      "2024-01-15",
       "2025-01-15",
       "全院",
       "",
@@ -1211,7 +1241,7 @@ export function documentImportTemplateRows(): string[][] {
   ];
 }
 
-/** 匯入列（範本一列解析後的結果；版次未填預設 v1.0）。 */
+/** 匯入列（範本一列解析後的結果；版次未填預設 v1.0、狀態未填預設「正式」）。 */
 export interface GuidelineDocImportRow {
   code: string;
   name: string;
@@ -1224,6 +1254,7 @@ export interface GuidelineDocImportRow {
   lastRevisionDate: string;
   lastReviewDate: string;
   nextReviewDate: string;
+  status: DocumentStatus;
   scope: string;
   attachments: string[];
   revisionSummary: string;
@@ -1238,25 +1269,41 @@ function normalizeImportVersion(raw: string): { version: string; error: string }
 }
 
 /**
- * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（主題／名稱皆認）；
- * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯），
- * 通過的列照常匯入；回傳可匯入列與逐列錯誤。
+ * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（新欄名為主，舊欄名為別名，
+ * 見 DOCUMENT_IMPORT_HEADER_ALIASES；主題／名稱皆認）；
+ * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯、
+ * 狀態不在四項；嚴格模式另擋名稱未填、負責人查無此人），通過的列照常匯入；
+ * 回傳可匯入列、逐列錯誤與逐列警告。
+ * 測試期間寬鬆驗證（DOCUMENT_IMPORT_LENIENT_TEST_MODE＝true）：欄位缺值、
+ * 負責人查無此人不擋該筆，改列警告（註明缺了什麼、負責人找不到），讓使用者事後補；
+ * 正式上線前把開關改回 false，即恢復嚴格驗證。
+ * knownOwnerNames（人員名單姓名集合）：有傳才比對負責人，未傳不比對、不警告。
  */
 export function parseGuidelineDocImportRows(
   rows: string[][],
   existingCodes: Set<string>,
-): { valid: GuidelineDocImportRow[]; errors: string[] } {
+  options: { knownOwnerNames?: Set<string> } = {},
+): { valid: GuidelineDocImportRow[]; errors: string[]; warnings: string[] } {
   const valid: GuidelineDocImportRow[] = [];
   const errors: string[] = [];
-  if (rows.length === 0) return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"] };
+  const warnings: string[] = [];
+  if (rows.length === 0) {
+    return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"], warnings };
+  }
   const header = rows[0].map((cell) => cell.trim());
-  const col = (name: string): number => header.indexOf(name);
+  const headerIndex = new Map<string, number>();
+  header.forEach((cell, index) => {
+    const canonical = DOCUMENT_IMPORT_HEADER_ALIASES[cell] ?? cell;
+    if (!headerIndex.has(canonical)) headerIndex.set(canonical, index);
+  });
+  const col = (name: string): number => headerIndex.get(name) ?? -1;
   const codeIdx = col("編號");
-  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"] };
-  const nameIdx = col("主題") >= 0 ? col("主題") : col("名稱");
-  if (nameIdx < 0) return { valid, errors: ["缺少「主題」欄（請下載範本填寫）。"] };
+  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"], warnings };
+  const nameIdx = col("名稱");
+  if (nameIdx < 0) return { valid, errors: ["缺少「名稱」欄（請下載範本填寫）。"], warnings };
   const cell = (row: string[], index: number): string =>
     index >= 0 && index < row.length ? row[index].trim() : "";
+  const lenient = DOCUMENT_IMPORT_LENIENT_TEST_MODE;
   const seen = new Set<string>([...existingCodes].map((code) => code.trim()));
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
@@ -1265,10 +1312,16 @@ export function parseGuidelineDocImportRows(
     const code = cell(row, codeIdx);
     const name = cell(row, nameIdx);
     const rowErrors: string[] = [];
+    const rowWarnings: string[] = [];
     if (!code) rowErrors.push("編號未填");
     else if (seen.has(code)) rowErrors.push(`編號「${code}」已存在（編號唯一、永不重用）`);
-    if (!name) rowErrors.push("主題未填");
-    const category = cell(row, col("類別")) || "照護標準";
+    if (!name) {
+      if (lenient) rowWarnings.push("名稱未填");
+      else rowErrors.push("名稱未填");
+    }
+    const categoryRaw = cell(row, col("類別"));
+    const category = categoryRaw || "照護標準";
+    if (!categoryRaw) rowWarnings.push("類別未填，已預設為「照護標準」");
     if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(category)) {
       rowErrors.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材）`);
     }
@@ -1282,9 +1335,36 @@ export function parseGuidelineDocImportRows(
     }
     const { version, error: versionError } = normalizeImportVersion(cell(row, col("版次")));
     if (versionError) rowErrors.push(versionError);
+    const ownerUnit = cell(row, col("負責單位"));
+    if (!ownerUnit) rowWarnings.push("負責單位未填");
+    const ownerName = cell(row, col("負責人"));
+    if (!ownerName) {
+      rowWarnings.push("負責人未填");
+    } else if (options.knownOwnerNames && !options.knownOwnerNames.has(ownerName)) {
+      if (lenient) rowWarnings.push(`負責人「${ownerName}」在人員名單內查無此人，請事後確認`);
+      else rowErrors.push(`負責人「${ownerName}」在人員名單內查無此人`);
+    }
+    const announceDate = toISODate(cell(row, col("制定日期")));
+    if (!announceDate) rowWarnings.push("制定日期未填");
+    const lastRevisionDate = toISODate(cell(row, col("修訂日期")));
+    if (!lastRevisionDate) rowWarnings.push("修訂日期未填");
+    const lastReviewDate = toISODate(cell(row, col("審閱日期")));
+    if (!lastReviewDate) rowWarnings.push("審閱日期未填");
+    const statusRaw = cell(row, col("狀態"));
+    let status: DocumentStatus = "正式";
+    if (!statusRaw) {
+      rowWarnings.push("狀態未填，已預設為「正式」");
+    } else if ((DOCUMENT_STATUSES as readonly string[]).includes(statusRaw)) {
+      status = statusRaw as DocumentStatus;
+    } else {
+      rowErrors.push(`狀態「${statusRaw}」不在選項（草稿、送審中、正式、廢止）`);
+    }
     if (rowErrors.length > 0) {
       errors.push(`第 ${lineNo} 列（編號 ${code || "未填"}）：${rowErrors.join("；")}。`);
       continue;
+    }
+    if (rowWarnings.length > 0) {
+      warnings.push(`第 ${lineNo} 列（編號 ${code || "未填"}）：${rowWarnings.join("；")}。`);
     }
     seen.add(code);
     valid.push({
@@ -1292,13 +1372,14 @@ export function parseGuidelineDocImportRows(
       name,
       category,
       subCategory,
-      ownerUnit: cell(row, col("擬定單位")),
-      ownerName: cell(row, col("文件負責人")),
+      ownerUnit,
+      ownerName,
       version,
-      announceDate: toISODate(cell(row, col("公告日"))),
-      lastRevisionDate: toISODate(cell(row, col("最近修訂日"))),
-      lastReviewDate: toISODate(cell(row, col("最近審閱日"))),
+      announceDate,
+      lastRevisionDate,
+      lastReviewDate,
       nextReviewDate: toISODate(cell(row, col("下次審閱日"))),
+      status,
       scope: cell(row, col("適用範圍")) || "全院",
       attachments: cell(row, col("附件"))
         .split(/[、\n;；]+/)
@@ -1307,7 +1388,7 @@ export function parseGuidelineDocImportRows(
       revisionSummary: cell(row, col("修訂摘要")),
     });
   }
-  return { valid, errors };
+  return { valid, errors, warnings };
 }
 
 /**
@@ -1330,6 +1411,7 @@ type WordDocField =
   | "announceDate"
   | "lastRevisionDate"
   | "lastReviewDate"
+  | "status"
   | "scope"
   | "revisionSummary";
 
@@ -1341,30 +1423,37 @@ const WORD_DOC_MARKERS: Record<string, WordDocField> = {
   "類別": "category",
   "子類": "subCategory",
   "擬定單位": "ownerUnit",
+  "負責單位": "ownerUnit",
   "文件負責人": "ownerName",
   "負責人": "ownerName",
   "版次": "version",
   "版本": "version",
   "公告日": "announceDate",
+  "制定日期": "announceDate",
   "最近修訂日": "lastRevisionDate",
+  "修訂日期": "lastRevisionDate",
   "最近審閱日": "lastReviewDate",
+  "審閱日期": "lastReviewDate",
+  "狀態": "status",
   "適用範圍": "scope",
   "修訂摘要": "revisionSummary",
 };
 
 /**
  * Word 全文轉匯入列（純函式）：先依上表抽欄位，再走同一套
- * parseGuidelineDocImportRows 驗證（編號必填且唯一永不重用、主題必填、
- * 類別五類、子類合乎類別、版次 vX.Y；版次未填預設 v1.0、類別未填預設
- * 照護標準、適用範圍未填預設全院）。
+ * parseGuidelineDocImportRows 驗證（編號必填且唯一永不重用、類別五類、
+ * 子類合乎類別、版次 vX.Y、狀態四項；版次未填預設 v1.0、類別未填預設
+ * 照護標準、狀態未填預設正式、適用範圍未填預設全院）。
  * 主題備援：第一個非標記行（第一個標題行）→ 檔名（去副檔名）；
- * 編號無備援，找不到＝該檔失敗。
+ * 編號無備援，找不到＝該檔失敗。回傳列、錯誤與警告（警告見
+ * parseGuidelineDocImportRows；測試期間寬鬆驗證開關同 Excel 路徑）。
  */
 export function parseGuidelineDocFromWordText(
   text: string,
   fileName: string,
   existingCodes: Set<string>,
-): { row: GuidelineDocImportRow | null; error: string } {
+  options: { knownOwnerNames?: Set<string> } = {},
+): { row: GuidelineDocImportRow | null; error: string; warnings: string[] } {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -1424,26 +1513,28 @@ export function parseGuidelineDocFromWordText(
   }
   const row: string[] = [...DOCUMENT_IMPORT_HEADERS].map((header) => {
     switch (header) {
-      case "編號":
-        return values.code ?? "";
-      case "主題":
-        return values.name ?? "";
       case "類別":
         return values.category ?? "";
+      case "編號":
+        return values.code ?? "";
+      case "名稱":
+        return values.name ?? "";
+      case "負責單位":
+        return values.ownerUnit ?? "";
+      case "負責人":
+        return values.ownerName ?? "";
+      case "制定日期":
+        return values.announceDate ?? "";
+      case "修訂日期":
+        return values.lastRevisionDate ?? "";
+      case "審閱日期":
+        return values.lastReviewDate ?? "";
+      case "狀態":
+        return values.status ?? "";
       case "子類":
         return values.subCategory ?? "";
-      case "擬定單位":
-        return values.ownerUnit ?? "";
-      case "文件負責人":
-        return values.ownerName ?? "";
       case "版次":
         return values.version ?? "";
-      case "公告日":
-        return values.announceDate ?? "";
-      case "最近修訂日":
-        return values.lastRevisionDate ?? "";
-      case "最近審閱日":
-        return values.lastReviewDate ?? "";
       case "下次審閱日":
         return "";
       case "適用範圍":
@@ -1456,15 +1547,16 @@ export function parseGuidelineDocFromWordText(
         return "";
     }
   });
-  const { valid, errors } = parseGuidelineDocImportRows(
+  const { valid, errors, warnings } = parseGuidelineDocImportRows(
     [[...DOCUMENT_IMPORT_HEADERS], row],
     existingCodes,
+    options,
   );
-  if (valid.length > 0) return { row: valid[0], error: "" };
-  return { row: null, error: errors[0] ?? "Word 內容解析失敗。" };
+  if (valid.length > 0) return { row: valid[0], error: "", warnings };
+  return { row: null, error: errors[0] ?? "Word 內容解析失敗。", warnings };
 }
 
-/** 匯入列轉文件（純函式）：狀態直接記「正式」，軌跡記批次匯入；版次即登錄的版本。 */
+/** 匯入列轉文件（純函式）：狀態依匯入列（未填預設「正式」），軌跡記批次匯入；版次即登錄的版本。 */
 export function buildImportedGuidelineDoc(
   row: GuidelineDocImportRow,
   actor: { id: string; name: string },
@@ -1487,12 +1579,12 @@ export function buildImportedGuidelineDoc(
     lastRevisionDate: row.lastRevisionDate,
     lastReviewDate: row.lastReviewDate,
     nextReviewDate: row.nextReviewDate,
-    status: "正式",
+    status: row.status,
     scope: row.scope === "指定單位" ? "指定單位" : "全院",
     scopeUnitCodes: [],
     attachments: row.attachments,
     revisionSummary: row.revisionSummary,
-    history: [historyEntry(actor, "批次匯入", `紙本／Word 既有文件匯入，版次 ${row.version} 於匯入時登錄；衛教檔案本體維持現狀存放`)],
+    history: [historyEntry(actor, "批次匯入", `紙本／Word 既有文件匯入，版次 ${row.version} 於匯入時登錄，狀態 ${row.status}；衛教檔案本體維持現狀存放`)],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     createdBy: actor.id,
@@ -1502,14 +1594,16 @@ export function buildImportedGuidelineDoc(
 
 /**
  * 批次匯入（寫庫）：通過的列逐筆寫入主檔＋版本快照全文（匯入時登錄）；
- * 錯誤的列只擋該列、不擋整批；回傳匯入筆數與逐列錯誤。
+ * 錯誤的列只擋該列、不擋整批；回傳匯入筆數、逐列錯誤與逐列警告
+ * （警告：測試期間寬鬆驗證下通過但有缺值／負責人查無此人的列）。
  */
 export async function importGuidelineDocs(
   rows: string[][],
   existingCodes: Set<string>,
   actor: { id: string; name: string },
-): Promise<{ imported: number; errors: string[] }> {
-  const { valid, errors } = parseGuidelineDocImportRows(rows, existingCodes);
+  options: { knownOwnerNames?: Set<string> } = {},
+): Promise<{ imported: number; errors: string[]; warnings: string[] }> {
+  const { valid, errors, warnings } = parseGuidelineDocImportRows(rows, existingCodes, options);
   let imported = 0;
   for (const row of valid) {
     const doc = buildImportedGuidelineDoc(row, actor);
@@ -1517,7 +1611,7 @@ export async function importGuidelineDocs(
     await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
     imported++;
   }
-  return { imported, errors };
+  return { imported, errors, warnings };
 }
 
 
