@@ -1,5 +1,7 @@
 /** 指標資料模型（需求規格書 v2.1＋2026-11-03 新規格） */
 
+import type { DocumentNote } from "./documents";
+
 export const TEN_STEP_TITLES = [
   "負責單位",
   "照護範圍",
@@ -518,6 +520,18 @@ export interface IndicatorListRow {
   mainThreshold: number;
   /** 基本資料閾值；null＝未填 */
   basicThreshold: number | null;
+  /** 子類（v1.89.27：沿用文件 DOCUMENT_SUBCATEGORIES["護理指標"]＝結構類／過程類／結果類；舊指標留空）。 */
+  subCategory?: string;
+  /** 制定日期（YYYY-MM-DD；舊指標留空）。 */
+  createdDate?: string;
+  /** 修訂日期（YYYY-MM-DD；舊指標留空）。 */
+  lastRevisionDate?: string;
+  /** 審閱日期（YYYY-MM-DD；舊指標留空）。 */
+  lastReviewDate?: string;
+  /** 負責人職編陣列。 */
+  owners?: string[];
+  /** 多筆文字備註（同文件 DocumentNote 形狀；舊指標留空陣列）。 */
+  notes?: IndicatorNote[];
 }
 
 /**
@@ -581,13 +595,17 @@ export function filterIndicators<T extends { code: string; name: string }>(
   );
 }
 
-/** 指標清單可排序欄位（v1.17：移除版本欄） */
+/** 指標清單可排序欄位（v1.17：移除版本欄；v1.89.27：加子類／三日期） */
 export type IndicatorSortKey =
   | "code"
   | "name"
   | "group"
   | "threshold"
-  | "status";
+  | "status"
+  | "subCategory"
+  | "createdDate"
+  | "lastRevisionDate"
+  | "lastReviewDate";
 
 export function indicatorSortValue(
   row: IndicatorListRow,
@@ -605,6 +623,14 @@ export function indicatorSortValue(
       return indicatorDisplayThreshold(row);
     case "status":
       return row.status;
+    case "subCategory":
+      return row.subCategory ?? "";
+    case "createdDate":
+      return row.createdDate ?? "";
+    case "lastRevisionDate":
+      return row.lastRevisionDate ?? "";
+    case "lastReviewDate":
+      return row.lastReviewDate ?? "";
   }
 }
 
@@ -622,6 +648,173 @@ export function compareIndicatorRows(
       ? va - vb
       : String(va).localeCompare(String(vb), "zh-Hant");
   return dir === 1 ? c : -c;
+}
+
+/* ================= 指標重整（v1.89.27 第三批，計畫 §1.3、§9、§10） ================= */
+
+/**
+ * 指標子類三值：沿用文件 DOCUMENT_SUBCATEGORIES["護理指標"]（結構類／過程類／
+ * 結果類）。此處寫死同一組值（不 import documents.ts，避免 import.ts 的零依賴
+ * 被拉入 db／firebase；兩邊相等由測試鎖定）。
+ */
+export const INDICATOR_SUBCATEGORIES: readonly string[] = [
+  "結構類",
+  "過程類",
+  "結果類",
+];
+
+/** 多筆文字備註：與文件 DocumentNote 同型（見 documents.ts；只用 type import，不拉執行期依賴）。 */
+export type IndicatorNote = DocumentNote;
+
+/** 備註 id 產生器（指標用前綴 in-，與文件 dn- 區分）。 */
+export function newIndicatorNoteId(): string {
+  return `in-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function asNoteString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** 正規化指標備註陣列（舊資料／缺值回空陣列；空白文字的筆不保留）。 */
+export function normalizeIndicatorNotes(raw: unknown): import("./documents").DocumentNote[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    .map((row) => ({
+      id: asNoteString(row.id),
+      text: asNoteString(row.text),
+      authorId: asNoteString(row.authorId),
+      authorName: asNoteString(row.authorName),
+      createdAt: asNoteString(row.createdAt),
+    }))
+    .filter((note) => note.text !== "");
+}
+
+/** 最後一筆備註（清單顯示用；無備註回 null）。 */
+export function lastIndicatorNote(
+  notes: import("./documents").DocumentNote[],
+): import("./documents").DocumentNote | null {
+  return notes.length > 0 ? notes[notes.length - 1] : null;
+}
+
+/** 清單備註格摘要：只顯示最後一筆文字，無備註顯示「—」。 */
+export function indicatorNoteSummary(notes: import("./documents").DocumentNote[]): string {
+  const last = lastIndicatorNote(notes);
+  return last ? last.text : "—";
+}
+
+/** 新增一筆備註（純函式）：附加到陣列尾端，歷史不覆寫；空白不新增。 */
+export function addIndicatorNote(
+  notes: import("./documents").DocumentNote[],
+  text: string,
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; notes?: import("./documents").DocumentNote[] } {
+  if (!text.trim()) return { ok: false, reason: "請填寫備註內容。" };
+  const note: import("./documents").DocumentNote = {
+    id: newIndicatorNoteId(),
+    text: text.trim(),
+    authorId: actor.id,
+    authorName: actor.name,
+    createdAt: new Date().toISOString(),
+  };
+  return { ok: true, reason: "", notes: [...(notes ?? []), note] };
+}
+
+/**
+ * 指標狀態 → 審核流程三種呈現（計畫 §10.3 草案，核准映射語意存疑、待使用者確認）：
+ * 草稿→--、退回→--、送審→送審中（不帶人名，指標無關卡指派者）、
+ * 核准→送審完成，待公告、啟用→--、停用→--。
+ */
+export function indicatorReviewStatusText(status: string): string {
+  if (status === "送審") return "送審中";
+  if (status === "核准") return "送審完成，待公告";
+  return "--";
+}
+
+/** 指標狀態篩選三種審核流程呈現（與文件 DOCUMENT_REVIEW_STATUS_OPTIONS 同值）。 */
+export const INDICATOR_REVIEW_STATUS_OPTIONS = [
+  "--",
+  "送審中",
+  "送審完成，待公告",
+] as const;
+
+/** 嚴格 YYYY-MM-DD 才採認，否則回空字串（舊資料／匯入髒值不進計算）。 */
+export function indicatorISODate(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (
+    d.getFullYear() !== Number(m[1]) ||
+    d.getMonth() !== Number(m[2]) - 1 ||
+    d.getDate() !== Number(m[3])
+  )
+    return "";
+  return value.trim();
+}
+
+/** 依月份加 N 個月（修訂到期日＝修訂日期＋36 個月，無則制定日期＋36 個月；月底溢位自動收斂）。 */
+export function addMonthsToISODate(dateISO: string, months: number): string {
+  const base = indicatorISODate(dateISO);
+  if (!base) return "";
+  const y = Number(base.slice(0, 4));
+  const m = Number(base.slice(5, 7));
+  const d = Number(base.slice(8, 10));
+  const total = (y * 12 + (m - 1) + months);
+  const ny = Math.floor(total / 12);
+  const nm = total - ny * 12 + 1;
+  const lastDay = new Date(ny, nm, 0).getDate();
+  const nd = Math.min(d, lastDay);
+  return `${ny}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+}
+
+/** 指標修訂到期日：修訂日期（無則制定日期）＋36 個月；兩者皆無回空字串。 */
+export function indicatorRevisionDueDate(row: {
+  lastRevisionDate?: string;
+  createdDate?: string;
+}): string {
+  const base = indicatorISODate(row.lastRevisionDate) || indicatorISODate(row.createdDate);
+  if (!base) return "";
+  return addMonthsToISODate(base, 36);
+}
+
+/**
+ * 指標統計卡「逾期未完成」：修訂到期日＜今天，且狀態仍啟用（指標的正式態；
+ * 防禦性亦認「正式」，若未來出現該狀態值）。草稿／送審／停用不計。
+ */
+export function isIndicatorRevisionOverdue(
+  row: { status?: string; lastRevisionDate?: string; createdDate?: string },
+  todayISO: string,
+): boolean {
+  if (row.status !== "啟用" && row.status !== "正式") return false;
+  const due = indicatorRevisionDueDate(row);
+  return !!due && due < todayISO;
+}
+
+/**
+ * 指標統計卡計數（純函式）：總數／新增（嚴格版 status === 草稿）／
+ * 送審中（status === 送審）／逾期未完成（見 isIndicatorRevisionOverdue）。
+ * 呼叫端傳入的列應已先以「其他篩選條件」（品管組／子類／關鍵字）過濾，
+ * 但不含狀態／逾期條件本身（同文件 countDocStats 的約定）。
+ */
+export function countIndicatorStats(
+  rows: Array<{ status?: string; lastRevisionDate?: string; createdDate?: string }>,
+  todayISO: string,
+): { total: number; draft: number; inReview: number; overdue: number } {
+  return {
+    total: rows.length,
+    draft: rows.filter((item) => item.status === "草稿").length,
+    inReview: rows.filter((item) => item.status === "送審").length,
+    overdue: rows.filter((item) => isIndicatorRevisionOverdue(item, todayISO)).length,
+  };
+}
+
+/** 負責人顯示：第一位姓名，多位時「張○○ 等 N 位」，空為「尚未指派」（姓名由呼叫端以職編反查後傳入）。 */
+export function formatIndicatorOwners(names: string[]): string {
+  const list = names.map((n) => n.trim()).filter(Boolean);
+  if (list.length === 0) return "尚未指派";
+  if (list.length === 1) return list[0];
+  return `${list[0]} 等 ${list.length} 位`;
 }
 
 /** 選項集正規化：非法／缺值一律視為 "yes-no-na"（v1.17 規格） */

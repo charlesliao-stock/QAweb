@@ -1,11 +1,11 @@
 /**
- * 待我審核（v1.89.27 第二批，計畫 §4）：
+ * 待我審核（v1.89.27 第二批，計畫 §4；第三批接指標案生效套用）：
  * 列出輪到登入者這一關的審查表案（依 approvalSteps 待審關卡＋指派／scope 比對），
  * 可通過／退回（退回須填原因）、看審查表、組長可在此指派審查員。
  * 七階沿用現有模板（專家×2→督導→審查員→組長→召集人→副主任），不改順序。
- * 核准生效後由本頁把 effect 套用到目標文件（審閱→更新審閱日期；
- * 修訂→升版列正式＋寫版本快照；廢止→改廢止）；退回時恢復文件狀態。
- * 指標案的生效套用尚未接（指標頁不動，見回報）。
+ * 核准生效後由本頁把 effect 套用到目標文件／指標（文件：審閱→更新審閱日期；
+ * 修訂→升版列正式＋寫版本快照；廢止→改廢止。指標：審閱→更新審閱日期；
+ * 修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）；退回時恢復狀態。
  */
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
@@ -14,6 +14,9 @@ import { ListPanel, PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import { loadRefCollection } from "../lib/refLoad";
+import { getFirebaseDb } from "../lib/firebase";
+import { doc, updateDoc } from "../lib/db";
+import { logAudit } from "../lib/audit";
 import { maskName } from "../lib/mask";
 import { toErrorMessage } from "../lib/errors";
 import { parseMemberships } from "../lib/roleIdentity";
@@ -40,6 +43,7 @@ import {
   currentCaseStepIndex,
   decideCaseStep,
   docStatusAfterCaseReturn,
+  indicatorStatusAfterCaseEffect,
   isCasePendingFor,
   loadReviewCases,
   saveReviewCase,
@@ -64,6 +68,9 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
 
   const [cases, setCases] = useState<ReviewCase[]>([]);
   const [docs, setDocs] = useState<GuidelineDoc[]>([]);
+  const [indicators, setIndicators] = useState<
+    Array<{ id: string; code: string; name: string; status: string }>
+  >([]);
   const [users, setUsers] = useState<OrgUserInput[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -78,13 +85,25 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
     setLoading(true);
     setError("");
     try {
-      const [loadedCases, loadedDocs, snap] = await Promise.all([
+      const [loadedCases, loadedDocs, snap, iSnap] = await Promise.all([
         loadReviewCases(),
         loadGuidelineDocs(),
         loadRefCollection("users"),
+        loadRefCollection("indicators"),
       ]);
       setCases(loadedCases);
       setDocs(loadedDocs);
+      setIndicators(
+        iSnap.docs.map((entry) => {
+          const data = entry.data() as Record<string, unknown>;
+          return {
+            id: entry.id,
+            code: typeof data.code === "string" ? data.code : entry.id,
+            name: typeof data.name === "string" ? data.name : entry.id,
+            status: typeof data.status === "string" ? data.status : "",
+          };
+        }),
+      );
       setUsers(
         snap.docs.map((entry) => {
           const data = entry.data() as Record<string, unknown>;
@@ -144,10 +163,36 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
     setDocs((current) => current.map((row) => (row.id === next.id ? next : row)));
   };
 
-  /** 核准生效後把 effect 套用到目標文件（只接文件案；指標案回報未套用）。 */
+  /** 核准生效後把 effect 套用到目標文件／指標（指標案：審閱→更新審閱日期；
+   * 修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）。 */
   const applyEffect = async (effect: ReviewCaseEffect, reviewCase: ReviewCase): Promise<string> => {
-    if (effect.targetKind !== "文件") {
-      return "指標案的生效套用尚未實作（指標頁不動），案件已記核准生效，請管理員手動處理指標。";
+    if (effect.targetKind === "指標") {
+      const target = indicators.find((item) => item.id === effect.targetId);
+      if (!target) return "找不到目標指標，生效套用未完成，請管理員手動處理。";
+      const next = indicatorStatusAfterCaseEffect(effect, reviewCase.docStatusBefore);
+      const patch: Record<string, string> = { status: next.status };
+      if (next.lastReviewDate) patch.lastReviewDate = next.lastReviewDate;
+      if (next.lastRevisionDate) patch.lastRevisionDate = next.lastRevisionDate;
+      await updateDoc(doc(getFirebaseDb(), "indicators", target.id), patch);
+      logAudit(getFirebaseDb(), {
+        actor: actorId,
+        actorName,
+        action:
+          effect.type === "review"
+            ? "審閱核准生效"
+            : effect.type === "abolish"
+              ? "廢止核准生效"
+              : "修訂核准生效",
+        targetType: "indicator",
+        targetId: target.id,
+        detail: `${target.code}｜狀態改為 ${next.status}${next.lastReviewDate ? `，審閱日期更新為 ${next.lastReviewDate}` : ""}${next.lastRevisionDate ? `，修訂日期更新為 ${next.lastRevisionDate}` : ""}`,
+      });
+      setIndicators((current) =>
+        current.map((row) => (row.id === target.id ? { ...row, status: next.status } : row)),
+      );
+      if (effect.type === "review") return `審閱核准生效：審閱日期已更新為 ${effect.approvedAt}`;
+      if (effect.type === "abolish") return "廢止核准生效：指標狀態已改停用（歷史區間資料保留查詢）";
+      return `修訂核准生效：修訂日期已更新為 ${effect.approvedAt}`;
     }
     const target = docs.find((item) => item.id === effect.targetId);
     if (!target) return "找不到目標文件，生效套用未完成，請管理員手動處理。";
@@ -205,8 +250,26 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
     return `修訂核准生效：版次 ${effect.revisionOfVersion} → ${approvedVersion}，已列為正式文件`;
   };
 
-  /** 退回後恢復文件狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。 */
+  /** 退回後恢復文件／指標狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。 */
   const applyReturn = async (reviewCase: ReviewCase): Promise<void> => {
+    if (reviewCase.targetKind === "指標") {
+      const target = indicators.find((item) => item.id === reviewCase.targetId);
+      if (!target) return;
+      const status = docStatusAfterCaseReturn(reviewCase);
+      await updateDoc(doc(getFirebaseDb(), "indicators", target.id), { status });
+      logAudit(getFirebaseDb(), {
+        actor: actorId,
+        actorName,
+        action: "審查表案退回",
+        targetType: "indicator",
+        targetId: target.id,
+        detail: `${target.code}｜指標狀態恢復為 ${status}`,
+      });
+      setIndicators((current) =>
+        current.map((row) => (row.id === target.id ? { ...row, status } : row)),
+      );
+      return;
+    }
     if (reviewCase.targetKind !== "文件") return;
     const target = docs.find((item) => item.id === reviewCase.targetId);
     if (!target) return;
@@ -243,7 +306,9 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
         onAction(message);
       } else if (decision === "退回") {
         await applyReturn(result.reviewCase);
-        onAction(`第 ${index + 1} 關退回修改（原因：${decisionNote.trim()}），文件狀態已恢復`);
+        onAction(
+          `第 ${index + 1} 關退回修改（原因：${decisionNote.trim()}），${result.reviewCase.targetKind}狀態已恢復`,
+        );
       } else {
         onAction(`第 ${index + 1} 關核准，進下一關`);
       }

@@ -801,7 +801,8 @@ th[aria-sort="descending"] .th-sort .lucide {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* 指標總覽：狀態徽章（啟用綠、停用灰、其餘中性）。 */
+/* 指標總覽：狀態徽章（啟用綠、停用灰、其餘中性；v1.89.27：審核流程三種呈現——
+ * 送審中藍、送審完成，待公告綠、-- 中性）。 */
 .indicator-overview-status {
   display: inline-block;
   padding: 2px 10px;
@@ -819,6 +820,34 @@ th[aria-sort="descending"] .th-sort .lucide {
 .indicator-overview-status.is-inactive {
   background: #f0f3f4;
   color: #89979a;
+}
+.indicator-overview-status.is-review {
+  background: #e8effd;
+  color: #1d4ed8;
+}
+.indicator-overview-status.is-done {
+  background: #e6f2ef;
+  color: #2e7d6f;
+}
+
+/* 指標總覽：備註格（最後一筆文字＋鉛筆按鈕）與名稱下閾值小字。 */
+.indicator-overview-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 140px;
+}
+.indicator-overview-note-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.indicator-overview-threshold-sub {
+  display: block;
+  font-size: var(--font-small);
+  font-weight: 400;
+  color: var(--muted);
 }
 
 /* 列表「操作」下拉選單（2026-12-05）：fixed 定位，不受表格捲動容器裁切。 */
@@ -863,6 +892,16 @@ th[aria-sort="descending"] .th-sort .lucide {
 .row-action-menu-item:disabled {
   color: var(--muted);
   cursor: not-allowed;
+}
+.row-action-menu-group-wrap {
+  display: block;
+}
+.row-action-menu-group {
+  display: block;
+  padding: 8px 12px 2px;
+  font-size: var(--font-small);
+  font-weight: 700;
+  color: var(--muted);
 }
 
 /* 文件管理備註格：上傳 KM／上傳網頁各一列（勾選＋日期）。 */
@@ -957,4 +996,74 @@ th[aria-sort="descending"] .th-sort .lucide {
   }
   /* 第 3 行操作按鈕：單顆「操作」下拉按鈕（2026-12-05，五項收進選單）。 */
   /* 淡彩按鈕配色已移至全域（桌機與手機共用），此處只留手機版尺寸。 */
+}
+
+/* 組織架構左選組右詳情（v1.89.27 第三批）：左側品管組清單＋右側詳情一頁攤開。 */
+.org-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.org-side-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.org-side-add {
+  margin-top: 10px;
+}
+.org-side-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+}
+.org-side-item:hover {
+  background: #f8fafb;
+}
+.org-side-item.is-selected {
+  background: #eef6f4;
+  border-color: #2e7d6f;
+}
+.org-side-name {
+  font-weight: 700;
+}
+.org-side-counts {
+  font-size: var(--font-small);
+  color: var(--muted);
+}
+.org-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.org-detail .panel {
+  margin-bottom: 0;
+}
+.org-role-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 900px) {
+  .org-layout {
+    grid-template-columns: 1fr;
+  }
+  .org-role-cards {
+    grid-template-columns: 1fr;
+  }
 }

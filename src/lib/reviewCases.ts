@@ -498,6 +498,100 @@ export function isCasePendingFor(
   return false;
 }
 
+/**
+ * 提出審查表（純函式，指標案用）：建案＋指標狀態改送審。
+ * - 修訂：只有啟用中的指標可發起（指標無 startRevision／revisionOfVersion 欄位，
+ *   修訂核准後只更新修訂日期、不升版）；修訂內容與理由必填。
+ * - 審閱／廢止：啟用或草稿可提出；廢止理由必填，核准後狀態才改停用。
+ * - 審閱核准後更新審閱日期、狀態恢復提出前狀態；廢止核准後狀態改停用，
+ *   歷史區間資料保留查詢（指標停用不刪資料）。
+ * 已有進行中案件（待指派／審核中）時擋下，避免同一指標重複提案。
+ */
+export function buildReviewCaseForIndicator(
+  item: {
+    id: string;
+    code: string;
+    name: string;
+    version: string;
+    status: string;
+    groupId: string;
+    reviewWorkGroupId: string;
+    subCategory: string;
+  },
+  kind: ReviewCaseKind,
+  input: {
+    revisionContent: string;
+    abolishReason: string;
+    submitNote: string;
+    impactScope: string;
+    alternativeDoc: string;
+    revisionDiff: string[];
+  },
+  templateSteps: DocumentApprovalTemplateStep[],
+  scope: { leaderIds: string[]; leaderNames: string[]; convenerIds: string[] },
+  actor: { id: string; name: string },
+  openCases: ReviewCase[] = [],
+): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
+  if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
+    return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
+  }
+  if (kind === "修訂" && !input.revisionContent.trim()) {
+    return { ok: false, reason: "請填寫修訂內容與理由。" };
+  }
+  if (kind === "廢止" && !input.abolishReason.trim()) {
+    return { ok: false, reason: "廢止時必須填寫理由。" };
+  }
+  if (kind === "修訂" && item.status !== "啟用") {
+    return { ok: false, reason: "只有啟用中的指標可以發起修訂。" };
+  }
+  if ((kind === "審閱" || kind === "廢止") && item.status !== "啟用" && item.status !== "草稿") {
+    return { ok: false, reason: "送審中的指標已有進行中的審查流程。" };
+  }
+  const reviewCase = buildReviewCase({
+    kind,
+    targetKind: "指標",
+    targetId: item.id,
+    targetCode: item.code,
+    targetName: item.name,
+    targetVersion: item.version,
+    reviewGroupId: item.groupId,
+    reviewWorkGroupId: item.reviewWorkGroupId,
+    leaderIds: scope.leaderIds,
+    leaderNames: scope.leaderNames,
+    convenerIds: scope.convenerIds,
+    revisionContent: input.revisionContent.trim(),
+    abolishReason: input.abolishReason.trim(),
+    submitNote: input.submitNote.trim(),
+    impactScope: input.impactScope.trim(),
+    alternativeDoc: input.alternativeDoc.trim(),
+    revisionOfVersion: "",
+    revisionDiff: input.revisionDiff,
+    docStatusBefore: item.status,
+    templateSteps,
+    actor,
+  });
+  return { ok: true, reason: "", reviewCase, docStatusBefore: item.status };
+}
+
+/**
+ * 指標案核准生效後，指標主檔應改的狀態（純函式，由呼叫端寫入主檔）：
+ * - 審閱：狀態恢復提出前狀態，審閱日期＝核准日；
+ * - 修訂：狀態恢復提出前狀態（啟用），修訂日期＝核准日（指標修訂不升版）；
+ * - 廢止：狀態改停用（歷史區間資料保留查詢）。
+ */
+export function indicatorStatusAfterCaseEffect(
+  effect: ReviewCaseEffect,
+  docStatusBefore: string,
+): { status: string; lastReviewDate: string; lastRevisionDate: string } {
+  if (effect.type === "review") {
+    return { status: docStatusBefore || "啟用", lastReviewDate: effect.approvedAt, lastRevisionDate: "" };
+  }
+  if (effect.type === "abolish") {
+    return { status: "停用", lastReviewDate: "", lastRevisionDate: "" };
+  }
+  return { status: docStatusBefore || "啟用", lastReviewDate: "", lastRevisionDate: effect.approvedAt };
+}
+
 /** 某目標的進行中案件（待指派／審核中），有則擋重複提案、文件清單顯示追蹤提示。 */
 export function openReviewCaseForTarget(targetId: string, cases: ReviewCase[]): ReviewCase | null {
   return (

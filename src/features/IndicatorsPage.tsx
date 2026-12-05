@@ -58,6 +58,7 @@ import {
   hasTenStepsContent,
   indicatorCodeOf,
   indicatorDocId,
+  indicatorISODate,
   isBasicCompleteFor,
   isScoringChange,
   meetsEnableConditions,
@@ -73,6 +74,7 @@ import {
   removeQuestionGroupFromList,
   renameQuestionGroupInList,
   validateBasicThreshold,
+  INDICATOR_SUBCATEGORIES,
   OPTION_SET_LABELS,
   type AuditFormValue,
   type AuditQuestion,
@@ -164,6 +166,12 @@ interface IndicatorRow {
   basicThreshold: number | null;
   status: IndicatorStatus;
   version: string;
+  /** 子類（v1.89.27；舊指標為 ""）。 */
+  subCategory: string;
+  /** 制定／修訂／審閱日期（v1.89.27；舊指標為 ""）。 */
+  createdDate: string;
+  lastRevisionDate: string;
+  lastReviewDate: string;
   /** 是否具備啟用條件（v1.45.0：基本資料完成＋審核表至少一題；供清單列 [啟用] 按鈕顯示判定） */
   canEnable: boolean;
 }
@@ -187,6 +195,12 @@ interface IndicatorForm {
   basicThreshold: number | "";
   owners: string[];
   status: IndicatorStatus;
+  /** 子類（v1.89.27；選填，舊值不在現行清單時保留顯示）。 */
+  subCategory: string;
+  /** 制定／修訂／審閱日期（v1.89.27；選填，YYYY-MM-DD）。 */
+  createdDate: string;
+  lastRevisionDate: string;
+  lastReviewDate: string;
   steps: TenSteps;
   questions: AuditQuestion[];
   auditItems: string[];
@@ -221,6 +235,10 @@ function emptyForm(): IndicatorForm {
     basicThreshold: "",
     owners: [],
     status: "草稿",
+    subCategory: "",
+    createdDate: "",
+    lastRevisionDate: "",
+    lastReviewDate: "",
     steps,
     questions: [],
     auditItems: [],
@@ -1220,6 +1238,11 @@ export function IndicatorsPage({
           basicThreshold,
           status: STATUSES.includes(data.status) ? data.status : "草稿",
           version: typeof data.version === "string" ? data.version : "v1.0",
+          subCategory:
+            typeof data.subCategory === "string" ? data.subCategory : "",
+          createdDate: indicatorISODate(data.createdDate),
+          lastRevisionDate: indicatorISODate(data.lastRevisionDate),
+          lastReviewDate: indicatorISODate(data.lastReviewDate),
           // v1.45.0：清單列 [啟用] 按鈕只在具備啟用條件時顯示；清單已讀回整份文件，不另讀取
           canEnable: meetsEnableConditions(
             {
@@ -1381,6 +1404,11 @@ export function IndicatorsPage({
           typeof data.basicThreshold === "number" ? data.basicThreshold : "",
         owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
         status: STATUSES.includes(data.status) ? data.status : "草稿",
+        subCategory:
+          typeof data.subCategory === "string" ? data.subCategory : "",
+        createdDate: indicatorISODate(data.createdDate),
+        lastRevisionDate: indicatorISODate(data.lastRevisionDate),
+        lastReviewDate: indicatorISODate(data.lastReviewDate),
         steps: displaySteps,
         questions,
         auditItems: audit.auditItems,
@@ -1709,6 +1737,10 @@ export function IndicatorsPage({
           name: form.name.trim(),
           threshold: form.basicThreshold,
           owners: form.owners,
+          subCategory: form.subCategory,
+          createdDate: form.createdDate,
+          lastRevisionDate: form.lastRevisionDate,
+          lastReviewDate: form.lastReviewDate,
           tenSteps: form.steps,
           audit: {
             questions: form.questions,
@@ -1838,6 +1870,10 @@ export function IndicatorsPage({
         threshold: basicThreshold,
         basicThreshold,
         status: form.status,
+        subCategory: form.subCategory,
+        createdDate: form.createdDate,
+        lastRevisionDate: form.lastRevisionDate,
+        lastReviewDate: form.lastReviewDate,
         tenSteps: steps,
         questions,
         auditItems: savedAuditItems,
@@ -2456,7 +2492,7 @@ export function IndicatorsPage({
 
           {formTab === "basic" && (
             <>
-              <SectionTitle title="基本資料" note="六欄皆為必填" />
+              <SectionTitle title="基本資料" note="六欄皆為必填；子類與三日期為選填（舊指標留空）" />
               <div className="form-stack">
                 <FormSelect label="組別 *" value={form.groupId}
                       disabled={isEditing}
@@ -2495,6 +2531,42 @@ export function IndicatorsPage({
                     value={form.name}
                     placeholder="例如 手部衛生遵從率"
                     onChange={(e) => setField("name", e.target.value)}
+                  />
+                </div>
+                <FormSelect label="子類（沿用文件「護理指標」子類）" value={form.subCategory}
+                      onChange={(e) => setField("subCategory", e.target.value)}>
+                      <option value="">（未設定）</option>
+                      {([...INDICATOR_SUBCATEGORIES, ...(!form.subCategory || (INDICATOR_SUBCATEGORIES as readonly string[]).includes(form.subCategory) ? [] : [form.subCategory])] as string[]).map((item) => (
+                        <option key={item} value={item}>
+                          {item}{form.subCategory === item && !(INDICATOR_SUBCATEGORIES as readonly string[]).includes(item) ? "（舊值，不在現行清單）" : ""}
+                        </option>
+                      ))}
+                    </FormSelect>
+                <div className="form-field">
+                  <label className="field-label">制定日期</label>
+                  <input
+                    className="text-input"
+                    type="date"
+                    value={form.createdDate}
+                    onChange={(e) => setField("createdDate", e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="field-label">修訂日期</label>
+                  <input
+                    className="text-input"
+                    type="date"
+                    value={form.lastRevisionDate}
+                    onChange={(e) => setField("lastRevisionDate", e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="field-label">審閱日期</label>
+                  <input
+                    className="text-input"
+                    type="date"
+                    value={form.lastReviewDate}
+                    onChange={(e) => setField("lastReviewDate", e.target.value)}
                   />
                 </div>
                 <div className="form-field">
@@ -2940,6 +3012,11 @@ interface BatchRow {
   /** 閾值（必填、>0 正整數、≤100；""＝未填） */
   threshold: number | "";
   owners: string[];
+  /** 子類／制定／修訂／審閱日期（v1.89.27；基本資料匯入時帶入，選填）。 */
+  subCategory: string;
+  createdDate: string;
+  lastRevisionDate: string;
+  lastReviewDate: string;
   /** 10 steps（批次 4 表匯入時填入；留白＝emptyTenSteps，草稿建立後補填） */
   tenSteps: TenSteps;
   /** 既有指標（匯出後修改再匯入、或編號已存在時）：取代該指標，而非新建 */
@@ -2957,6 +3034,10 @@ function emptyBatchRow(): BatchRow {
     name: "",
     threshold: "",
     owners: [],
+    subCategory: "",
+    createdDate: "",
+    lastRevisionDate: "",
+    lastReviewDate: "",
     tenSteps: emptyTenSteps(),
     audit: emptyAuditFormValue(),
     showAudit: false,
@@ -3162,6 +3243,9 @@ function BatchAddDialog({
               if (e.includes("已存在")) continue;
               errors.push(`第 ${r.lineNo} 列：${e}`);
             }
+            for (const w of r.warnings ?? []) {
+              errors.push(`第 ${r.lineNo} 列：${w}`);
+            }
           }
           const stepsParsed = parseTenStepsSheet(stepsRows);
           errors.push(...stepsParsed.headerErrors, ...stepsParsed.errors);
@@ -3260,6 +3344,10 @@ function BatchAddDialog({
           row.name = bv.name;
           row.threshold = bv.threshold;
           row.owners = bv.owners;
+          row.subCategory = bv.subCategory;
+          row.createdDate = bv.createdDate;
+          row.lastRevisionDate = bv.lastRevisionDate;
+          row.lastReviewDate = bv.lastReviewDate;
           row.tenSteps = stepsParsed.tenSteps;
           row.audit = audit;
           if (isUpdate) row.existingIndicatorId = docId;
@@ -3324,13 +3412,20 @@ function BatchAddDialog({
             row.name = v.name;
             row.threshold = v.threshold;
             row.owners = v.owners;
+            row.subCategory = v.subCategory;
+            row.createdDate = v.createdDate;
+            row.lastRevisionDate = v.lastRevisionDate;
+            row.lastReviewDate = v.lastReviewDate;
             return row;
           }),
         ]);
       }
-      setImportErrors(
-        bad.map((r) => `第 ${r.lineNo} 列：${r.errors.join("；")}`),
-      );
+      setImportErrors([
+        ...bad.map((r) => `第 ${r.lineNo} 列：${r.errors.join("；")}`),
+        ...ok.flatMap((r) =>
+          (r.warnings ?? []).map((w) => `第 ${r.lineNo} 列：${w}`),
+        ),
+      ]);
       const msg = `基本資料匯入：成功 ${ok.length} 列、失敗 ${bad.length} 列`;
       setImportSummary(msg);
       onAction(msg);
@@ -3686,6 +3781,10 @@ function BatchAddDialog({
           threshold:
             typeof data.basicThreshold === "number" ? data.basicThreshold : "",
           owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
+          subCategory: typeof data.subCategory === "string" ? data.subCategory : "",
+          createdDate: indicatorISODate(data.createdDate),
+          lastRevisionDate: indicatorISODate(data.lastRevisionDate),
+          lastReviewDate: indicatorISODate(data.lastReviewDate),
           tenSteps: normalizeTenSteps(data.tenSteps, data.steps),
           audit,
         });
@@ -3981,6 +4080,10 @@ function BatchAddDialog({
           threshold: basicThreshold,
           basicThreshold,
           status: prevStatus,
+          ...(row.subCategory ? { subCategory: row.subCategory } : {}),
+          ...(row.createdDate ? { createdDate: row.createdDate } : {}),
+          ...(row.lastRevisionDate ? { lastRevisionDate: row.lastRevisionDate } : {}),
+          ...(row.lastReviewDate ? { lastReviewDate: row.lastReviewDate } : {}),
           tenSteps: steps,
           questions,
           auditItems: row.audit.useAuditItem
@@ -4048,6 +4151,10 @@ function BatchAddDialog({
         threshold: basicThreshold,
         basicThreshold,
         status: "草稿",
+        subCategory: row.subCategory,
+        createdDate: row.createdDate,
+        lastRevisionDate: row.lastRevisionDate,
+        lastReviewDate: row.lastReviewDate,
         tenSteps: steps,
         questions,
         auditItems: row.audit.useAuditItem

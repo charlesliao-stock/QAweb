@@ -6,6 +6,7 @@
  */
 import {
   emptyTenSteps,
+  INDICATOR_SUBCATEGORIES,
   validateBasicThreshold,
   type AuditFormValue,
   type OptionSet,
@@ -155,6 +156,14 @@ const BASIC_HEADER_MAP: Record<string, string> = {
   閾值: "thresholdRaw",
   負責人: "ownersRaw",
   職編: "ownersRaw",
+  子類: "subCategoryRaw",
+  子類別: "subCategoryRaw",
+  制定日期: "createdDateRaw",
+  制定日: "createdDateRaw",
+  修訂日期: "lastRevisionDateRaw",
+  修訂日: "lastRevisionDateRaw",
+  審閱日期: "lastReviewDateRaw",
+  審閱日: "lastReviewDateRaw",
 };
 
 const AUDIT_HEADER_MAP: Record<string, string> = {
@@ -197,19 +206,50 @@ export interface BasicImportRowInput {
   name: string;
   thresholdRaw: string;
   ownersRaw: string;
+  /** 子類（選填；須為結構類／過程類／結果類，否則清空＋警告）。 */
+  subCategoryRaw: string;
+  /** 制定／修訂／審閱日期原文（選填；YYYY-MM-DD 或 YYYY/M/D，無法解析則清空＋警告）。 */
+  createdDateRaw: string;
+  lastRevisionDateRaw: string;
+  lastReviewDateRaw: string;
 }
 
 export interface BasicImportRowResult {
   lineNo: number;
   ok: boolean;
   errors: string[];
+  /** 不擋列的提醒（子類／日期填錯時清空並警告，見 validateBasicRows）。 */
+  warnings: string[];
   values: {
     groupId: string;
     code: string;
     name: string;
     threshold: number;
     owners: string[];
+    subCategory: string;
+    createdDate: string;
+    lastRevisionDate: string;
+    lastReviewDate: string;
   } | null;
+}
+
+/**
+ * 匯入日期正規化（本檔零依賴的輕量版：只認 YYYY-MM-DD 與 YYYY/M/D，
+ * 月日 1–2 位；其餘格式由文件匯入的 parseImportDate 覆蓋，不在此重做）。
+ * 無效日期回空字串。
+ */
+export function parseBasicImportDate(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(raw);
+  if (!m) return "";
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const date = new Date(y, mo - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d)
+    return "";
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 /** 基本資料匯入檔：第一列標題列 → 資料列（lineNo 為檔案實際列號）。 */
@@ -242,7 +282,11 @@ export function parseBasicSheet(rows: string[][]): {
       get("code") === "" &&
       get("name") === "" &&
       get("thresholdRaw") === "" &&
-      get("ownersRaw") === ""
+      get("ownersRaw") === "" &&
+      get("subCategoryRaw") === "" &&
+      get("createdDateRaw") === "" &&
+      get("lastRevisionDateRaw") === "" &&
+      get("lastReviewDateRaw") === ""
     )
       continue;
     data.push({
@@ -252,6 +296,10 @@ export function parseBasicSheet(rows: string[][]): {
       name: get("name"),
       thresholdRaw: get("thresholdRaw"),
       ownersRaw: get("ownersRaw"),
+      subCategoryRaw: get("subCategoryRaw"),
+      createdDateRaw: get("createdDateRaw"),
+      lastRevisionDateRaw: get("lastRevisionDateRaw"),
+      lastReviewDateRaw: get("lastReviewDateRaw"),
     });
   }
   return { headerErrors: [], data };
@@ -261,6 +309,8 @@ export function parseBasicSheet(rows: string[][]): {
  * 逐列驗證基本資料（組別名稱須存在、編號不重複、閾值規則、職編須存在）。
  * v1.21：編號唯一改為 (groupId, code)（複合文件 ID），existingCodes 為
  * 複合 ID 集合；不同組別同編號不再報錯。
+ * v1.89.27：子類／三日期為選填——子類不在結構類／過程類／結果類時清空＋警告
+ * （不擋列，比照文件子類匯入）；日期無法解析時清空＋警告（不擋列）。
  */
 export function validateBasicRows(
   data: BasicImportRowInput[],
@@ -274,6 +324,7 @@ export function validateBasicRows(
   const seen = new Set<string>();
   return data.map((r) => {
     const errors: string[] = [];
+    const warnings: string[] = [];
     const groupName = r.groupName.trim();
     let groupId = ctx.groupByName.get(groupName) ?? "";
     if (!groupId) errors.push(`組別「${groupName || "（空白）"}」不存在`);
@@ -303,12 +354,33 @@ export function validateBasicRows(
       if (unknown.length > 0)
         errors.push(`負責人職編不存在：${unknown.join("、")}`);
     }
-    if (errors.length > 0) return { lineNo: r.lineNo, ok: false, errors, values: null };
+    // 子類／三日期（選填）：錯值清空＋警告，不擋列。
+    const subCategoryRaw = (r.subCategoryRaw ?? "").trim();
+    let subCategory = "";
+    if (subCategoryRaw) {
+      if ((INDICATOR_SUBCATEGORIES as readonly string[]).includes(subCategoryRaw)) {
+        subCategory = subCategoryRaw;
+      } else {
+        warnings.push(`子類「${subCategoryRaw}」不在結構類／過程類／結果類，已清空`);
+      }
+    }
+    const dateOf = (raw: string, label: string): string => {
+      const value = (raw ?? "").trim();
+      if (!value) return "";
+      const parsed = parseBasicImportDate(value);
+      if (!parsed) warnings.push(`${label}「${value}」無法解析，已清空`);
+      return parsed;
+    };
+    const createdDate = dateOf(r.createdDateRaw, "制定日期");
+    const lastRevisionDate = dateOf(r.lastRevisionDateRaw, "修訂日期");
+    const lastReviewDate = dateOf(r.lastReviewDateRaw, "審閱日期");
+    if (errors.length > 0) return { lineNo: r.lineNo, ok: false, errors, warnings, values: null };
     return {
       lineNo: r.lineNo,
       ok: true,
       errors: [],
-      values: { groupId, code, name: r.name.trim(), threshold, owners },
+      warnings,
+      values: { groupId, code, name: r.name.trim(), threshold, owners, subCategory, createdDate, lastRevisionDate, lastReviewDate },
     };
   });
 }
@@ -446,12 +518,16 @@ export const BASIC_TEMPLATE_HEADERS = [
   "指標名稱",
   "閾值(%)",
   "負責人",
+  "子類",
+  "制定日期",
+  "修訂日期",
+  "審閱日期",
 ];
 
 export function basicTemplateRows(): string[][] {
   return [
     BASIC_TEMPLATE_HEADERS,
-    ["病房組", "QI-001", "手部衛生遵從率", "90", "A12345"],
+    ["病房組", "QI-001", "手部衛生遵從率", "90", "A12345", "結果類", "2026-01-05", "", ""],
   ];
 }
 
@@ -968,6 +1044,11 @@ export interface IndicatorExportInput {
   owners: string[];
   tenSteps: TenSteps;
   audit: AuditFormValue;
+  /** 子類／三日期（選填；舊指標留空）。 */
+  subCategory?: string;
+  createdDate?: string;
+  lastRevisionDate?: string;
+  lastReviewDate?: string;
 }
 
 /** 由指標資料建 4 表匯出內容（基本資料／10 steps／審核表設定／審查題目）。 */
@@ -1067,6 +1148,10 @@ export function buildIndicatorExportSheets(input: IndicatorExportInput): {
           name,
           typeof threshold === "number" ? String(threshold) : "",
           owners.join("、"),
+          input.subCategory ?? "",
+          input.createdDate ?? "",
+          input.lastRevisionDate ?? "",
+          input.lastReviewDate ?? "",
         ],
       ],
     },

@@ -12,7 +12,8 @@
  * - 呈報鏈通知與逾期提醒本次不做（TODO 見 orgStructure.ts）。
  */
 import { useEffect, useMemo, useState } from "react";
-import { EmptyState, FormSelect, SectionTitle } from "../../../components/ui";
+import { Plus } from "lucide-react";
+import { EmptyState, SectionTitle } from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { collection, doc, deleteDoc, setDoc, updateDoc } from "../../../lib/db";
@@ -189,6 +190,9 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     usersLoadError,
     masterLoading,
     masterLoadError,
+    openGroupCreate,
+    setTab,
+    setUserView,
   } = ctx;
 
   const [selectedGroupId, setSelectedGroupId] = useState("");
@@ -197,7 +201,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   const [newWorkGroupName, setNewWorkGroupName] = useState("");
   const [renameDraft, setRenameDraft] = useState<Record<string, string>>({});
   const [chainDraft, setChainDraft] = useState<Record<string, string[]>>({});
-  const [rosterGroupFilter, setRosterGroupFilter] = useState("");
+  const [rosterSearch, setRosterSearch] = useState("");
 
   // 人員清單是角色清單與指派挑選的來源；管理員掛載時已預載，非管理員在此補載。
   useEffect(() => {
@@ -232,9 +236,51 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     : undefined;
 
   const rosterRows = useMemo(() => {
-    const rows = buildOrgRoleRows(users, orgGroups, units);
-    return rosterGroupFilter ? rows.filter((r) => r.groupId === rosterGroupFilter) : rows;
-  }, [users, orgGroups, units, rosterGroupFilter]);
+    if (!selectedGroup) return [];
+    const rows = buildOrgRoleRows(users, orgGroups, units).filter(
+      (r) => r.groupId === selectedGroup.id,
+    );
+    const kw = rosterSearch.trim().toLowerCase();
+    if (!kw) return rows;
+    return rows.filter(
+      (r) =>
+        r.name.toLowerCase().includes(kw) ||
+        r.staffId.toLowerCase().includes(kw) ||
+        r.roleLabel.toLowerCase().includes(kw) ||
+        r.workGroupName.toLowerCase().includes(kw),
+    );
+  }, [users, orgGroups, units, selectedGroup, rosterSearch]);
+
+  // 左側清單每組人數／小組數：人數＝在該組或其工作小組持有任一角色的不重複人數。
+  const groupCounts = useMemo(() => {
+    const out = new Map<string, { members: number; workGroups: number }>();
+    for (const g of groups) {
+      const wgIds = new Set(workGroupsOf(workGroups, g.id).map((w) => w.id));
+      const memberIds = new Set<string>();
+      for (const u of users) {
+        if (
+          u.memberships.some(
+            (m) => m.groupId === g.id || wgIds.has(m.groupId),
+          )
+        ) {
+          memberIds.add(u.staffId);
+        }
+      }
+      out.set(g.id, { members: memberIds.size, workGroups: wgIds.size });
+    }
+    return out;
+  }, [groups, workGroups, users]);
+
+  // 所屬單位（唯讀清單，由 units 反查 groupId；單位仍為一對多模型，不改）。
+  const selectedUnits = useMemo(
+    () =>
+      selectedGroup
+        ? units
+            .filter((u) => u.groupId === selectedGroup.id)
+            .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"))
+        : [],
+    [units, selectedGroup],
+  );
 
   async function reloadAll() {
     await loadMaster();
@@ -473,12 +519,57 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     normalizeReportChain(selectedGroup?.reportChain);
 
   return (
-    <>
+    <div className="org-layout">
+      {/* 左側品管組清單（點選切換，附每組人數／小組數）＋新增品管組按鈕。 */}
+      <aside className="org-side panel" aria-label="品管組清單">
+        <SectionTitle
+          title="品管組"
+          note="點左邊組別，右邊整組攤開。"
+        />
+        {isAdmin && (
+          <button
+            type="button"
+            className="button button-primary button-sm org-side-add"
+            onClick={() => {
+              setTab("groups");
+              openGroupCreate();
+            }}
+          >
+            <Plus size={15} />
+            新增品管組
+          </button>
+        )}
+        <ul className="org-side-list">
+          {groups.map((g) => {
+            const counts = groupCounts.get(g.id) ?? { members: 0, workGroups: 0 };
+            return (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  className={`org-side-item${g.id === selectedGroupId ? " is-selected" : ""}`}
+                  aria-current={g.id === selectedGroupId}
+                  onClick={() => setSelectedGroupId(g.id)}
+                >
+                  <span className="org-side-name">{g.name}</span>
+                  <span className="org-side-counts">
+                    {counts.members} 人 · {counts.workGroups} 小組
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </aside>
+
+      <div className="org-detail">
       <section className="panel">
         <SectionTitle
           title="組織架構"
           note="底層沿用人員 memberships＋角色名（Q6 A）；召集人一位（Q1 A），其餘可多位；工作小組是品管組的子群組、不跨組（Q5 A／Q2 A）。系統管理員可改全部，召集人只可改自己組（Q12 B），其餘人唯讀。"
         />
+        <p className="settings-note">
+          派案連動：文件／指標綁定工作小組 → 提出案時派給該小組組長收案 → 組長指派一位組員任審查員；在這裡改組長／成員，只影響之後的新案，進行中的案件不變。
+        </p>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -489,17 +580,6 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
             人員清單讀取失敗{usersLoadError ? `：${usersLoadError}` : "（請確認權限後再試）"}；角色清單與指派功能暫不可用。
           </p>
         )}
-        <FormSelect
-          label="品管組"
-          value={selectedGroupId}
-          onChange={(event) => setSelectedGroupId(event.target.value)}
-        >
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </FormSelect>
         {!canEditSelected && (
           <p className="org-readonly-note">
             目前為唯讀：只有系統管理員、或此組召集人可修改此組組織架構。
@@ -510,6 +590,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
       {selectedGroup && (
         <section className="panel">
           <SectionTitle title={`品管組幹部 — ${selectedGroup.name}`} />
+          <div className="org-role-cards">
           <RoleAssignRow
             label="品管組召集人"
             hint="只設一位；選第二位時會提示取代現任者"
@@ -540,6 +621,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
             onAdd={(staffId) => void handleAddRole(selectedGroup.id, ORG_ROLE_OFFICER, staffId)}
             onRemove={(staffId) => void handleRemoveRole(selectedGroup.id, ORG_ROLE_OFFICER, staffId)}
           />
+          </div>
         </section>
       )}
 
@@ -585,6 +667,10 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                     </>
                   )}
                 </div>
+                <p className="org-role-hint">
+                  組長 {findWorkGroupLeaders(users, wg.id).length} 位、組員{" "}
+                  {findWorkGroupMembers(users, wg.id).length} 位
+                </p>
                 <p className="org-role-hint">
                   呈報鏈：{resolveReportChain(selectedGroup, wg).join(" → ")}
                 </p>
@@ -635,6 +721,28 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                 </button>
               </span>
             </div>
+          )}
+        </section>
+      )}
+
+      {selectedGroup && (
+        <section className="panel">
+          <SectionTitle
+            title={`所屬單位 — ${selectedGroup.name}`}
+            note="唯讀清單：由單位反查所屬品管組呈現（單位仍為一對多模型，一單位只屬一品管組；歸屬請到「單位」頁籤維護）。"
+          />
+          {selectedUnits.length === 0 ? (
+            <p className="org-role-empty">尚無所屬單位。</p>
+          ) : (
+            <ul className="org-holder-list">
+              {selectedUnits.map((u) => (
+                <li key={u.code}>
+                  {u.name}
+                  {u.code ? `（${u.code}）` : ""}
+                  {typeof u.memberCount === "number" ? ` · ${u.memberCount} 人` : ""}
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       )}
@@ -754,21 +862,19 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
 
       <section className="panel data-panel list-panel">
         <SectionTitle
-          title="角色清單"
-          note="一人兼多組時一人多列（Q11 B）。「組長」有三種：角色「品管組組長」（工作小組組長）、職稱「組長」、七關關卡名「組長」，此表只列角色。"
+          title={`成員與角色表${selectedGroup ? ` — ${selectedGroup.name}` : ""}`}
+          note="一人兼多組時一人多列（Q11 B）。「組長」有三種：角色「品管組組長」（工作小組組長）、職稱「組長」、七關關卡名「組長」，此表只列角色。點姓名可跳到人員頁。"
         />
-        <FormSelect
-          label="依品管組篩選"
-          value={rosterGroupFilter}
-          onChange={(event) => setRosterGroupFilter(event.target.value)}
-        >
-          <option value="">全部品管組</option>
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </FormSelect>
+        <div className="form-field">
+          <label className="field-label">搜尋成員</label>
+          <input
+            className="text-input"
+            value={rosterSearch}
+            onChange={(event) => setRosterSearch(event.target.value)}
+            placeholder="輸入姓名、職編、角色或工作小組搜尋"
+            aria-label="搜尋成員"
+          />
+        </div>
         {rosterRows.length === 0 ? (
           <p className="org-role-empty">尚無組織架構角色資料。</p>
         ) : (
@@ -776,23 +882,32 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
             <table className="permission-table">
               <thead>
                 <tr>
-                  <th>品管組</th>
-                  <th>工作小組</th>
-                  <th>單位</th>
-                  <th>職編</th>
                   <th>姓名</th>
+                  <th>職編</th>
+                  <th>單位</th>
                   <th>角色</th>
+                  <th>工作小組</th>
                 </tr>
               </thead>
               <tbody>
                 {rosterRows.map((row) => (
                   <tr key={`${row.staffId}-${row.groupId}-${row.workGroupId}-${row.role}`}>
-                    <td>{row.groupName || "—"}</td>
-                    <td>{row.workGroupName || "—"}</td>
-                    <td>{row.unitName || "—"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => {
+                          setTab("users");
+                          setUserView({ kind: "edit", staffId: row.staffId });
+                        }}
+                      >
+                        {maskName(row.name)}
+                      </button>
+                    </td>
                     <td>{row.staffId}</td>
-                    <td>{maskName(row.name)}</td>
+                    <td>{row.unitName || "—"}</td>
                     <td>{row.roleLabel}</td>
+                    <td>{row.workGroupName || "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -800,6 +915,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
           </div>
         )}
       </section>
-    </>
+      </div>
+    </div>
   );
 }

@@ -397,6 +397,8 @@ export interface RowActionMenuItem {
   label: string;
   disabled?: boolean;
   title?: string;
+  /** 分組標題（v1.89.27：指標清單「更多功能」分組用；同組連續項目只在第一項前顯示一次標題）。 */
+  group?: string;
   onSelect: () => void;
 }
 
@@ -471,22 +473,32 @@ export function RowActionMenu({
             role="menu"
             style={{ top: anchor.top, left: anchor.left }}
           >
-            {items.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                role="menuitem"
-                className="row-action-menu-item"
-                disabled={item.disabled}
-                title={item.title ?? (item.disabled ? "" : undefined)}
-                onClick={() => {
-                  setAnchor(null);
-                  item.onSelect();
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
+            {items.map((item, index) => {
+              const showGroup =
+                item.group && (index === 0 || items[index - 1].group !== item.group);
+              return (
+                <span key={item.label} className="row-action-menu-group-wrap">
+                  {showGroup && (
+                    <span className="row-action-menu-group" role="presentation">
+                      {item.group}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="row-action-menu-item"
+                    disabled={item.disabled}
+                    title={item.title ?? (item.disabled ? "" : undefined)}
+                    onClick={() => {
+                      setAnchor(null);
+                      item.onSelect();
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                </span>
+              );
+            })}
           </div>
         </>
       )}

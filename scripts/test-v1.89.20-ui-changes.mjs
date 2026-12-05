@@ -117,18 +117,21 @@ function makeDoc(over = {}) {
   assert("(3) 當天日期為本地 YYYY-MM-DD", L.todayLocalISODate(new Date(2026, 11, 5)) === "2026-12-05");
 }
 
-/* ---- (4) 指標管理狀態篩選 ---- */
+/* ---- (4) 指標管理狀態篩選 ----
+ * v1.89.27 第三批：狀態篩選改三種審核流程呈現（--／送審中／送審完成，待公告，
+ * 以 indicatorReviewStatusText 比對）；原始狀態嚴格篩選改走 rawStatus。 */
 {
   const rows = [
     { id: "g1__01", code: "01", name: "甲指標", groupId: "g1", status: "啟用" },
     { id: "g1__02", code: "02", name: "乙指標", groupId: "g1", status: "停用" },
     { id: "g2__01", code: "01", name: "丙指標", groupId: "g2", status: "草稿" },
+    { id: "g2__02", code: "02", name: "丁指標", groupId: "g2", status: "送審" },
   ];
-  assert("(4) 狀態 啟用只留啟用", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "啟用" }).length === 1);
-  assert("(4) 狀態 停用只留停用", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "停用" }).map((r) => r.name).join() === "乙指標");
-  assert("(4) 狀態為空＝全部", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "" }).length === 3);
-  assert("(4) 狀態＋組別可疊加", L.filterOverviewRows(rows, { groupId: "g1", keyword: "", status: "停用" }).length === 1);
-  assert("(4) 狀態＋關鍵字可疊加", L.filterOverviewRows(rows, { groupId: "", keyword: "丙", status: "草稿" }).length === 1);
+  assert("(4) 狀態 -- 只留 -- 呈現者（啟用／停用／草稿）", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "--" }).length === 3);
+  assert("(4) 狀態 送審中只留送審", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "送審中" }).map((r) => r.name).join() === "丁指標");
+  assert("(4) 狀態為空＝全部", L.filterOverviewRows(rows, { groupId: "", keyword: "", status: "" }).length === 4);
+  assert("(4) 狀態＋組別可疊加", L.filterOverviewRows(rows, { groupId: "g1", keyword: "", status: "--" }).length === 2);
+  assert("(4) 原始狀態嚴格篩選改走 rawStatus（草稿＋關鍵字可疊加）", L.filterOverviewRows(rows, { groupId: "", keyword: "丙", rawStatus: "草稿" }).length === 1);
   assert("(4) 舊呼叫（無 status）仍可用", L.filterOverviewRows(rows, { groupId: "", keyword: "甲" }).length === 1);
 }
 
@@ -150,9 +153,9 @@ function makeDoc(over = {}) {
   assert("(5) 「指標總覽」只剩 2 處歷史註解（App／總覽頁首）", overviewMentions === 2);
 
   const overview = read("src/features/IndicatorOverviewPage.tsx");
-  assert("(5) 指標管理篩選器有狀態下拉（組別與關鍵字之間）", overview.includes('label="狀態"') && overview.indexOf('label="組別"') < overview.indexOf('label="狀態"') && overview.indexOf('label="狀態"') < overview.indexOf('label="指標名稱"'));
-  assert("(5) 狀態選項與表單一致（草稿／送審／核准／退回／啟用／停用）", ["草稿", "送審", "核准", "退回", "啟用", "停用"].every((s) => overview.includes(`"${s}"`)));
-  assert("(5) 狀態篩選預設為全部", overview.includes('<option value="">全部</option>'));
+  assert("(5) 指標管理篩選器有狀態下拉（品管組與關鍵字之間）", overview.includes('label="狀態"') && overview.indexOf('label="品管組"') < overview.indexOf('label="狀態"') && overview.indexOf('label="狀態"') < overview.indexOf('label="指標名稱"'));
+  assert("(5) 狀態選項改三種審核流程呈現（--／送審中／送審完成，待公告；v1.89.27）", overview.includes("INDICATOR_REVIEW_STATUS_OPTIONS"));
+  assert("(5) 狀態篩選預設為全部狀態", overview.includes('<option value="">全部狀態</option>'));
   assert("(5) 五項操作改走 RowActionMenu，不再五顆平鋪", overview.includes("<RowActionMenu") && !overview.includes("indicator-overview-actions"));
   assert("(5) 批次新增按鈕原地不動（仍在 filter-panel-end、仍叫 onBatchCreateIndicator）", overview.includes("onBatchCreateIndicator?.()") && overview.includes("批次新增"));
 

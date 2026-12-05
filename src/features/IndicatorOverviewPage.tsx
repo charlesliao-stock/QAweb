@@ -1,27 +1,74 @@
 /**
- * 指標管理頁（原指標總覽，v1.88.31）：
- * 一列一支指標的整合入口；點操作才進各子功能（管理／排程／審查／結果／CAPA）。
- * 清單只讀 indicators＋groups，不新增 Firestore collection；
- * 各子功能沿用現行頁面與權限／dataScope 過濾，本頁只做帶參數跳轉。
+ * 指標管理頁（原指標總覽，v1.88.31；v1.89.27 第三批重整）：
+ * 一列一支指標的整合入口。清單 12 欄（編號、名稱、子類、負責單位、負責人、
+ * 制定日期、修訂日期、審閱日期、修審排程、狀態、備註、操作），狀態以審核流程
+ * 三種呈現（--／送審中／送審完成，待公告，見 indicatorReviewStatusText）。
+ * 上方四張統計卡（指標／新增／送審中／逾期未完成），點卡篩選＋自動搜尋。
+ * 篩選器六項（年份、年別、品管組、狀態、子類、關鍵字＋搜尋按鈕），草稿化、
+ * 按搜尋才套用（類別篩選不做：指標皆屬護理指標類別，無意義）。
+ * 操作選單四項（編輯／審閱／修訂／廢止；審閱／修訂／廢止開審查表，走
+ * reviewCases 流程，targetKind=指標）；現況五項功能入口收進選單下方的
+ * 「更多功能」分組，「管理」深連現有編輯頁。備註同文件機制（多筆歷史，
+ * 清單只顯示最後一筆，點鉛筆開 Modal 新增＋看歷史）。
  * 年份僅為排程／審查／結果的年度上下文，不隱藏指標列（見 lib/indicatorOverview）。
  */
 import { useEffect, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import {
   EmptyState,
   FilterPanel,
   FilterSearchField,
   FormSelect,
   LoadingState,
+  Modal,
   PageHeading,
   RowActionMenu,
 } from "../components/ui";
 import { loadRefCollection } from "../lib/refLoad";
 import { getFirebaseDb } from "../lib/firebase";
-import { doc } from "../lib/db";
+import { doc, updateDoc } from "../lib/db";
 import { getCachedRef, SYSTEM_CONFIG_KEY } from "../lib/refCache";
 import { getDocCacheFirst } from "../lib/cacheFirst";
 import { yearOptionLabel } from "../lib/scheduling";
+import { useAuth } from "../lib/auth";
+import { logAudit } from "../lib/audit";
+import { maskName } from "../lib/mask";
+import { toErrorMessage } from "../lib/errors";
+import { parseMemberships } from "../lib/roleIdentity";
+import {
+  buildApprovalScope,
+  type ApprovalScope,
+  type OrgUserInput,
+} from "../lib/orgStructure";
+import {
+  loadApprovalSettings,
+  resolveApprovalTemplateSteps,
+  reviewScheduleClass,
+  reviewScheduleText,
+  type DocumentApprovalSettings,
+} from "../lib/documents";
+import {
+  addIndicatorNote,
+  countIndicatorStats,
+  formatIndicatorOwners,
+  indicatorISODate,
+  indicatorNoteSummary,
+  INDICATOR_REVIEW_STATUS_OPTIONS,
+  INDICATOR_SUBCATEGORIES,
+  indicatorReviewStatusText,
+  normalizeIndicatorNotes,
+  effectiveThreshold,
+  indicatorCodeOf,
+  parseIndicatorDocId,
+} from "../lib/indicators";
+import {
+  buildReviewCaseForIndicator,
+  loadReviewCases,
+  openReviewCaseForTarget,
+  saveReviewCase,
+  type ReviewCase,
+  type ReviewCaseKind,
+} from "../lib/reviewCases";
 import {
   canShowOverviewAction,
   filterOverviewRows,
@@ -29,11 +76,6 @@ import {
   type OverviewAction,
   type OverviewRow,
 } from "../lib/indicatorOverview";
-import {
-  effectiveThreshold,
-  indicatorCodeOf,
-  parseIndicatorDocId,
-} from "../lib/indicators";
 import { usePermissions } from "../lib/usePermissions";
 
 const ACTIONS: OverviewAction[] = [
@@ -52,19 +94,8 @@ const ACTION_LABELS: Record<OverviewAction, string> = {
   capa: "CAPA",
 };
 
-/**
- * 狀態篩選選項：與指標管理表單「狀態」下拉（IndicatorsPage STATUSES）一致——
- * 草稿／送審／核准／退回／啟用／停用。表單上「啟用」依啟用條件 disable 的
- * 規則不套用於篩選器（篩選只是看，不需具備啟用條件）。
- */
-const INDICATOR_STATUS_OPTIONS = [
-  "草稿",
-  "送審",
-  "核准",
-  "退回",
-  "啟用",
-  "停用",
-] as const;
+/** 統計卡鍵：total 總數／draft 新增（嚴格版 status === 草稿）／inReview 送審中／overdue 逾期未完成。 */
+type IndicatorStatCardKey = "total" | "draft" | "inReview" | "overdue";
 
 export function IndicatorOverviewPage({
   onAction,
@@ -78,18 +109,52 @@ export function IndicatorOverviewPage({
   onCreateIndicator?: () => void;
   onBatchCreateIndicator?: () => void;
 }) {
-  const { can } = usePermissions();
+  const { user } = useAuth();
+  const { can, isAdmin } = usePermissions();
+  const roles = user?.roles ?? [];
+  // 寫入規則只放行品管組執行幹事與系統管理員；前端同口徑收斂按鈕（同文件管理頁）。
+  const canEdit = isAdmin || roles.includes("品管組執行幹事");
+  const actorId = user?.staffId ?? "demo";
+  const actorName = user?.name ?? "展示使用者";
+  const todayISO = new Date().toISOString().slice(0, 10);
+
   const [rows, setRows] = useState<OverviewRow[]>([]);
   const [groups, setGroups] = useState<Array<{ id: string; name: string }>>([]);
+  const [workGroups, setWorkGroups] = useState<Array<{ id: string; name: string }>>([]);
+  const [users, setUsers] = useState<OrgUserInput[]>([]);
+  const [approvalCases, setApprovalCases] = useState<ReviewCase[]>([]);
+  const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
   const [year, setYear] = useState(() => new Date().getFullYear());
   /** 年別：與排程頁一致，鎖定系統管理「統計週期」設定（不可手動切換）。 */
   const [statsCycle, setStatsCycle] = useState<"year" | "academic">("year");
+  // 篩選草稿（改動只改草稿，按「搜尋」才套用為 applied）。
+  const [groupDraft, setGroupDraft] = useState("");
+  const [statusDraft, setStatusDraft] = useState("");
+  const [subCategoryDraft, setSubCategoryDraft] = useState("");
+  const [keywordDraft, setKeywordDraft] = useState("");
+  // 已套用的篩選條件。
   const [groupFilter, setGroupFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [subCategoryFilter, setSubCategoryFilter] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [keywordDraft, setKeywordDraft] = useState("");
+  const [appliedOverdueOnly, setAppliedOverdueOnly] = useState(false);
+  const [appliedRawStatus, setAppliedRawStatus] = useState("");
+  // 備註 Modal（點鉛筆開；清單只顯示最後一筆，歷史保留在 Modal 內）。
+  const [notesEditId, setNotesEditId] = useState("");
+  const [newNoteText, setNewNoteText] = useState("");
+  const [notesSaving, setNotesSaving] = useState(false);
+  // 審查表 Modal（提出審閱／修訂／廢止三分流；負責組／小組由指標自動帶入）。
+  const [reviewFormTarget, setReviewFormTarget] = useState<{
+    row: OverviewRow;
+    kind: ReviewCaseKind;
+  } | null>(null);
+  const [reviewFormMain, setReviewFormMain] = useState("");
+  const [reviewFormImpact, setReviewFormImpact] = useState("");
+  const [reviewFormAlternative, setReviewFormAlternative] = useState("");
+  const [reviewFormSaving, setReviewFormSaving] = useState(false);
 
   // 年別跟隨系統管理「統計週期」設定（與排程頁、結果分析頁讀同一份
   // systemParams/config；讀不到就用預設「年度」）。
@@ -118,27 +183,55 @@ export function IndicatorOverviewPage({
       setLoading(true);
       setLoadError("");
       try {
-        const [iSnap, gSnap] = await Promise.all([
+        const [iSnap, gSnap, uSnap] = await Promise.all([
           loadRefCollection("indicators"),
           loadRefCollection("groups"),
+          loadRefCollection("users"),
         ]);
         if (cancelled) return;
         const groupName = new Map<string, string>();
         const groupList: Array<{ id: string; name: string }> = [];
+        const workGroupList: Array<{ id: string; name: string }> = [];
         gSnap.docs.forEach((d) => {
+          const data = d.data() as Record<string, unknown>;
           const name =
-            typeof d.data().name === "string" && d.data().name
-              ? (d.data().name as string)
+            typeof data.name === "string" && data.name
+              ? (data.name as string)
               : d.id;
+          // 工作小組（有 parentGroupId）不混進品管組清單，另存清單供審查表顯示。
+          if (typeof data.parentGroupId === "string" && data.parentGroupId) {
+            workGroupList.push({ id: d.id, name });
+            return;
+          }
           groupName.set(d.id, name);
           groupList.push({ id: d.id, name });
         });
         groupList.sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
         setGroups(groupList);
+        setWorkGroups(workGroupList);
+        const userList: OrgUserInput[] = uSnap.docs.map((entry) => {
+          const data = entry.data() as Record<string, unknown>;
+          return {
+            staffId: entry.id,
+            name: typeof data.name === "string" ? data.name : entry.id,
+            unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
+            title: typeof data.title === "string" ? data.title : "",
+            memberships: parseMemberships(data.memberships, {
+              roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+              groupIds: Array.isArray(data.groupIds) ? data.groupIds.map(String) : [],
+            }),
+          };
+        });
+        setUsers(userList);
+        const userName = new Map(userList.map((u) => [u.staffId, u.name]));
         const list: OverviewRow[] = iSnap.docs.map((d) => {
           const data = d.data() as Record<string, unknown>;
           const groupId =
             typeof data.groupId === "string" ? data.groupId : "";
+          const owners: string[] = Array.isArray(data.owners)
+            ? data.owners.map(String)
+            : [];
+          const notes = normalizeIndicatorNotes(data.notes);
           return {
             id: d.id,
             code:
@@ -149,6 +242,23 @@ export function IndicatorOverviewPage({
             groupName: groupName.get(groupId) ?? "未分類",
             threshold: effectiveThreshold(data),
             status: typeof data.status === "string" ? data.status : "",
+            subCategory:
+              typeof data.subCategory === "string" ? data.subCategory : "",
+            owners,
+            ownerDisplay: formatIndicatorOwners(
+              owners.map((id) => maskName(userName.get(id) ?? id)),
+            ),
+            createdDate: indicatorISODate(data.createdDate),
+            lastRevisionDate: indicatorISODate(data.lastRevisionDate),
+            lastReviewDate: indicatorISODate(data.lastReviewDate),
+            lastNoteText: indicatorNoteSummary(notes),
+            notesCount: notes.length,
+            notes,
+            reviewWorkGroupId:
+              typeof data.reviewWorkGroupId === "string"
+                ? data.reviewWorkGroupId
+                : "",
+            version: typeof data.version === "string" ? data.version : "v1.0",
           };
         });
         list.sort(
@@ -157,6 +267,18 @@ export function IndicatorOverviewPage({
             a.code.localeCompare(b.code, "zh-Hant", { numeric: true }),
         );
         setRows(list);
+        // 審查表案一併載入（重複提案阻擋、送審中追蹤提示用）；載入失敗不擋清單。
+        try {
+          setApprovalCases(await loadReviewCases());
+        } catch {
+          /* 審查表案載入失敗不擋指標清單 */
+        }
+        // 簽核模板設定（審查表送出時依「護理指標／子類」取模板）；讀不到沿用預設模板。
+        try {
+          setSettings(await loadApprovalSettings());
+        } catch {
+          setSettings(null);
+        }
       } catch {
         if (!cancelled) setLoadError("指標清單載入失敗，請確認登入狀態與資料庫連線。");
       } finally {
@@ -168,76 +290,427 @@ export function IndicatorOverviewPage({
     };
   }, []);
 
+  // 篩選只看「已套用的條件」（草稿條件按「搜尋」才生效）。
   const filtered = useMemo(
-    () => filterOverviewRows(rows, { groupId: groupFilter, keyword, status: statusFilter }),
-    [rows, groupFilter, keyword, statusFilter],
+    () =>
+      filterOverviewRows(rows, {
+        groupId: groupFilter,
+        keyword,
+        status: statusFilter,
+        subCategory: subCategoryFilter,
+        rawStatus: appliedRawStatus,
+        overdueOnly: appliedOverdueOnly,
+        todayISO,
+      }),
+    [rows, groupFilter, keyword, statusFilter, subCategoryFilter, appliedRawStatus, appliedOverdueOnly, todayISO],
   );
 
-  // 頁首統計（隨篩選變動）：全部／啟用中／已停用支數。
-  const stats = useMemo(
-    () => ({
-      total: filtered.length,
-      active: filtered.filter((r) => r.status === "啟用").length,
-      inactive: filtered.filter((r) => r.status === "停用").length,
-    }),
-    [filtered],
+  // 統計卡計數（跟著篩選變動）：以當前其他篩選條件（品管組／子類／關鍵字）
+  // 過濾後的列數計，但不含狀態／逾期／原始狀態條件本身（同文件頁約定）。
+  const statBaseRows = useMemo(
+    () =>
+      filterOverviewRows(rows, {
+        groupId: groupFilter,
+        keyword,
+        status: "",
+        subCategory: subCategoryFilter,
+      }),
+    [rows, groupFilter, keyword, subCategoryFilter],
   );
+  const indicatorStats = useMemo(
+    () => countIndicatorStats(statBaseRows, todayISO),
+    [statBaseRows, todayISO],
+  );
+  // 卡片選中態由已套用的狀態＋逾期旗標＋原始狀態推導。
+  const activeCard: IndicatorStatCardKey | "" = appliedOverdueOnly
+    ? "overdue"
+    : appliedRawStatus === "草稿"
+      ? "draft"
+      : statusFilter === "送審中"
+        ? "inReview"
+        : statusFilter === "" && appliedRawStatus === ""
+          ? "total"
+          : "";
+
+  const applySearchValues = (values: {
+    keyword: string;
+    group: string;
+    status: string;
+    subCategory: string;
+    overdueOnly: boolean;
+    rawStatus: string;
+  }) => {
+    setKeyword(values.keyword);
+    setGroupFilter(values.group);
+    setStatusFilter(values.status);
+    setSubCategoryFilter(values.subCategory);
+    setAppliedOverdueOnly(values.overdueOnly);
+    setAppliedRawStatus(values.rawStatus);
+  };
+
+  const runSearch = () => {
+    applySearchValues({
+      keyword: keywordDraft,
+      group: groupDraft,
+      status: statusDraft,
+      subCategory: subCategoryDraft,
+      overdueOnly: appliedOverdueOnly,
+      rawStatus: appliedRawStatus,
+    });
+  };
+
+  const clearFilters = () => {
+    setKeyword("");
+    setKeywordDraft("");
+    setGroupDraft("");
+    setGroupFilter("");
+    setStatusDraft("");
+    setStatusFilter("");
+    setSubCategoryDraft("");
+    setSubCategoryFilter("");
+    setAppliedOverdueOnly(false);
+    setAppliedRawStatus("");
+  };
+
+  // 統計卡點卡：設對應篩選＋自動搜尋；再點同一張取消。其餘篩選條件維持原值；
+  // 草稿同步跟著改，以免篩選列顯示與實際套用的條件不一致。
+  const onStatCardClick = (key: IndicatorStatCardKey) => {
+    const next = key === activeCard ? "total" : key;
+    const status = next === "inReview" ? "送審中" : "";
+    const overdueOnly = next === "overdue";
+    const rawStatus = next === "draft" ? "草稿" : "";
+    setStatusDraft(status);
+    applySearchValues({
+      keyword,
+      group: groupFilter,
+      status,
+      subCategory: subCategoryFilter,
+      overdueOnly,
+      rawStatus,
+    });
+  };
+
+  const hasAnyFilter =
+    keywordDraft ||
+    keyword ||
+    groupDraft ||
+    groupFilter ||
+    statusDraft ||
+    statusFilter ||
+    subCategoryDraft ||
+    subCategoryFilter ||
+    appliedOverdueOnly ||
+    appliedRawStatus !== "";
+
   // 新增指標與「管理」同一權限（page.indicators），無權限不顯示按鈕。
   const canManage = canShowOverviewAction(can, "manage");
 
-  // 狀態徽章：啟用綠、停用灰、其餘中性；空白狀態顯示 —。
-  const renderStatus = (status: string) =>
-    status ? (
+  // 狀態顯示：審核流程三種呈現（--／送審中／送審完成，待公告）；空白狀態顯示 —。
+  const renderStatus = (status: string) => {
+    const text = indicatorReviewStatusText(status);
+    if (!status) return "—";
+    return (
       <span
         className={`indicator-overview-status${
-          status === "啟用"
-            ? " is-active"
-            : status === "停用"
-              ? " is-inactive"
+          text === "送審中"
+            ? " is-review"
+            : text === "送審完成，待公告"
+              ? " is-done"
               : ""
         }`}
       >
-        {status}
+        {text}
       </span>
-    ) : (
-      "—"
     );
+  };
 
-  // 五項操作收進「操作」下拉選單（2026-12-05，不再五顆平鋪）：
-  // 桌機表格與手機卡片共用同一組（目的地與權限邏輯不變）。
-  const renderActions = (row: OverviewRow) => (
-    <RowActionMenu
-      items={ACTIONS.map((action) => {
-        const allowed = canShowOverviewAction(can, action);
-        return {
-          label: ACTION_LABELS[action],
-          disabled: !allowed,
-          title: allowed ? "" : "無此頁面權限，請聯絡系統管理員",
-          onSelect: () => onOpenAction(action, row, year),
-        };
-      })}
-    />
+  // 修審排程：沿用文件 reviewScheduleText 同一公式＋同一五段顏色 class。
+  const renderSchedule = (row: OverviewRow) => {
+    const text = reviewScheduleText(row.lastRevisionDate);
+    if (!text) return "—";
+    const cls = reviewScheduleClass(row.lastRevisionDate);
+    return <span className={cls}>{text}</span>;
+  };
+
+  // 審查表提出守衛：審閱／廢止限啟用或草稿；修訂限啟用；已有進行中案件時擋下。
+  const reviewGuard = (row: OverviewRow, kind: ReviewCaseKind): string => {
+    if (!canEdit) return "無指標管理寫入權限，請聯絡系統管理員";
+    if (openReviewCaseForTarget(row.id, approvalCases)) {
+      return "此指標已有進行中的審查表案，請先到「待我審核」追蹤。";
+    }
+    if (kind === "修訂") {
+      if (row.status !== "啟用") return "只有啟用中的指標可以發起修訂。";
+    } else if (row.status !== "啟用" && row.status !== "草稿") {
+      return "送審中的指標已有進行中的審查流程。";
+    }
+    return "";
+  };
+
+  const openReviewForm = (row: OverviewRow, kind: ReviewCaseKind) => {
+    const reason = reviewGuard(row, kind);
+    if (reason) {
+      setError(reason);
+      return;
+    }
+    setReviewFormMain("");
+    setReviewFormImpact("");
+    setReviewFormAlternative("");
+    setReviewFormTarget({ row, kind });
+    setError("");
+  };
+
+  // 送出審查表——建審查表案（待指派）、指標改送審，進七階。
+  const submitReviewForm = async () => {
+    if (!reviewFormTarget || !canEdit) return;
+    const { row, kind } = reviewFormTarget;
+    const scope: ApprovalScope | undefined = buildApprovalScope(
+      { reviewGroupId: row.groupId, reviewWorkGroupId: row.reviewWorkGroupId },
+      users,
+    );
+    const leaderNames = (scope?.leaderIds ?? []).map(
+      (id) => users.find((u) => u.staffId === id)?.name ?? id,
+    );
+    const stepsForIndicator = resolveApprovalTemplateSteps(
+      settings?.templates ?? {},
+      "護理指標",
+      row.subCategory,
+    );
+    const result = buildReviewCaseForIndicator(
+      {
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        version: row.version,
+        status: row.status,
+        groupId: row.groupId,
+        reviewWorkGroupId: row.reviewWorkGroupId,
+        subCategory: row.subCategory,
+      },
+      kind,
+      {
+        revisionContent: kind === "修訂" ? reviewFormMain : "",
+        abolishReason: kind === "廢止" ? reviewFormMain : "",
+        submitNote: kind === "審閱" ? reviewFormMain : "",
+        impactScope: reviewFormImpact,
+        alternativeDoc: reviewFormAlternative,
+        revisionDiff: [],
+      },
+      stepsForIndicator,
+      {
+        leaderIds: scope?.leaderIds ?? [],
+        leaderNames,
+        convenerIds: scope?.convenerIds ?? [],
+      },
+      { id: actorId, name: actorName },
+      approvalCases,
+    );
+    if (!result.ok || !result.reviewCase) {
+      setError(result.reason);
+      return;
+    }
+    setReviewFormSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        `提出${kind}審查表`,
+        `${row.code}｜${row.name}｜待指派（組長收案指派後進七階）`,
+      );
+      await updateDoc(doc(getFirebaseDb(), "indicators", row.id), {
+        status: "送審",
+      });
+      logAudit(getFirebaseDb(), {
+        actor: actorId,
+        actorName,
+        action: `提出${kind}審查表`,
+        targetType: "indicator",
+        targetId: row.id,
+        detail: `${row.code}｜已送審（審查表案待指派）`,
+      });
+      setApprovalCases((current) => [result.reviewCase!, ...current]);
+      setRows((current) =>
+        current.map((r) => (r.id === row.id ? { ...r, status: "送審" } : r)),
+      );
+      setReviewFormTarget(null);
+      onAction(`已提出${kind}審查表（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "審查表送出失敗，請確認指標管理權限與資料庫連線。"));
+    } finally {
+      setReviewFormSaving(false);
+    }
+  };
+
+  // 新增一筆文字備註（多筆歷史保留，寫入主檔 notes 陣列；同文件機制）。
+  const addNote = async (row: OverviewRow) => {
+    if (!canEdit) return;
+    const result = addIndicatorNote(row.notes, newNoteText, {
+      id: actorId,
+      name: actorName,
+    });
+    if (!result.ok || !result.notes) {
+      setError(result.reason);
+      return;
+    }
+    const nextNotes = result.notes;
+    setNotesSaving(true);
+    setError("");
+    try {
+      await updateDoc(doc(getFirebaseDb(), "indicators", row.id), {
+        notes: nextNotes,
+      });
+      logAudit(getFirebaseDb(), {
+        actor: actorId,
+        actorName,
+        action: "新增備註",
+        targetType: "indicator",
+        targetId: row.id,
+        detail: `${row.code}｜${newNoteText.trim()}`,
+      });
+      setRows((current) =>
+        current.map((r) =>
+          r.id === row.id
+            ? {
+                ...r,
+                notes: nextNotes,
+                notesCount: nextNotes.length,
+                lastNoteText: indicatorNoteSummary(nextNotes),
+              }
+            : r,
+        ),
+      );
+      setNewNoteText("");
+      onAction("已新增備註");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "備註儲存失敗，請確認指標管理權限與資料庫連線。"));
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+
+  const notesTarget = notesEditId
+    ? rows.find((r) => r.id === notesEditId) ?? null
+    : null;
+
+  // 操作選單：審核流程四項（編輯／審閱／修訂／廢止）＋「更多功能」分組
+  // （現況五項功能入口；「管理」深連現有編輯頁）。
+  const renderActions = (row: OverviewRow) => {
+    const reviewDisabledReason = (kind: ReviewCaseKind) =>
+      reviewGuard(row, kind);
+    return (
+      <RowActionMenu
+        items={[
+          {
+            label: "編輯",
+            disabled: !canManage,
+            title: canManage ? "" : "無此頁面權限，請聯絡系統管理員",
+            onSelect: () => onOpenAction("manage", row, year),
+          },
+          {
+            label: "審閱",
+            disabled: reviewDisabledReason("審閱") !== "",
+            title: reviewDisabledReason("審閱"),
+            onSelect: () => openReviewForm(row, "審閱"),
+          },
+          {
+            label: "修訂",
+            disabled: reviewDisabledReason("修訂") !== "",
+            title: reviewDisabledReason("修訂"),
+            onSelect: () => openReviewForm(row, "修訂"),
+          },
+          {
+            label: "廢止",
+            disabled: reviewDisabledReason("廢止") !== "",
+            title: reviewDisabledReason("廢止"),
+            onSelect: () => openReviewForm(row, "廢止"),
+          },
+          ...ACTIONS.map((action) => {
+            const allowed = canShowOverviewAction(can, action);
+            return {
+              label: ACTION_LABELS[action],
+              group: "更多功能",
+              disabled: !allowed,
+              title: allowed ? "" : "無此頁面權限，請聯絡系統管理員",
+              onSelect: () => onOpenAction(action, row, year),
+            };
+          }),
+        ]}
+      />
+    );
+  };
+
+  const renderNoteCell = (row: OverviewRow) => (
+    <span className="indicator-overview-note">
+      <span className="indicator-overview-note-text" title={row.lastNoteText}>
+        {row.lastNoteText}
+      </span>
+      <button
+        type="button"
+        className="button button-ghost button-sm"
+        aria-label={`編輯備註（${row.code}）`}
+        title="編輯備註"
+        disabled={!canEdit}
+        onClick={(event) => {
+          event.stopPropagation();
+          setNotesEditId(row.id);
+          setNewNoteText("");
+        }}
+      >
+        <Pencil size={14} />
+      </button>
+    </span>
   );
 
   return (
     <div>
       <PageHeading page="overview" />
+      {error && (
+        <p className="settings-note" role="alert">
+          {error}
+        </p>
+      )}
+      {/* 統計卡：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
+          數字跟著其他篩選條件變動（見 indicatorStats，不含狀態／逾期條件本身）。 */}
+      <div className="doc-stats" aria-label="指標統計">
+        {([
+          { key: "total", label: "指標", count: indicatorStats.total },
+          { key: "draft", label: "新增", count: indicatorStats.draft },
+          { key: "inReview", label: "送審中", count: indicatorStats.inReview },
+          { key: "overdue", label: "逾期未完成", count: indicatorStats.overdue },
+        ] as const).map((card) => (
+          <button
+            key={card.key}
+            type="button"
+            className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
+            aria-pressed={activeCard === card.key}
+            onClick={() => onStatCardClick(card.key)}
+          >
+            <strong>{card.count}</strong>
+            <span>{card.label}</span>
+          </button>
+        ))}
+      </div>
       <FilterPanel
         actions={
-          (groupFilter || statusFilter || keyword) && (
+          <>
+            {hasAnyFilter && (
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={clearFilters}
+              >
+                清除篩選
+              </button>
+            )}
             <button
               type="button"
-              className="button button-outline"
-              onClick={() => {
-                setGroupFilter("");
-                setStatusFilter("");
-                setKeyword("");
-                setKeywordDraft("");
-              }}
+              className="button button-primary"
+              onClick={runSearch}
+              disabled={loading}
             >
-              清除篩選
+              {loading ? "載入中…" : "搜尋"}
             </button>
-          )
+          </>
         }
       >
         <FormSelect
@@ -261,11 +734,11 @@ export function IndicatorOverviewPage({
           <option value="academic">學年度</option>
         </FormSelect>
         <FormSelect
-          label="組別"
-          value={groupFilter}
-          onChange={(e) => setGroupFilter(e.target.value)}
+          label="品管組"
+          value={groupDraft}
+          onChange={(e) => setGroupDraft(e.target.value)}
         >
-          <option value="">全部組別</option>
+          <option value="">全部品管組</option>
           {groups.map((g) => (
             <option key={g.id} value={g.id}>
               {g.name}
@@ -274,11 +747,23 @@ export function IndicatorOverviewPage({
         </FormSelect>
         <FormSelect
           label="狀態"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          value={statusDraft}
+          onChange={(e) => setStatusDraft(e.target.value)}
         >
-          <option value="">全部</option>
-          {INDICATOR_STATUS_OPTIONS.map((s) => (
+          <option value="">全部狀態</option>
+          {INDICATOR_REVIEW_STATUS_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
+          label="子類"
+          value={subCategoryDraft}
+          onChange={(e) => setSubCategoryDraft(e.target.value)}
+        >
+          <option value="">全部子類</option>
+          {INDICATOR_SUBCATEGORIES.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
@@ -289,7 +774,7 @@ export function IndicatorOverviewPage({
           placeholder="搜尋指標名稱或編號"
           value={keywordDraft}
           onChange={setKeywordDraft}
-          onSearch={() => setKeyword(keywordDraft)}
+          onSearch={runSearch}
         />
         {canManage && (
           <div className="filter-panel-end">
@@ -312,24 +797,9 @@ export function IndicatorOverviewPage({
           </div>
         )}
       </FilterPanel>
-      <div
-        className="indicator-overview-stats"
-        aria-label="指標統計"
-      >
-        <div className="indicator-overview-stat">
-          <strong>{stats.total}</strong>
-          <span>全部指標</span>
-        </div>
-        <div className="indicator-overview-stat is-active">
-          <strong>{stats.active}</strong>
-          <span>啟用中</span>
-        </div>
-        <div className="indicator-overview-stat is-inactive">
-          <strong>{stats.inactive}</strong>
-          <span>已停用</span>
-        </div>
-        <p className="indicator-overview-stats-note">
-          年份與年別僅作為排程、審查與結果分析的年度上下文，不會隱藏任何指標；年別跟隨系統管理「統計週期」設定。
+      <div className="indicator-overview-stats-note">
+        <p className="settings-note">
+          年份與年別僅作為排程、審查與結果分析的年度上下文，不會隱藏任何指標；年別跟隨系統管理「統計週期」設定。狀態以審核流程三種呈現（--／送審中／送審完成，待公告）；核准映射語意待確認。
         </p>
       </div>
       {loading ? (
@@ -350,57 +820,95 @@ export function IndicatorOverviewPage({
       ) : filtered.length === 0 ? (
         <EmptyState
           title="沒有符合篩選條件的指標"
-          description="請調整組別、狀態或關鍵字，或清除篩選。"
+          description="請調整品管組、狀態、子類或關鍵字，或清除篩選。"
         />
       ) : (
         <>
-          {/* 桌機版：現行表格不變（寬度 ≥768px 顯示，見 CSS）。 */}
+          {/* 桌機版：12 欄表格（寬度 ≥768px 顯示，見 CSS）。 */}
           <div className="table-scroll indicator-overview-table">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>品管組</th>
-                  <th>指標編號</th>
-                  <th>指標名稱</th>
-                  <th>閾值</th>
+                  <th>編號</th>
+                  <th>名稱</th>
+                  <th>子類</th>
+                  <th>負責單位</th>
+                  <th>負責人</th>
+                  <th>制定日期</th>
+                  <th>修訂日期</th>
+                  <th>審閱日期</th>
+                  <th>修審排程</th>
                   <th>狀態</th>
+                  <th>備註</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.groupName}</td>
                     <td className="indicator-overview-code">
                       {indicatorCodeOf(row.id)}
                     </td>
-                    <td className="indicator-overview-name">{row.name}</td>
-                    <td className="indicator-overview-threshold">
-                      {row.threshold}%
+                    <td className="indicator-overview-name">
+                      {row.name}
+                      <span className="indicator-overview-threshold-sub">
+                        閾值 {row.threshold}%
+                      </span>
                     </td>
+                    <td>{row.subCategory || "—"}</td>
+                    <td>{row.groupName}</td>
+                    <td>{row.ownerDisplay}</td>
+                    <td>{row.createdDate || "—"}</td>
+                    <td>{row.lastRevisionDate || "—"}</td>
+                    <td>{row.lastReviewDate || "—"}</td>
+                    <td>{renderSchedule(row)}</td>
                     <td>{renderStatus(row.status)}</td>
+                    <td>{renderNoteCell(row)}</td>
                     <td>{renderActions(row)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {/* 手機版（寬度 <768px）：一支指標一張卡片、三行。
-              第 1 行指標名稱、第 2 行基本資料、第 3 行淡彩操作按鈕。 */}
+          {/* 手機版（寬度 <768px）：一支指標一張卡片。 */}
           <div className="indicator-overview-cards">
             {filtered.map((row) => (
               <article className="indicator-overview-card" key={row.id}>
                 <h3 className="indicator-overview-card-name">{row.name}</h3>
                 <dl className="indicator-overview-card-meta">
                   <div>
-                    <dt>品管組別</dt>
-                    <dd title={row.groupName}>{row.groupName}</dd>
-                  </div>
-                  <div>
                     <dt>指標編號</dt>
                     <dd title={indicatorCodeOf(row.id)}>
                       {indicatorCodeOf(row.id)}
                     </dd>
+                  </div>
+                  <div>
+                    <dt>子類</dt>
+                    <dd>{row.subCategory || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>負責單位</dt>
+                    <dd title={row.groupName}>{row.groupName}</dd>
+                  </div>
+                  <div>
+                    <dt>負責人</dt>
+                    <dd>{row.ownerDisplay}</dd>
+                  </div>
+                  <div>
+                    <dt>制定日期</dt>
+                    <dd>{row.createdDate || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>修訂日期</dt>
+                    <dd>{row.lastRevisionDate || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>審閱日期</dt>
+                    <dd>{row.lastReviewDate || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>修審排程</dt>
+                    <dd>{renderSchedule(row)}</dd>
                   </div>
                   <div>
                     <dt>閾值</dt>
@@ -412,12 +920,142 @@ export function IndicatorOverviewPage({
                     <dt>狀態</dt>
                     <dd>{renderStatus(row.status)}</dd>
                   </div>
+                  <div>
+                    <dt>備註</dt>
+                    <dd>{renderNoteCell(row)}</dd>
+                  </div>
                 </dl>
                 {renderActions(row)}
               </article>
             ))}
           </div>
         </>
+      )}
+
+      {/* 備註 Modal：清單只顯示最後一筆；新增備註會保留歷史，不覆寫舊備註。 */}
+      {notesTarget && (
+        <Modal
+          title={`備註（${notesTarget.code || "未填編號"}）`}
+          note="清單只顯示最後一筆備註；新增備註會保留歷史，不覆寫舊備註。"
+          onClose={() => {
+            setNotesEditId("");
+            setNewNoteText("");
+          }}
+        >
+          <label className="form-field">
+            新增備註
+            <textarea
+              className="text-input"
+              value={newNoteText}
+              onChange={(event) => setNewNoteText(event.target.value)}
+              placeholder="填寫備註內容"
+            />
+          </label>
+          <div className="capa-action-bar">
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => void addNote(notesTarget)}
+              disabled={!canEdit || !newNoteText.trim() || notesSaving}
+            >
+              {notesSaving ? "儲存中…" : "新增備註"}
+            </button>
+          </div>
+          <h3>歷史備註（{notesTarget.notes.length} 筆）</h3>
+          {notesTarget.notes.length === 0 ? (
+            <p className="muted-text">尚無備註。</p>
+          ) : (
+            <ul className="doc-note-history">
+              {[...notesTarget.notes].reverse().map((note) => (
+                <li key={note.id}>
+                  <p>{note.text}</p>
+                  <p className="muted-text">
+                    {note.authorName || "—"} · {note.createdAt || "—"}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Modal>
+      )}
+
+      {/* 審查表 Modal（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。 */}
+      {reviewFormTarget && (
+        <Modal
+          title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.row.code || "未填編號"}）`}
+          note="送出後建立審查表案（待指派）、指標改送審中，組長收案指派審查員後才進七階，核准才生效；廢止核准後狀態才改停用。"
+          onClose={() => setReviewFormTarget(null)}
+        >
+          <p className="settings-note">
+            {reviewFormTarget.row.name || "—"} ·{" "}
+            {reviewFormTarget.row.subCategory
+              ? `子類 ${reviewFormTarget.row.subCategory} · `
+              : ""}
+            版次 {reviewFormTarget.row.version} · 負責審核品管組{" "}
+            {reviewFormTarget.row.groupName || "—"} · 工作小組{" "}
+            {workGroups.find((g) => g.id === reviewFormTarget.row.reviewWorkGroupId)
+              ?.name || "—"}
+          </p>
+          <label className="form-field">
+            {reviewFormTarget.kind === "修訂"
+              ? "修訂內容與理由（必填）"
+              : reviewFormTarget.kind === "廢止"
+                ? "廢止理由（必填）"
+                : "審閱說明"}
+            <textarea
+              className="text-input"
+              value={reviewFormMain}
+              onChange={(event) => setReviewFormMain(event.target.value)}
+              placeholder={
+                reviewFormTarget.kind === "修訂"
+                  ? "填寫修訂內容與理由"
+                  : reviewFormTarget.kind === "廢止"
+                    ? "填寫廢止理由"
+                    : "填寫審閱說明（可空）"
+              }
+            />
+          </label>
+          <label className="form-field">
+            影響範圍
+            <input
+              className="text-input"
+              value={reviewFormImpact}
+              onChange={(event) => setReviewFormImpact(event.target.value)}
+              placeholder="例如 影響單位／適用人員"
+            />
+          </label>
+          {reviewFormTarget.kind === "廢止" && (
+            <label className="form-field">
+              替代文件（可空）
+              <input
+                className="text-input"
+                value={reviewFormAlternative}
+                onChange={(event) => setReviewFormAlternative(event.target.value)}
+                placeholder="廢止後替代的指標編號／名稱"
+              />
+            </label>
+          )}
+          <div className="capa-action-bar">
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setReviewFormTarget(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => void submitReviewForm()}
+              disabled={
+                reviewFormSaving ||
+                (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim())
+              }
+            >
+              {reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );
