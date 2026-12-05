@@ -282,6 +282,90 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* 文件管理清單（2026-12-05）：固定欄寬＋凍結首末欄＋固定表頭。
+ * 11 欄固定寬合計約 1102px＋名稱自適應，最小寬 1240px；
+ * 1920px 寬螢幕內容區可完整顯示，窄螢幕在面板內橫捲，編號／名稱／操作欄不動。
+ * 只套用文件清單（.doc-list-table），不動其他頁面表格。 */
+.doc-list-table {
+  table-layout: fixed;
+  min-width: 1240px;
+}
+.doc-list-table th,
+.doc-list-table td {
+  padding: 12px 10px;
+}
+.doc-list-table td {
+  overflow: hidden;
+}
+.doc-cell-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-list-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.doc-list-table .doc-col-code {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+.doc-list-table .doc-col-name {
+  position: sticky;
+  left: 150px;
+  z-index: 2;
+  box-shadow: 1px 0 0 #edf0f1;
+}
+.doc-list-table .doc-col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -1px 0 0 #edf0f1;
+}
+.doc-list-table thead .doc-col-code,
+.doc-list-table thead .doc-col-name,
+.doc-list-table thead .doc-col-actions {
+  z-index: 4;
+}
+.doc-list-table tbody .doc-col-code,
+.doc-list-table tbody .doc-col-name,
+.doc-list-table tbody .doc-col-actions {
+  background: #fff;
+}
+.doc-list-table tbody tr:hover .doc-col-code,
+.doc-list-table tbody tr:hover .doc-col-name,
+.doc-list-table tbody tr:hover .doc-col-actions {
+  background: var(--row-hover, #fcfdfd);
+}
+.doc-list-notes-text {
+  margin-bottom: 4px;
+}
+.doc-list-scroll-hint {
+  margin: 10px 22px 0;
+}
+.doc-list-pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 22px;
+  border-top: 1px solid #edf0f1;
+}
+.doc-list-pagination .page-info {
+  margin-left: auto;
+  color: #919fa2;
+  font-size: var(--font-small);
+  white-space: nowrap;
+}
+.doc-list-pagination .page-ellipsis {
+  color: #919fa2;
+  padding: 0 2px;
+}
+
 /* 可點擊排序的表頭按鈕（v1.12.2：審查員名單） */
 
 /* ===== 統一頁面模板：篩選區塊 + 列表區塊 ===== */

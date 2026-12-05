@@ -159,7 +159,7 @@ function makeDoc(over = {}) {
   assert("(5) 文件篩選器有年份／年別（類別之前）", docs.includes('label="年份"') && docs.includes('label="年別"') && docs.indexOf('label="年份"') < docs.indexOf('label="文件類別"'));
   assert("(5) 文件篩選器年別 disabled（跟隨系統設定）", docs.includes('label="年別"') && docs.includes("title=\"年別跟隨系統管理「統計週期」設定\""));
   for (const h of ["編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "修審排程", "狀態", "備註", "操作"]) {
-    assert(`(5) 文件清單有「${h}」欄`, docs.includes(`label="${h}"`) || docs.includes(`<th>${h}</th>`));
+    assert(`(5) 文件清單有「${h}」欄`, docs.includes(`label="${h}"`) || docs.includes(`<th>${h}</th>`) || docs.includes(`>${h}</th>`));
   }
   assert("(5) 文件清單舊表頭已移除（主題／名稱、下次審閱日、更新時間、版次）", !docs.includes('SortTh label="主題／名稱"') && !docs.includes('SortTh label="下次審閱日"') && !docs.includes('SortTh label="更新時間"') && !docs.includes('SortTh label="版次"'));
   assert("(5) 文件清單用 reviewScheduleText／documentReviewStatusText", docs.includes("reviewScheduleText(item.lastRevisionDate)") && docs.includes("documentReviewStatusText(item)"));

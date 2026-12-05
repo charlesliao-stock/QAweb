@@ -16,6 +16,9 @@
  *   版本快照全文一併寫入）；衛教檔案本體維持現狀存放。
  * 第 6 期：閱讀簽收——生效後適用人員簽收，完成度以「人×版本」追蹤；
  *   簽收逾期只列管、不擋事（T5 未定）。
+ * 2026-12-05：清單改查詢後顯示（進頁不載入、不渲染，按「查詢」才首次載入，
+ *   篩選條件改動不再即時重算）＋每頁 50 筆＋固定欄寬／凍結首末欄；
+ *   備註欄改文字摘要，點「編輯備註」才開彈窗編輯（清單每列不再放日期輸入框）。
  * 未做：廢止審核（附件未提，見 T2）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
@@ -124,6 +127,18 @@ import {
 
 type SortKey = "code" | "name" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
+/** 清單分頁筆數（2026-12-05，客戶端分頁；資料已全量在記憶體）。 */
+const PAGE_SIZE = 50;
+
+/** 清單「備註」格摘要文字：只顯示已上傳者及其日期，兩者皆未上傳顯示「—」。
+ * 完整文字（上傳KM：…；上傳網頁：…）放 title 懸停提示與內頁。 */
+function workNotesSummary(notes: DocumentWorkNotes): string {
+  const parts: string[] = [];
+  if (notes.uploadKm) parts.push(`上傳KM ${notes.uploadKmDate || "未填日期"}`);
+  if (notes.uploadWeb) parts.push(`上傳網頁 ${notes.uploadWebDate || "未填日期"}`);
+  return parts.length > 0 ? parts.join("；") : "—";
+}
+
 /** 清單「備註」格：上傳 KM／上傳網頁各一組勾選＋日期（2026-12-05）。 */
 function WorkNotesEditor({
   item,
@@ -227,7 +242,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const actorName = user?.name ?? "展示使用者";
 
   const [docs, setDocs] = useState<GuidelineDoc[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
@@ -268,6 +283,18 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [assignId, setAssignId] = useState("");
   const [assignName, setAssignName] = useState("");
   const [formalOnly, setFormalOnly] = useState(false);
+  // 查詢後顯示（2026-12-05）：進頁不載入、不渲染清單；按「查詢」才首次載入，
+  // 並把草稿篩選條件一次套用為正式條件；下拉改動本身不再即時重算清單。
+  const [hasSearched, setHasSearched] = useState(false);
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [appliedCategory, setAppliedCategory] = useState("");
+  const [appliedStatus, setAppliedStatus] = useState("");
+  const [appliedReviewGroup, setAppliedReviewGroup] = useState("");
+  const [appliedFormalOnly, setAppliedFormalOnly] = useState(false);
+  // 分頁：每頁 50 筆。
+  const [page, setPage] = useState(1);
+  // 備註改為點開才編輯（清單每列不再放兩組日期輸入框）。
+  const [notesEditId, setNotesEditId] = useState("");
   const [settingsSaving, setSettingsSaving] = useState(false);
   // 第 4 期：定期修審案（載入時系統自動派案；提醒管道為系統內清單）
   const [reviewCases, setReviewCases] = useState<DocumentReviewCase[]>([]);
@@ -295,7 +322,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 具名指派（專家／審查員）：管理員／幹事可指派；審查員另由組長分配。
   const canAssign = canEdit || roles.includes("組長");
 
-  const reload = useCallback(async () => {
+  // 回傳載入的列（成功）或 null（失敗，錯誤已顯示）；匯入前需先確保資料已載入時用。
+  const reload = useCallback(async (): Promise<GuidelineDoc[] | null> => {
     setLoading(true);
     setError("");
     try {
@@ -327,13 +355,29 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       } catch {
         /* 審閱案載入／派案失敗不擋文件清單 */
       }
+      setDataLoaded(true);
+      return rows;
     } catch (cause) {
       setError(toErrorMessage(cause, "無法載入文件資料；請確認登入狀態與資料權限。"));
+      return null;
     } finally {
       setLoading(false);
     }
   }, [canEdit, actorId, actorName]);
-  useEffect(() => { void reload(); }, [reload]);
+
+  // 查詢（2026-12-05）：首次按查詢才載入資料（進頁不載入）；之後按查詢只把
+  // 草稿條件一次套用為正式篩選條件，不重讀資料庫（資料已全量在記憶體，篩選在
+  // 客戶端做；要重讀請按清單右上「重新載入」）。
+  const runSearch = useCallback(async () => {
+    setKeyword(keywordDraft);
+    setAppliedCategory(categoryFilter);
+    setAppliedStatus(statusFilter);
+    setAppliedReviewGroup(reviewGroupFilter);
+    setAppliedFormalOnly(formalOnly);
+    setPage(1);
+    setHasSearched(true);
+    if (!dataLoaded) await reload();
+  }, [keywordDraft, categoryFilter, statusFilter, reviewGroupFilter, formalOnly, dataLoaded, reload]);
 
   // 年別跟隨系統管理「統計週期」設定（與指標管理、排程頁、結果分析頁讀同一份
   // systemParams/config；讀不到就用預設「年度」）。
@@ -666,7 +710,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       const knownOwnerNames = await loadKnownOwnerNames();
       const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[] }[] = [];
       // 多檔同批共用去重集合（寫入成功的編號即時加入，見 importGuidelineDocs）。
-      const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
+      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會重複匯入。
+      const rows = dataLoaded ? docs : await reload();
+      if (rows === null) return;
+      const seen = new Set(rows.map((item) => item.code.trim()).filter(Boolean));
       for (const file of list) {
         const sheets = await readWorkbookFile(file);
         const rows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
@@ -675,6 +722,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       }
       setImportResults(results);
       await reload();
+      setHasSearched(true);
+      setPage(1);
       const total = results.reduce((sum, item) => sum + item.imported, 0);
       const skippedTotal = results.reduce((sum, item) => sum + item.skipped.length, 0);
       onAction(`批次匯入完成：共匯入 ${total} 份文件${skippedTotal > 0 ? `，跳過重複編號 ${skippedTotal} 列` : ""}（版次於匯入時登錄）`);
@@ -698,7 +747,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     try {
       const knownOwnerNames = await loadKnownOwnerNames();
       const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[]; code?: string; version?: string }[] = [];
-      const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
+      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會重複匯入。
+      const rows = dataLoaded ? docs : await reload();
+      if (rows === null) return;
+      const seen = new Set(rows.map((item) => item.code.trim()).filter(Boolean));
       for (const file of list) {
         if (!/\.docx$/i.test(file.name)) {
           const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "（無副檔名）";
@@ -732,6 +784,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       }
       setImportResults(results);
       await reload();
+      setHasSearched(true);
+      setPage(1);
       const succeeded = results.filter((item) => item.imported > 0).length;
       const skippedCount = results.filter((item) => item.skipped.length > 0).length;
       onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded - skippedCount} 件、跳過重複編號 ${skippedCount} 件（版次於匯入時登錄）`);
@@ -774,10 +828,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     );
   }, [docs, canSeeAll, user?.unitCode]);
 
+  // 篩選只看「已套用的條件」（草稿條件按「查詢」才生效）。
   const filtered = useMemo(() => {
-    const rows = filterGuidelineDocs(visibleDocs, { keyword, category: categoryFilter, status: statusFilter, reviewGroupId: reviewGroupFilter });
-    return formalOnly ? rows.filter((item) => isFormalDocument(item)) : rows;
-  }, [visibleDocs, keyword, categoryFilter, statusFilter, reviewGroupFilter, formalOnly]);
+    const rows = filterGuidelineDocs(visibleDocs, { keyword, category: appliedCategory, status: appliedStatus, reviewGroupId: appliedReviewGroup });
+    return appliedFormalOnly ? rows.filter((item) => isFormalDocument(item)) : rows;
+  }, [visibleDocs, keyword, appliedCategory, appliedStatus, appliedReviewGroup, appliedFormalOnly]);
   const { sortedRows, sort, toggleSort } = useTableSort<GuidelineDoc, SortKey>(filtered, {
     code: (row) => row.code,
     name: (row) => row.name,
@@ -789,9 +844,24 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     status: (row) => row.status,
     updatedAt: (row) => row.updatedAt,
   }, { key: "updatedAt", direction: "desc" });
-  const SortTh = ({ label, k }: { label: string; k: SortKey }) => (
-    <SortableTh label={label} sortKey={k} sort={sort} onSort={toggleSort} />
+  const SortTh = ({ label, k, className }: { label: string; k: SortKey; className?: string }) => (
+    <SortableTh label={label} sortKey={k} sort={sort} onSort={toggleSort} className={className} />
   );
+
+  // 分頁（2026-12-05）：每頁 50 筆；頁碼隨篩選結果縮水自動收斂（例如刪除／匯入後）。
+  const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = sortedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pageNumbers = useMemo(() => {
+    const pages: (number | "…")[] = [];
+    const push = (value: number | "…") => { if (pages[pages.length - 1] !== value) pages.push(value); };
+    for (let p = 1; p <= totalPages; p++) {
+      if (p === 1 || p === totalPages || Math.abs(p - safePage) <= 2) push(p);
+      else if (p === safePage - 3 || p === safePage + 3) push("…");
+    }
+    return pages;
+  }, [totalPages, safePage]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const selected = visibleDocs.find((item) => item.id === selectedId) ?? null;
   const inDetail = selected != null;
@@ -990,8 +1060,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       {!inDetail && (
         <>
           <FilterPanel
-            actions={(keyword || categoryFilter || statusFilter) && (
-              <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setStatusFilter(""); }}>清除篩選</button>
+            actions={(
+              <>
+                {(keywordDraft || keyword || categoryFilter || statusFilter || reviewGroupFilter || formalOnly) && (
+                  <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setPage(1); }}>清除篩選</button>
+                )}
+                <button type="button" className="button button-primary" onClick={() => void runSearch()} disabled={loading}>{loading ? "載入中…" : "查詢"}</button>
+              </>
             )}
           >
             <FormSelect label="年份" value={year} onChange={(event) => setYear(Number(event.target.value))}>
@@ -1022,7 +1097,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <option value="">全部品管組</option>
               {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </FormSelect>
-            <FilterSearchField label="關鍵字" placeholder="搜尋編號、主題、擬定單位、負責人" value={keywordDraft} onChange={setKeywordDraft} onSearch={() => setKeyword(keywordDraft)} />
+            <FilterSearchField label="關鍵字" placeholder="搜尋編號、主題、擬定單位、負責人" value={keywordDraft} onChange={setKeywordDraft} onSearch={() => void runSearch()} />
             <label className="form-field">
               <input type="checkbox" checked={formalOnly} onChange={(event) => setFormalOnly(event.target.checked)} /> 只看正式文件（可用於審查）
             </label>
@@ -1200,14 +1275,29 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             </section>
           )}
 
-          <ListPanel title="文件清單" count={sortedRows.length} actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
-            {loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
+          <ListPanel title="文件清單" count={hasSearched ? sortedRows.length : undefined} actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
+            {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「查詢」，即可載入並查看文件清單（每頁 50 筆）。</p>
+              : loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
               : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
               : sortedRows.length === 0 ? <p className="muted-text">沒有符合篩選條件的文件。</p> : (
-              <table className="data-table">
+              <>
+              <table className="data-table doc-list-table">
+                <colgroup>
+                  <col style={{ width: 150 }} />
+                  <col />
+                  <col style={{ width: 96 }} />
+                  <col style={{ width: 88 }} />
+                  <col style={{ width: 104 }} />
+                  <col style={{ width: 104 }} />
+                  <col style={{ width: 104 }} />
+                  <col style={{ width: 116 }} />
+                  <col style={{ width: 76 }} />
+                  <col style={{ width: 200 }} />
+                  <col style={{ width: 64 }} />
+                </colgroup>
                 <thead><tr>
-                  <SortTh label="編號" k="code" />
-                  <SortTh label="名稱" k="name" />
+                  <SortTh label="編號" k="code" className="doc-col-code" />
+                  <SortTh label="名稱" k="name" className="doc-col-name" />
                   <SortTh label="負責單位" k="ownerUnit" />
                   <SortTh label="負責人" k="ownerName" />
                   <SortTh label="制定日期" k="announceDate" />
@@ -1216,14 +1306,14 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   <th>修審排程</th>
                   <SortTh label="狀態" k="status" />
                   <th>備註</th>
-                  <th>操作</th>
+                  <th className="doc-col-actions">操作</th>
                 </tr></thead>
                 <tbody>
-                  {sortedRows.map((item) => (
+                  {pageRows.map((item) => (
                     <tr key={item.id} tabIndex={0} onClick={() => setSelectedId(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(item.id); } }}>
-                      <td><b>{item.code || "—"}</b></td>
-                      <td>{item.name || "—"}</td>
-                      <td>{item.ownerUnit || "—"}</td>
+                      <td className="doc-col-code"><b>{item.code || "—"}</b></td>
+                      <td className="doc-col-name" title={item.name || ""}><span className="doc-cell-ellipsis">{item.name || "—"}</span></td>
+                      <td title={item.ownerUnit || ""}><span className="doc-cell-ellipsis">{item.ownerUnit || "—"}</span></td>
                       <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}</td>
                       <td>{item.announceDate || "—"}</td>
                       <td>{item.lastRevisionDate || "—"}</td>
@@ -1231,9 +1321,12 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                       <td>{reviewScheduleText(item.lastRevisionDate) || "—"}</td>
                       <td>{documentReviewStatusText(item)}</td>
                       <td>
-                        <WorkNotesEditor item={item} disabled={!canEdit} onChange={(next) => void saveWorkNotes(item, next)} />
+                        <span className="doc-cell-ellipsis doc-list-notes-text" title={formatWorkNotes(item.workNotes)}>{workNotesSummary(item.workNotes)}</span>
+                        {canEdit && (
+                          <button type="button" className="button button-ghost button-sm" onClick={(event) => { event.stopPropagation(); setNotesEditId(item.id); }}>編輯備註</button>
+                        )}
                       </td>
-                      <td onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <td className="doc-col-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                         {canEdit ? (
                           <RowActionMenu
                             items={[
@@ -1263,6 +1356,22 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   ))}
                 </tbody>
               </table>
+              <p className="muted-text doc-list-scroll-hint">表格共 11 欄；欄寬不足時可左右捲動，編號、名稱與操作欄固定不動。</p>
+              {totalPages > 1 && (
+                <div className="doc-list-pagination">
+                  <div className="pagination">
+                    <button type="button" className="button button-outline button-sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>上一頁</button>
+                    {pageNumbers.map((p, index) => (p === "…" ? (
+                      <span key={`gap-${index}`} className="page-ellipsis">…</span>
+                    ) : (
+                      <button key={p} type="button" className="button button-ghost button-sm" disabled={p === safePage} aria-current={p === safePage ? "page" : undefined} onClick={() => setPage(p)}>{p}</button>
+                    )))}
+                    <button type="button" className="button button-outline button-sm" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>下一頁</button>
+                  </div>
+                  <span className="page-info">共 {sortedRows.length} 筆，第 {safePage}／{totalPages} 頁（每頁 {PAGE_SIZE} 筆）</span>
+                </div>
+              )}
+              </>
             )}
           </ListPanel>
         </>
@@ -1444,6 +1553,20 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           )}
         </section>
       )}
+
+      {/* 備註點開才編輯（2026-12-05）：清單每列只顯示摘要文字，不再放兩組日期輸入框。 */}
+      {notesEditId && (() => {
+        const target = docs.find((item) => item.id === notesEditId);
+        if (!target) return null;
+        return (
+          <Modal title={`編輯備註（${target.code || "未填編號"}）`} note="勾選／取消勾選、改日期即直接儲存；取消勾選保留原日期，不刪除資料。" onClose={() => setNotesEditId("")}>
+            <WorkNotesEditor item={target} disabled={!canEdit} onChange={(next) => void saveWorkNotes(target, next)} />
+            <div className="capa-action-bar">
+              <button type="button" className="button button-primary" onClick={() => setNotesEditId("")}>完成</button>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {formOpen && draft && (
         <Modal title={docs.some((item) => item.id === draft.id) ? "編輯文件" : "新增文件"} note={DOCUMENT_STATUS_MANUAL_TEST_MODE ? "測試期間：狀態欄可手動調整（正式上線前改回依審核流程，見 DOCUMENT_STATUS_MANUAL_TEST_MODE）；草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。" : "狀態由審核流程決定，不可手填：草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。"} onClose={() => { setFormOpen(false); setDraft(null); }} wide>
