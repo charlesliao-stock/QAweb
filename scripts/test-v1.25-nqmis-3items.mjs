@@ -102,7 +102,7 @@ assert("(b) addYearsToISODate 未動：2024-02-29＋1 年＝2025-02-28", L.addYe
   const doc = makeDoc({ status: "正式", lastRevisionDate: "2024-01-15", announceDate: "2024-01-15", nextReviewDate: "2026-12-20" });
   const d36 = L.reviewDueDates(doc, L.DEFAULT_DOCUMENT_REVIEW_SETTINGS);
   assert("(b) 預設修訂間隔 36 個月：2024-01-15→2027-01-15", d36.revisionDue === "2027-01-15");
-  assert("(b) 每年審閱到期仍讀 nextReviewDate（未改重算）", d36.annualDue === "2026-12-20");
+  assert("(b) v1.89.27 每年審閱到期＝審閱日（無則制定日 2024-01-15）＋12 個月，不再讀 nextReviewDate", d36.annualDue === "2025-01-15");
   const d12 = L.reviewDueDates(doc, { ...L.DEFAULT_DOCUMENT_REVIEW_SETTINGS, revisionIntervalMonths: 12 });
   assert("(b) 修訂間隔改 12 個月：2024-01-15→2025-01-15", d12.revisionDue === "2025-01-15");
   const dDefault = L.reviewDueDates(doc);
@@ -121,7 +121,7 @@ assert("(b) addYearsToISODate 未動：2024-02-29＋1 年＝2025-02-28", L.addYe
   const doc = makeDoc({ status: "正式", lastRevisionDate: "2024-01-15", announceDate: "2024-01-15", nextReviewDate: "" });
   const today = "2026-12-05";
   const with36 = L.dueReviewDocs([doc], today, L.DEFAULT_DOCUMENT_REVIEW_SETTINGS);
-  assert("(b) 修訂間隔 36 個月：2027-01-15 未到期，不列入到期清單", with36.length === 0);
+  assert("(b) v1.89.27 修訂間隔 36 個月：2027-01-15 未到期，但每年審閱 2025-01-15 已逾期，列入到期清單", with36.length === 1 && with36[0].annual === "逾期");
   const with12 = L.dueReviewDocs([doc], today, { ...L.DEFAULT_DOCUMENT_REVIEW_SETTINGS, revisionIntervalMonths: 12 });
   assert("(b) 修訂間隔改 12 個月：2025-01-15 已逾期，列入到期清單", with12.length === 1 && with12[0].revision === "逾期");
 }

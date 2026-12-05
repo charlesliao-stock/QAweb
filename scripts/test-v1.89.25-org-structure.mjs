@@ -195,13 +195,16 @@ function approvalDoc() {
   };
 }
 const actorOf = (id, roles = []) => ({ id, name: id, roles, title: "", isAdmin: false });
-check("9. 審查員關只認該案小組組員，他組同名角色不可審", () => {
+check("9. v1.89.27 審查員關收緊：無指派無人可審；有指派只認 assigneeId", () => {
   const doc = approvalDoc();
   const scope = lib.buildApprovalScope(doc, users);
   assert(scope && eq(scope.reviewerIds.sort(), ["1006", "1007", "1009"]), "scope 組員須為第一小組成員");
-  assert(lib.canDecideStep(doc, 3, actorOf("1006"), scope).ok === true, "該案組員可審");
-  const other = lib.canDecideStep(doc, 3, actorOf("1008"), scope);
-  assert(other.ok === false && other.reason.includes("負責小組"), "他組審查員不可審");
+  const noAssignee = lib.canDecideStep(doc, 3, actorOf("1006"), scope);
+  assert(noAssignee.ok === false && noAssignee.reason.includes("尚未指派"), "無指派時組員亦不可審（須組長先指派）");
+  const assigned = { ...doc, approvalSteps: doc.approvalSteps.map((s, i) => (i === 3 ? { ...s, assigneeId: "1006", assigneeName: "趙組員" } : s)) };
+  assert(lib.canDecideStep(assigned, 3, actorOf("1006"), scope).ok === true, "有指派時被指派者可審");
+  const other = lib.canDecideStep(assigned, 3, actorOf("1008"), scope);
+  assert(other.ok === false && other.reason.includes("已指派"), "有指派時其他人不可審");
 });
 check("9b. 無綁定舊檔維持現況（認角色名）", () => {
   const doc = { ...approvalDoc(), reviewGroupId: "", reviewWorkGroupId: "" };

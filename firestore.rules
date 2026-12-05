@@ -661,6 +661,27 @@ service cloud.firestore {
       allow write: if isGanShi();
     }
 
+    // v1.89.27：審查表案（獨立集合 reviewCases；提出審閱／修訂／廢止一律走七階）。
+    // 寫入：提出人（submittedBy）／負責小組組長（leaderIds）／被指派審查員
+    // （assignedReviewerId）／各關具名指派者（stepAssigneeIds）／負責品管組召集人
+    // （convenerIds）／幹事／管理員。督導／副主任關無具名指派、規則層無法以
+    // 職稱比對，沿用 Q12 B 殘留模式：UI 層 canDecideCaseStep 擋下，規則層
+    // 不另設阻擋（與現行 guidelineDocs 寫入只認 isGanShi() 的限制相同）。
+    match /reviewCases/{id} {
+      allow read: if isAuthed();
+      allow create: if isAuthed()
+        && (isGanShi()
+          || request.resource.data.get('submittedBy', '') == staffId());
+      allow update: if isAuthed()
+        && (isAdmin() || isGanShi()
+          || resource.data.get('submittedBy', '') == staffId()
+          || staffId() in resource.data.get('leaderIds', [])
+          || staffId() == resource.data.get('assignedReviewerId', '')
+          || staffId() in resource.data.get('stepAssigneeIds', [])
+          || staffId() in resource.data.get('convenerIds', []));
+      allow delete: if isAdmin();
+    }
+
     // 第 6 期：閱讀簽收（人×版本，append-only；本人簽收自己的紀錄，
     // 修正／刪除限管理員。簽收逾期只列管、不擋事，規則層不另設阻擋。）
     match /guidelineDocReceipts/{id} {

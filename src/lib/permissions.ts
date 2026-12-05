@@ -5,6 +5,8 @@ import { UNGROUPED_GROUP_ID, type Membership } from "./roleIdentity";
 export const PAGE_PERMISSION_KEYS = {
   dashboard: "page.dashboard",
   documents: "page.documents",
+  // v1.89.27：待我審核沿用「文件管理」權限（不新增權限鍵，權限模型不變）
+  "my-review": "page.documents",
   indicators: "page.indicators",
   schedule: "page.schedule",
   audit: "page.audit",

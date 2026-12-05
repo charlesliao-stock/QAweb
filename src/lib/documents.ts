@@ -13,10 +13,9 @@
  *   對象可設定，預設提醒到期前 30 天 1 次。
  *   NQMIS 三項（2026-12-05）：年度審閱間隔（預設 12 個月）與修訂間隔
  *   （預設 36 個月）亦改為可設定，存同一 review 設定；每年審閱到期日
- *   仍讀匯入／人工填的 nextReviewDate（是否改以 lastReviewDate＋月數重算
- *   未定案，不擅自改），修訂到期日改為（修訂日期或制定日期）＋修訂間隔月數。
- *   下次審閱日欄位已從表單／範本隱藏（2026-12-05），新文件該欄恆空，
- *   每年審閱到期對新文件永遠「未排定」，見 reviewDueDates。
+ *   改以審閱日期（無則制定日期）＋年度審閱間隔月數重算（v1.89.27，
+ *   計畫 §5.3 建議 (a)；不再讀恆空的 nextReviewDate），修訂到期日改為
+ *   （修訂日期或制定日期）＋修訂間隔月數。
  *   批次匯入（匯入時登錄資料及版本，版本快照全文一併寫入）。
  * - 第 6 期（2026-12-04，T5 未定，先做「只列管、不擋」）：閱讀簽收，
  *   完成度以「人×版本」追蹤。
@@ -273,7 +272,7 @@ export interface DocumentReviewSettings {
   overdueEscalateRole: string;
   /** 是否開放手動發催繳（預設開啟）。 */
   manualRemindEnabled: boolean;
-  /** 年度審閱間隔月數（可設定，預設 12；到期日計算方式未定案，現行仍讀 nextReviewDate）。 */
+  /** 年度審閱間隔月數（可設定，預設 12；到期日＝審閱日期（無則制定日期）＋此月數，見 reviewDueDates）。 */
   annualReviewMonths: number;
   /** 修訂間隔月數（可設定，預設 36；修訂到期＝修訂日期（無則制定日期）＋此月數）。 */
   revisionIntervalMonths: number;
@@ -491,6 +490,9 @@ export interface ApprovalActor {
  *   建出）時，審查員關只認該案負責小組的組員、組長關只認該案負責小組的
  *   組長、品管組召集人關只認該案負責品管組的召集人；任一組同名角色皆不可審。
  *   scope 為 undefined（舊檔未綁定組／小組）時維持現況（認角色名），以免舊案卡死。
+ * - 審查員關收緊（v1.89.27）：有綁定 scope 時，具名指派後只認被指派者一人
+ *   （assigneeId）；未指派時無人可審（請組長先指派審查員）。
+ *   無綁定舊檔（scope 為 undefined）維持現況（認角色名），以免舊案卡死。
  * - Q4 C：同一人在同一案中若同時符合兩個以上角色（例：既是組員又是組長），
  *   不可決定任何一關（送審／指派時擋下並提示）。
  */
@@ -521,15 +523,16 @@ export function canDecideStep(
     if (!dual.ok) return dual;
   }
   // Q9 B：有綁定時，審查員／組長／召集人三關只認該案負責小組／品管組的名單。
+  // v1.89.27 收緊：審查員關有具名指派時只認被指派者一人，未指派時無人可審
+  // （請組長先指派）；無綁定舊檔（scope 為 undefined）維持現況認角色名。
   if (scope && step.role === "審查員") {
-    if (scope.reviewerIds.includes(actor.id)) return { ok: true, reason: "" };
-    return {
-      ok: false,
-      reason:
-        scope.reviewerIds.length === 0
-          ? "此案負責小組尚無組員，請先指派組員。"
-          : "此關卡須由此案負責小組的組員審核。",
-    };
+    if (step.assigneeId) {
+      return {
+        ok: false,
+        reason: `此關卡已指派 ${step.assigneeName || step.assigneeId}，請由被指派者審核。`,
+      };
+    }
+    return { ok: false, reason: "此案審查員尚未指派，請組長先指派審查員。" };
   }
   if (scope && step.role === "組長") {
     if (scope.leaderIds.includes(actor.id)) return { ok: true, reason: "" };
@@ -786,6 +789,7 @@ export function buildGuidelineDocVersionSnapshot(
     approvalSteps: item.approvalSteps,
     templateKey: item.templateKey,
     revisionDiff: item.revisionDiff,
+    notes: item.notes,
     note,
     createdBy: item.updatedBy || item.createdBy,
   };
@@ -844,8 +848,8 @@ export async function loadGuidelineDocVersionSnapshot(
  * - 非護理簽名兩種都留（見審查表，第 2 期已做）。
  * 版次與生效日、效期未定案：修訂到期以「修訂日期（無則制定日期）＋修訂間隔月數」
  * 算（NQMIS 三項 (b)：間隔可設定，預設 36 個月）；效期本身不寫死。
- * 每年審閱到期仍讀 nextReviewDate（是否改以設定重算未定案，見 reviewDueDates；
- * 下次審閱日欄位已隱藏，新文件該欄恆空，每年審閱對新文件永遠「未排定」）。
+ * 每年審閱到期改以「審閱日期（無則制定日期）＋年度審閱間隔月數」重算
+ * （v1.89.27，計畫 §5.3 建議 (a)），不再讀恆空的 nextReviewDate。
  * 提醒預設值已定案：到期前 30 天提醒 1 次，管理者可改。
  */
 export const REVIEW_CASES_COLLECTION = "guidelineDocReviews";
@@ -994,20 +998,22 @@ export function daysToDue(todayISO: string, dueISO: string): number | null {
 }
 
 /**
- * 某份文件的兩種到期日：
- * - 每年審閱＝下次審閱日（直接讀 nextReviewDate；是否改以 lastReviewDate＋
- *   annualReviewMonths 重算未定案，現行不改，設定只影響新文件到期日的預期；
- *   下次審閱日欄位已從表單／範本隱藏，新文件該欄恆空 → 每年審閱「未排定」，
- *   待使用者確認是否改以審閱日期＋間隔重算）。
+ * 某份文件的兩種到期日（v1.89.27，計畫 §5.3 建議 (a)）：
+ * - 每年審閱＝審閱日期（無則制定日期）＋年度審閱間隔月數，不再讀恆空的
+ *   nextReviewDate（該欄已從表單／範本隱藏，新文件恆空、每年審閱永遠
+ *   「未排定」的斷裂已修復；舊 nextReviewDate 值不再作為到期日來源）。
  * - 修訂＝修訂日期（無則制定日期）＋修訂間隔月數（設定 revisionIntervalMonths，預設 36）。
- * 未傳設定時用預設值（36 個月），與舊行為（＋3 年）一致。
+ * 未傳設定時用預設值（12／36 個月）。
  */
 export function reviewDueDates(
   doc: GuidelineDoc,
   settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
 ): { annualDue: string; revisionDue: string } {
   return {
-    annualDue: toISODate(doc.nextReviewDate),
+    annualDue: addMonthsToISODate(
+      doc.lastReviewDate || doc.announceDate,
+      settings.annualReviewMonths,
+    ),
     revisionDue: addMonthsToISODate(
       doc.lastRevisionDate || doc.announceDate,
       settings.revisionIntervalMonths,
@@ -1216,6 +1222,64 @@ export function formatWorkNotes(notes: DocumentWorkNotes): string {
   const km = notes.uploadKm ? `上傳KM：${notes.uploadKmDate || "已勾選（未填日期）"}` : "上傳KM：未上傳";
   const web = notes.uploadWeb ? `上傳網頁：${notes.uploadWebDate || "已勾選（未填日期）"}` : "上傳網頁：未上傳";
   return `${km}；${web}`;
+}
+
+/** 多筆文字備註（v1.89.27，計畫 §8.2 方案 A）：可新增多筆、歷史保留；
+ * 清單只顯示最後一筆（過長省略＋懸停全文），歷史在備註 Modal 內看。
+ * 舊 workNotes 四欄（上傳 KM／網頁）保留不刪，內頁仍顯示上傳摘要。 */
+export interface DocumentNote {
+  id: string;
+  text: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+}
+
+export function newDocNoteId(): string {
+  return `dn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function normalizeDocNotes(raw: unknown): DocumentNote[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    .map((row) => ({
+      id: asString(row.id),
+      text: asString(row.text),
+      authorId: asString(row.authorId),
+      authorName: asString(row.authorName),
+      createdAt: asString(row.createdAt),
+    }))
+    .filter((note) => note.text !== "");
+}
+
+/** 最後一筆備註（清單顯示用；無備註回 null）。 */
+export function lastDocNote(item: GuidelineDoc): DocumentNote | null {
+  const notes = item.notes ?? [];
+  return notes.length > 0 ? notes[notes.length - 1] : null;
+}
+
+/** 清單備註格摘要：只顯示最後一筆文字，無備註顯示「—」。 */
+export function docNoteSummary(item: GuidelineDoc): string {
+  const last = lastDocNote(item);
+  return last ? last.text : "—";
+}
+
+/** 新增一筆備註（純函式）：附加到陣列尾端，歷史不覆寫；空白不新增。 */
+export function addDocNote(
+  item: GuidelineDoc,
+  text: string,
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; doc?: GuidelineDoc } {
+  if (!text.trim()) return { ok: false, reason: "請填寫備註內容。" };
+  const note: DocumentNote = {
+    id: newDocNoteId(),
+    text: text.trim(),
+    authorId: actor.id,
+    authorName: actor.name,
+    createdAt: new Date().toISOString(),
+  };
+  return { ok: true, reason: "", doc: { ...item, notes: [...(item.notes ?? []), note] } };
 }
 
 /** 建審閱案（純函式）：派給文件負責人；已逾期者狀態直接記「逾期」。 */
@@ -2149,6 +2213,8 @@ export interface GuidelineDoc {
   revisionDiff: string[];
   /** 工讀生工作內容備註（2026-12-05）：上傳 KM／上傳網頁勾選＋日期，存入文件主檔。 */
   workNotes: DocumentWorkNotes;
+  /** 多筆文字備註（v1.89.27，計畫 §8.2 方案 A）：新增不覆寫，清單只顯示最後一筆。 */
+  notes: DocumentNote[];
   /** 審核軌跡（申請／審閱／核准／退回／生效，隨主檔存，另寫 auditLogs）。 */
   history: DocumentHistoryEntry[];
   createdAt: string;
@@ -2194,6 +2260,7 @@ export function emptyGuidelineDoc(): Omit<GuidelineDoc, "id" | "createdAt" | "up
     revisionOfVersion: "",
     revisionDiff: [],
     workNotes: emptyWorkNotes(),
+    notes: [],
     history: [],
   };
 }
@@ -2308,6 +2375,7 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     revisionOfVersion: asString(data.revisionOfVersion),
     revisionDiff: asStringArray(data.revisionDiff),
     workNotes: normalizeWorkNotes(data.workNotes),
+    notes: normalizeDocNotes(data.notes),
     history: normalizeHistory(data.history),
     createdAt: asString(data.createdAt),
     updatedAt: asString(data.updatedAt),

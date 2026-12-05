@@ -325,7 +325,10 @@ const dueItems = [];
 const missingOwner = [];
 for (const doc of docs) {
 if (doc.status!== "正式") continue;
-const annualDue = toISODate(doc.nextReviewDate?? "");
+const annualDue = addMonthsToISODate(
+doc.lastReviewDate || doc.announceDate || "",
+settings.annualReviewMonths,
+);
 const revisionDue = addMonthsToISODate(
 doc.lastRevisionDate || doc.announceDate || "",
 settings.revisionIntervalMonths,

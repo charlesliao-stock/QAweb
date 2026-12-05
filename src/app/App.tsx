@@ -75,6 +75,12 @@ const IndicatorOverviewPage = lazy(() =>
     default: m.IndicatorOverviewPage,
   })),
 );
+// v1.89.27：待我審核（審查表案：組長收案指派、依序核准／退回、核准生效才套用）。
+const MyReviewPage = lazy(() =>
+  import("../features/MyReviewPage").then((m) => ({
+    default: m.MyReviewPage,
+  })),
+);
 const ResultsPage = lazy(() =>
   import("../features/ResultsPage").then((m) => ({
     default: m.ResultsPage,
@@ -115,6 +121,8 @@ const NAV_GROUPS = [
     items: [
       // 文件管理：文件是基礎，指標依文件制定，審查用指標，故列於指標管理之前。
       { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
+      // v1.89.27：待我審核（審查表案待辦，沿用文件管理權限）。
+      { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
       // 指標管理（原指標總覽）：五項功能的整合入口；
       // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
@@ -750,7 +758,7 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
   // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -1057,6 +1065,7 @@ function Shell() {
                   />
                 )}
                 {page === "documents" && <DocumentsPage onAction={notify} />}
+                {page === "my-review" && <MyReviewPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}
@@ -1157,6 +1166,7 @@ function Shell() {
                 // 「指標管理」已整合進指標管理，更多選單不再單列入口；
                 // 指標頁本身仍可由總覽深連進入（見 MORE_PAGE_IDS 註解）。
                 { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
+                { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },
                 { id: "capa", label: "CAPA", kind: "capa" as BottomNavIconKind },
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },

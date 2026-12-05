@@ -19,7 +19,10 @@
  * 2026-12-05：清單改查詢後顯示（進頁不載入、不渲染，按「查詢」才首次載入，
  *   篩選條件改動不再即時重算）＋每頁 50 筆＋固定欄寬／凍結首末欄；
  *   備註欄改文字摘要，點「編輯備註」才開彈窗編輯（清單每列不再放日期輸入框）。
- * 未做：廢止審核（附件未提，見 T2）。
+ * v1.89.27：審閱／修訂／廢止改走審查表案（reviewCases 獨立集合，七階）——
+ *   清單操作選單加「審閱」，修訂／廢止先開審查表、送出後建案、文件改送審中，
+ *   廢止核准後狀態才改廢止；到期清單每列可直接提出審閱／修訂；備註改多筆文字
+ *   （清單只顯示最後一筆，歷史保留在備註 Modal 內；舊 workNotes 四欄保留）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
@@ -68,6 +71,7 @@ import {
   DOCUMENT_STATUSES,
   DOCUMENT_STATUS_MANUAL_TEST_MODE,
   abolishPrecheck,
+  addDocNote,
   approvalChecklistProgress,
   assignApprovalStepAssignee,
   autoAssignReviewCases,
@@ -82,6 +86,7 @@ import {
   decideApprovalStep,
   describeWriteError,
   diffGuidelineDoc,
+  docNoteSummary,
   documentImportTemplateRows,
   documentReviewStatusText,
   dueReviewDocs,
@@ -113,10 +118,8 @@ import {
   saveGuidelineDocVersionSnapshot,
   saveReceipt,
   saveReviewCase,
-  startRevision,
   submitForReview,
   templateKeyFor,
-  todayLocalISODate,
   validateTemplateSteps,
   type ApprovalActor,
   type DocumentApprovalSettings,
@@ -124,9 +127,16 @@ import {
   type DocumentCategory,
   type DocumentReceipt,
   type DocumentReviewCase,
-  type DocumentWorkNotes,
   type GuidelineDoc,
 } from "../lib/documents";
+import {
+  buildReviewCaseForDoc,
+  loadReviewCases as loadApprovalCases,
+  openReviewCaseForTarget,
+  saveReviewCase as saveApprovalCase,
+  type ReviewCase,
+  type ReviewCaseKind,
+} from "../lib/reviewCases";
 
 type SortKey = "code" | "name" | "subCategory" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
@@ -138,84 +148,6 @@ const DOCUMENT_REVIEW_STATUS_OPTIONS = ["--", "送審中", "送審完成，待�
 
 /** 清單分頁筆數（2026-12-05，客戶端分頁；資料已全量在記憶體）。 */
 const PAGE_SIZE = 50;
-
-/** 清單「備註」格摘要文字：只顯示已上傳者及其日期，兩者皆未上傳顯示「—」。
- * 完整文字（上傳KM：…；上傳網頁：…）放 title 懸停提示與內頁。 */
-function workNotesSummary(notes: DocumentWorkNotes): string {
-  const parts: string[] = [];
-  if (notes.uploadKm) parts.push(`上傳KM ${notes.uploadKmDate || "未填日期"}`);
-  if (notes.uploadWeb) parts.push(`上傳網頁 ${notes.uploadWebDate || "未填日期"}`);
-  return parts.length > 0 ? parts.join("；") : "—";
-}
-
-/** 清單「備註」格：上傳 KM／上傳網頁各一組勾選＋日期（2026-12-05）。 */
-function WorkNotesEditor({
-  item,
-  disabled,
-  onChange,
-}: {
-  item: GuidelineDoc;
-  disabled: boolean;
-  onChange: (next: DocumentWorkNotes) => void;
-}) {
-  const notes = item.workNotes;
-  const toggle = (key: "uploadKm" | "uploadWeb", checked: boolean) => {
-    const dateKey = key === "uploadKm" ? "uploadKmDate" : "uploadWebDate";
-    onChange({
-      ...notes,
-      [key]: checked,
-      // 勾選時自動帶當天日期（已有日期亦重帶當天）；取消勾選保留日期，不刪資料。
-      [dateKey]: checked ? todayLocalISODate() : notes[dateKey],
-    });
-  };
-  const setDate = (key: "uploadKmDate" | "uploadWebDate", value: string) => {
-    onChange({ ...notes, [key]: value });
-  };
-  return (
-    <div
-      className="doc-work-notes"
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      <span className="doc-work-note-row">
-        <input
-          id={`wn-km-${item.id}`}
-          type="checkbox"
-          checked={notes.uploadKm}
-          disabled={disabled}
-          onChange={(e) => toggle("uploadKm", e.target.checked)}
-        />
-        <label htmlFor={`wn-km-${item.id}`}>上傳KM</label>
-        <input
-          type="date"
-          className="text-input"
-          value={notes.uploadKmDate}
-          disabled={disabled || !notes.uploadKm}
-          aria-label="上傳KM日期"
-          onChange={(e) => setDate("uploadKmDate", e.target.value)}
-        />
-      </span>
-      <span className="doc-work-note-row">
-        <input
-          id={`wn-web-${item.id}`}
-          type="checkbox"
-          checked={notes.uploadWeb}
-          disabled={disabled}
-          onChange={(e) => toggle("uploadWeb", e.target.checked)}
-        />
-        <label htmlFor={`wn-web-${item.id}`}>上傳網頁</label>
-        <input
-          type="date"
-          className="text-input"
-          value={notes.uploadWebDate}
-          disabled={disabled || !notes.uploadWeb}
-          aria-label="上傳網頁日期"
-          onChange={(e) => setDate("uploadWebDate", e.target.value)}
-        />
-      </span>
-    </div>
-  );
-}
 
 /** 子類設定草稿：設定值（生效對照）轉每類別頓號分隔文字，供設定區輸入框編輯。 */
 function subCategoryTextFromSettings(settings: DocumentApprovalSettings | null): Record<string, string> {
@@ -273,8 +205,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [selectedId, setSelectedId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<GuidelineDoc | null>(null);
-  const [abolishOpen, setAbolishOpen] = useState(false);
-  const [abolishReason, setAbolishReason] = useState("");
+  // v1.89.27：審查表（提出審閱／修訂／廢止一律先開審查表，送出後建案、進七階）
+  const [reviewFormTarget, setReviewFormTarget] = useState<{ doc: GuidelineDoc; kind: ReviewCaseKind } | null>(null);
+  const [reviewFormMain, setReviewFormMain] = useState("");
+  const [reviewFormImpact, setReviewFormImpact] = useState("");
+  const [reviewFormAlternative, setReviewFormAlternative] = useState("");
+  const [reviewFormUsers, setReviewFormUsers] = useState<OrgUserInput[]>([]);
+  const [reviewFormSaving, setReviewFormSaving] = useState(false);
   // 第 2 期：審核流程狀態
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -310,11 +247,14 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [page, setPage] = useState(1);
   // 備註改為點開才編輯（清單每列不再放兩組日期輸入框）。
   const [notesEditId, setNotesEditId] = useState("");
+  const [newNoteText, setNewNoteText] = useState("");
   const [settingsSaving, setSettingsSaving] = useState(false);
   // 第 4 期：定期修審案（載入時系統自動派案；提醒管道為系統內清單）
   const [reviewCases, setReviewCases] = useState<DocumentReviewCase[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const autoAssignedRef = useRef(false);
+  // v1.89.27：審查表案（reviewCases；提出審閱／修訂／廢止的七階案件）
+  const [approvalCases, setApprovalCases] = useState<ReviewCase[]>([]);
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -369,6 +309,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
         autoAssignedRef.current = true;
       } catch {
         /* 審閱案載入／派案失敗不擋文件清單 */
+      }
+      // v1.89.27：審查表案一併載入（清單追蹤提示、重複提案阻擋、修訂送審中編輯放行用）；
+      // 載入失敗不擋文件清單。
+      try {
+        setApprovalCases(await loadApprovalCases());
+      } catch {
+        /* 審查表案載入失敗不擋文件清單 */
       }
       setDataLoaded(true);
       return rows;
@@ -618,20 +565,124 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 備註異動即寫入（merge；失敗顯示錯誤，清單先樂觀更新）。
-  const saveWorkNotes = async (item: GuidelineDoc, next: DocumentWorkNotes) => {
+  // v1.89.27：新增一筆文字備註（多筆歷史保留，寫入主檔 notes 陣列；舊 workNotes
+  // 四欄不動，內頁仍顯示上傳摘要）。失敗顯示錯誤，清單先樂觀更新。
+  const addNote = async (item: GuidelineDoc) => {
     if (!canEdit) return;
-    const value: GuidelineDoc = { ...item, workNotes: next };
+    const text = newNoteText.trim();
+    const result = addDocNote(item, text, { id: actorId, name: actorName });
+    if (!result.ok || !result.doc) { setError(result.reason); return; }
+    const value = result.doc;
     setDocs((current) => current.map((row) => (row.id === item.id ? value : row)));
+    setNewNoteText("");
     try {
-      await saveGuidelineDoc(value, { id: actorId, name: actorName }, "更新工讀生備註", `${item.code}｜${formatWorkNotes(next)}`);
+      await saveGuidelineDoc(value, { id: actorId, name: actorName }, "新增備註", `${item.code}｜${text}`);
+      onAction("已新增備註");
     } catch (cause) {
       setError(toErrorMessage(cause, "備註儲存失敗，請確認文件管理權限與資料庫連線。"));
     }
   };
 
+  // v1.89.27：開審查表（提出審閱／修訂／廢止三分流；負責組／小組由文件自動帶入，
+  // 送出後建案、文件改送審中，進入七階，不能直接生效）。
+  const openReviewForm = (item: GuidelineDoc, kind: ReviewCaseKind) => {
+    if (!canEdit) return;
+    if (openReviewCaseForTarget(item.id, approvalCases)) {
+      setError("此文件已有進行中的審查表案，請先到「待我審核」追蹤。");
+      return;
+    }
+    setReviewFormMain("");
+    setReviewFormImpact("");
+    setReviewFormAlternative("");
+    setReviewFormTarget({ doc: item, kind });
+    setError("");
+    void (async () => {
+      try {
+        const snap = await loadRefCollection("users");
+        setReviewFormUsers(snap.docs.map((entry) => {
+          const data = entry.data() as Record<string, unknown>;
+          return {
+            staffId: entry.id,
+            name: typeof data.name === "string" ? data.name : entry.id,
+            unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
+            title: typeof data.title === "string" ? data.title : "",
+            memberships: parseMemberships(data.memberships, {
+              roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+              groupIds: Array.isArray(data.groupIds) ? data.groupIds.map(String) : [],
+            }),
+          };
+        }));
+      } catch {
+        setReviewFormUsers([]);
+      }
+    })();
+  };
+
+  // v1.89.27：送出審查表——建審查表案（待指派）、文件改送審中、進七階。
+  // 修訂先比對舊版快照產生 diff；廢止只改送審中，核准後才改廢止。
+  const submitReviewForm = async () => {
+    if (!reviewFormTarget || !canEdit) return;
+    const { doc: item, kind } = reviewFormTarget;
+    if (kind === "廢止") {
+      const check = abolishPrecheck(item);
+      if (!check.ok) { setError(check.reason); return; }
+    }
+    let revisionDiff: string[] = [];
+    if (kind === "修訂") {
+      const oldVersion = item.status === "正式" ? item.version : item.revisionOfVersion;
+      if (oldVersion) {
+        const oldSnapshot = await loadGuidelineDocVersionSnapshot(item.id, oldVersion);
+        revisionDiff = oldSnapshot
+          ? diffGuidelineDoc(oldSnapshot, item)
+          : [`舊版 ${oldVersion} 的快照不存在，無法比對新舊內容（請確認該版核准時是否已寫入快照）。`];
+      }
+    }
+    const scope = buildApprovalScope(
+      { reviewGroupId: item.reviewGroupId, reviewWorkGroupId: item.reviewWorkGroupId },
+      reviewFormUsers,
+    );
+    const leaderNames = (scope?.leaderIds ?? []).map(
+      (id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id,
+    );
+    const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, item.category, item.subCategory);
+    const result = buildReviewCaseForDoc(
+      item,
+      kind,
+      {
+        revisionContent: kind === "修訂" ? reviewFormMain : "",
+        abolishReason: kind === "廢止" ? reviewFormMain : "",
+        submitNote: kind === "審閱" ? reviewFormMain : "",
+        impactScope: reviewFormImpact,
+        alternativeDoc: reviewFormAlternative,
+        revisionDiff,
+      },
+      stepsForDoc,
+      { leaderIds: scope?.leaderIds ?? [], leaderNames, convenerIds: scope?.convenerIds ?? [] },
+      { id: actorId, name: actorName },
+      approvalCases,
+    );
+    if (!result.ok || !result.reviewCase || !result.doc) { setError(result.reason); return; }
+    setReviewFormSaving(true);
+    setError("");
+    try {
+      await saveApprovalCase(result.reviewCase, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待指派（組長收案指派後進七階）`);
+      await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待指派）`);
+      setApprovalCases((current) => [result.reviewCase!, ...current]);
+      setDocs((current) => [result.doc!, ...current.filter((row) => row.id !== result.doc!.id)]);
+      setReviewFormTarget(null);
+      onAction(`已提出${kind}審查表（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "審查表送出失敗，請確認文件管理權限與資料庫連線。"));
+    } finally {
+      setReviewFormSaving(false);
+    }
+  };
+
   const submitDoc = async () => {
     if (!selected || !canEdit) return;
+    // v1.89.27：修訂草稿重提改開審查表（填修訂內容與理由），送出後建案、進七階，
+    // 不直接送審；初版草稿沿用舊送審路徑。
+    if (selected.revisionOfVersion) { openReviewForm(selected, "修訂"); return; }
     // 第 3 期：修訂案送審附舊版快照全文與新舊 diff（審查人看得到 diff 才准生效）。
     // 舊版全文以核准時寫入的版本快照為準；快照不存在時把缺口寫進 diff，不靜默送審。
     let docToSubmit = selected;
@@ -683,26 +734,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
         ? result.doc.status === "正式" ? `全部核准，已列為正式文件 ${result.doc.version}，可用於審查（版本快照已寫入）` : `第 ${index + 1} 關核准`
         : `第 ${index + 1} 關退回修改（原因：${decisionNote.trim()}），請修改後重送`,
     );
-  };
-
-  /** 第 3 期：正式文件發起修訂（回草稿，舊版版號記在 revisionOfVersion，核准後自動升小版）。 */
-  const startRevisionFlow = async (item: GuidelineDoc) => {
-    if (!canEdit) return;
-    const result = startRevision(item, { id: actorId, name: actorName });
-    if (!result.ok || !result.doc) { setError(result.reason); return; }
-    setSaving(true);
-    setError("");
-    try {
-      await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, "發起修訂", `修訂舊版 ${result.doc.revisionOfVersion}，須重新送審核准才生效`);
-      setDocs((current) => [result.doc!, ...current.filter((item) => item.id !== result.doc!.id)]);
-      setDraft(structuredClone(result.doc));
-      setFormOpen(true);
-      onAction(`已發起修訂（舊版 ${result.doc.revisionOfVersion}），請修改後送審`);
-    } catch (cause) {
-      setError(toErrorMessage(cause, "發起修訂失敗，請確認文件管理權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
   };
 
   const assignStep = async () => {
@@ -1000,7 +1031,15 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   };
   const openEditFor = (item: GuidelineDoc) => {
     if (!canEdit) return;
-    if (item.status === "送審中") { setError("送審中不可編輯；退回修改後回到草稿再編輯。"); return; }
+    // v1.89.27：送審中一般不可編輯；修訂審查表案進行中（待指派／審核中）時，
+    // 內容仍可修改（核准時以最新內容與舊版快照重算 diff），其餘送審中仍擋下。
+    if (item.status === "送審中") {
+      const openCase = openReviewCaseForTarget(item.id, approvalCases);
+      if (!openCase || openCase.kind !== "修訂") {
+        setError("送審中不可編輯；退回修改後回到草稿再編輯。");
+        return;
+      }
+    }
     // 第 3 期：正式文件不可直接編輯（否則繞過修訂送審、舊版快照也對不上），須先按「發起修訂」。
     if (item.status === "正式") { setError("正式文件請先按「發起修訂」，修訂須重新送審、核准後才生效（版次自動升小版）。"); return; }
     setDraft(structuredClone(item));
@@ -1037,28 +1076,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       onAction(isNew ? "文件已建立" : "文件已儲存");
     } catch (cause) {
       setError(toErrorMessage(cause, "儲存失敗，請確認文件管理權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const abolish = async () => {
-    if (!selected || !canEdit) return;
-    const reason = abolishReason.trim();
-    if (!reason) { setError("廢止時必須填寫理由。"); return; }
-    const check = abolishPrecheck(selected);
-    if (!check.ok) { setError(check.reason); return; }
-    setSaving(true);
-    setError("");
-    try {
-      const value: GuidelineDoc = { ...selected, status: "廢止", abolishReason: reason, updatedBy: actorId };
-      await saveGuidelineDoc(value, { id: actorId, name: actorName }, "廢止文件", reason);
-      setDocs((current) => [value, ...current.filter((item) => item.id !== value.id)]);
-      setAbolishOpen(false);
-      setAbolishReason("");
-      onAction("文件已廢止（第 1 期佔位：第 2 期廢止審核上線後，廢止須走審核流程）");
-    } catch (cause) {
-      setError(toErrorMessage(cause, "廢止失敗，請確認文件管理權限與資料庫連線。"));
     } finally {
       setSaving(false);
     }
@@ -1258,7 +1275,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
-                    未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（該欄已從表單／範本隱藏，新文件恆空、每年審閱未排定；是否改以設定重算未定案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
+                    未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
                   </p>
                   <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
                   <div className="capa-form-grid two">
@@ -1337,10 +1354,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   <p className="muted-text">目前無即將到期或逾期的正式文件。</p>
                 ) : (
                   <table className="data-table">
-                    <thead><tr><th>編號</th><th>主題</th><th>版次</th><th>每年審閱</th><th>3 年修訂</th><th>負責人</th></tr></thead>
+                    <thead><tr><th>編號</th><th>主題</th><th>版次</th><th>每年審閱</th><th>3 年修訂</th><th>負責人</th><th>提出</th></tr></thead>
                     <tbody>
                       {dueRows.map((row) => {
                         const dates = reviewDueDates(row.doc, settings?.review);
+                        const openCase = openReviewCaseForTarget(row.doc.id, approvalCases);
                         return (
                           <tr key={row.doc.id} tabIndex={0} onClick={() => setSelectedId(row.doc.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(row.doc.id); } }}>
                             <td><b>{row.doc.code || "—"}</b></td>
@@ -1349,6 +1367,16 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                             <td>{row.annual}{dates.annualDue ? `（${dates.annualDue}${row.annualDays !== null ? `，${row.annualDays < 0 ? `逾期 ${-row.annualDays} 天` : `剩 ${row.annualDays} 天`}` : ""}）` : "（未排定）"}</td>
                             <td>{row.revision}{dates.revisionDue ? `（${dates.revisionDue}${row.revisionDays !== null ? `，${row.revisionDays < 0 ? `逾期 ${-row.revisionDays} 天` : `剩 ${row.revisionDays} 天`}` : ""}）` : "（未排定）"}</td>
                             <td>{row.doc.ownerName ? maskName(row.doc.ownerName) : "未指派"}</td>
+                            <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                              {openCase ? (
+                                <small className="muted-text">已有{openCase.kind}審查表案（{openCase.status}）</small>
+                              ) : canEdit ? (
+                                <span className="approval-actions">
+                                  <button type="button" className="button button-outline button-sm" onClick={() => openReviewForm(row.doc, "審閱")}>提出審閱</button>
+                                  <button type="button" className="button button-outline button-sm" onClick={() => openReviewForm(row.doc, "修訂")}>提出修訂</button>
+                                </span>
+                              ) : "—"}
+                            </td>
                           </tr>
                         );
                       })}
@@ -1471,9 +1499,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                       <td>{(() => { const text = reviewScheduleText(item.lastRevisionDate); const cls = reviewScheduleClass(item.lastRevisionDate); return text ? <span className={cls}>{text}</span> : "—"; })()}</td>
                       <td>{documentReviewStatusText(item)}</td>
                       <td>
-                        <span className="doc-cell-ellipsis doc-list-notes-text" title={formatWorkNotes(item.workNotes)}>{workNotesSummary(item.workNotes)}</span>
+                        <span className="doc-cell-ellipsis doc-list-notes-text" title={docNoteSummary(item)}>{docNoteSummary(item)}</span>
                         {canEdit && (
-                          <button type="button" className="button button-ghost button-sm" onClick={(event) => { event.stopPropagation(); setNotesEditId(item.id); }}>編輯備註</button>
+                          <button type="button" className="button button-ghost button-sm" onClick={(event) => { event.stopPropagation(); setNotesEditId(item.id); setNewNoteText(""); }}>編輯備註</button>
                         )}
                       </td>
                       <td className="doc-col-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -1482,22 +1510,31 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                             items={[
                               {
                                 label: "編輯",
-                                disabled: item.status === "送審中" || item.status === "正式",
-                                title: item.status === "送審中" ? "送審中不可編輯；退回修改後回到草稿再編輯。" : item.status === "正式" ? "正式文件請先按「發起修訂」。" : "",
+                                disabled: item.status === "正式" || (item.status === "送審中" && openReviewCaseForTarget(item.id, approvalCases)?.kind !== "修訂"),
+                                title: item.status === "正式" ? "正式文件請先按「發起修訂」。" : item.status === "送審中" ? "送審中不可編輯；修訂審查表案進行中時可改內容，退回修改後回到草稿再編輯。" : "",
                                 onSelect: () => openEditFor(item),
+                              },
+                              {
+                                label: "審閱",
+                                disabled: item.status !== "正式",
+                                title: item.status !== "正式" ? "只有正式文件可以提出審閱。" : "",
+                                onSelect: () => openReviewForm(item, "審閱"),
                               },
                               {
                                 label: "修訂",
                                 disabled: item.status !== "正式",
                                 title: item.status !== "正式" ? "只有正式文件可以發起修訂。" : "",
-                                onSelect: () => void startRevisionFlow(item),
+                                onSelect: () => openReviewForm(item, "修訂"),
                               },
                               {
                                 label: "廢止",
                                 disabled: item.status === "送審中" || item.status === "廢止",
                                 title: item.status === "送審中" ? "送審中不可廢止；退回修改後回到草稿再處理。" : item.status === "廢止" ? "此文件已廢止。" : "",
-                                onSelect: () => { setSelectedId(item.id); setAbolishOpen(true); setAbolishReason(""); },
+                                onSelect: () => openReviewForm(item, "廢止"),
                               },
+                              ...(item.status === "送審中"
+                                ? [{ label: "先到「待我審核」追蹤", disabled: true, onSelect: () => {} }]
+                                : []),
                             ]}
                           />
                         ) : "—"}
@@ -1529,7 +1566,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
 
       {inDetail && selected && (
         <section className="panel">
-          <button type="button" className="button button-ghost button-sm" onClick={() => { setSelectedId(""); setAbolishOpen(false); setAbolishReason(""); }}><ChevronLeft size={15} />返回文件清單</button>
+          <button type="button" className="button button-ghost button-sm" onClick={() => { setSelectedId(""); }}><ChevronLeft size={15} />返回文件清單</button>
           <h2>{selected.name || "未命名文件"}</h2>
           <p className="settings-note">
             編號 {selected.code || "—"} · {selected.category}{selected.subCategory ? `／${selected.subCategory}` : ""} · 版次 {selected.version} · 狀態 {selected.status}
@@ -1580,6 +1617,14 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             )}
             {selected.status === "送審中" && (
               <>
+                {(() => {
+                  const openCase = openReviewCaseForTarget(selected.id, approvalCases);
+                  return openCase ? (
+                    <p className="settings-note">
+                      本文件有進行中的審查表案（{openCase.kind}，{openCase.status}，提出人{openCase.submittedByName ? maskName(openCase.submittedByName) : "—"}），七階在審查表案上跑，請到「待我審核」追蹤。
+                    </p>
+                  ) : null;
+                })()}
                 <p className="settings-note">
                   送審者：{selected.submittedByName ? maskName(selected.submittedByName) : "—"}；
                   專業審查{professionalDone ? "已全部完成，可進行政審查" : "尚未全部完成，行政審查不開放"}。
@@ -1680,43 +1725,76 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           {canEdit && selected.status !== "廢止" && selected.status !== "送審中" && (
             <div className="capa-action-bar">
               {selected.status === "正式" ? (
-                <button className="button button-primary" onClick={() => void startRevisionFlow(selected)} disabled={saving}>發起修訂</button>
+                <button className="button button-primary" onClick={() => openReviewForm(selected, "修訂")} disabled={saving}>發起修訂</button>
               ) : (
                 <button className="button button-secondary" onClick={openEdit}>編輯</button>
               )}
-              <button className="button button-outline" onClick={() => { setAbolishOpen((open) => !open); setAbolishReason(""); }}>廢止</button>
+              <button className="button button-outline" onClick={() => openReviewForm(selected, "廢止")}>廢止</button>
             </div>
           )}
           {canEdit && selected.status === "送審中" && (
-            <p className="settings-note">送審中不可編輯或廢止；退回修改後回到草稿再編輯、重送。</p>
-          )}
-          {abolishOpen && canEdit && (
-            <div className="capa-withdraw-panel">
-              <label className="capa-wide-label">廢止理由（必填）
-                <textarea value={abolishReason} onChange={(event) => setAbolishReason(event.target.value)} placeholder="填寫廢止理由；第 1 期只做狀態與前檢查佔位，第 2 期廢止審核上線後，廢止須走審核流程" />
-              </label>
-              <div className="capa-action-bar">
-                <button className="button button-secondary" onClick={() => { setAbolishOpen(false); setAbolishReason(""); }}>取消</button>
-                <button className="button button-danger" onClick={() => void abolish()} disabled={saving}>確認廢止</button>
-              </div>
-            </div>
+            <p className="settings-note">送審中不可廢止；修訂審查表案進行中時內容仍可編輯，退回修改後回到草稿再編輯、重送。</p>
           )}
         </section>
       )}
 
-      {/* 備註點開才編輯（2026-12-05）：清單每列只顯示摘要文字，不再放兩組日期輸入框。 */}
+      {/* v1.89.27：備註改多筆文字（清單只顯示最後一筆；點鉛筆開 Modal 新增＋看歷史）。
+          舊 workNotes 四欄（上傳 KM／網頁）保留不刪，內頁仍顯示上傳摘要。 */}
       {notesEditId && (() => {
         const target = docs.find((item) => item.id === notesEditId);
         if (!target) return null;
+        const historyNotes = [...(target.notes ?? [])].reverse();
         return (
-          <Modal title={`編輯備註（${target.code || "未填編號"}）`} note="勾選／取消勾選、改日期即直接儲存；取消勾選保留原日期，不刪除資料。" onClose={() => setNotesEditId("")}>
-            <WorkNotesEditor item={target} disabled={!canEdit} onChange={(next) => void saveWorkNotes(target, next)} />
+          <Modal title={`備註（${target.code || "未填編號"}）`} note="清單只顯示最後一筆備註；新增備註會保留歷史，不覆寫舊備註。" onClose={() => { setNotesEditId(""); setNewNoteText(""); }}>
+            <label className="form-field">新增備註
+              <textarea className="text-input" value={newNoteText} onChange={(event) => setNewNoteText(event.target.value)} placeholder="填寫備註內容" />
+            </label>
             <div className="capa-action-bar">
-              <button type="button" className="button button-primary" onClick={() => setNotesEditId("")}>完成</button>
+              <button type="button" className="button button-primary" onClick={() => void addNote(target)} disabled={!canEdit || !newNoteText.trim()}>新增備註</button>
+              <button type="button" className="button button-secondary" onClick={() => { setNotesEditId(""); setNewNoteText(""); }}>完成</button>
             </div>
+            <h3>歷史備註（{target.notes.length} 筆）</h3>
+            {historyNotes.length === 0 ? (
+              <p className="muted-text">尚無備註。</p>
+            ) : (
+              historyNotes.map((note) => (
+                <p key={note.id}><small>{note.createdAt.slice(0, 10)} {note.authorName ? maskName(note.authorName) : ""}：</small>{note.text}</p>
+              ))
+            )}
           </Modal>
         );
       })()}
+
+      {/* v1.89.27：審查表（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。 */}
+      {reviewFormTarget && (
+        <Modal
+          title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.doc.code || "未填編號"}）`}
+          note="送出後建立審查表案（待指派）、文件改送審中，組長收案指派審查員後才進七階，核准才生效；廢止核准後狀態才改廢止。"
+          onClose={() => setReviewFormTarget(null)}
+        >
+          <p className="settings-note">
+            {reviewFormTarget.doc.name || "—"} · {reviewFormTarget.doc.category}{reviewFormTarget.doc.subCategory ? `／${reviewFormTarget.doc.subCategory}` : ""} · 版次 {reviewFormTarget.doc.version} ·
+            負責審核品管組 {reviewGroups.find((g) => g.id === reviewFormTarget.doc.reviewGroupId)?.name || "—"} ·
+            工作小組 {reviewGroups.find((g) => g.id === reviewFormTarget.doc.reviewWorkGroupId)?.name || "—"}
+          </p>
+          <label className="form-field">
+            {reviewFormTarget.kind === "修訂" ? "修訂內容與理由（必填）" : reviewFormTarget.kind === "廢止" ? "廢止理由（必填）" : "審閱說明"}
+            <textarea className="text-input" value={reviewFormMain} onChange={(event) => setReviewFormMain(event.target.value)} placeholder={reviewFormTarget.kind === "修訂" ? "填寫修訂內容與理由" : reviewFormTarget.kind === "廢止" ? "填寫廢止理由" : "填寫審閱說明（可空）"} />
+          </label>
+          <label className="form-field">影響範圍
+            <input className="text-input" value={reviewFormImpact} onChange={(event) => setReviewFormImpact(event.target.value)} placeholder="例如 影響單位／適用人員" />
+          </label>
+          {reviewFormTarget.kind === "廢止" && (
+            <label className="form-field">替代文件（可空）
+              <input className="text-input" value={reviewFormAlternative} onChange={(event) => setReviewFormAlternative(event.target.value)} placeholder="廢止後替代的文件編號／名稱" />
+            </label>
+          )}
+          <div className="capa-action-bar">
+            <button type="button" className="button button-secondary" onClick={() => setReviewFormTarget(null)}>取消</button>
+            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim())}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
+          </div>
+        </Modal>
+      )}
 
       {formOpen && draft && (
         <Modal title={docs.some((item) => item.id === draft.id) ? "編輯文件" : "新增文件"} note={DOCUMENT_STATUS_MANUAL_TEST_MODE ? "測試期間：狀態欄可手動調整（正式上線前改回依審核流程，見 DOCUMENT_STATUS_MANUAL_TEST_MODE）；草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。" : "狀態由審核流程決定，不可手填：草稿由內頁「送審」進入審核，全部核准後才列正式文件；送審中不可編輯。"} onClose={() => { setFormOpen(false); setDraft(null); }} wide>

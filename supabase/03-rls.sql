@@ -18,6 +18,15 @@
 --     只持新名的帳號寫 Firestore 會過、寫 Supabase 會被 trigger 以 QA403 擋下；
 --     v1.89.26 起 is_ganshi() 兩名並認（舊名保留，以免尚未遷移的舊帳號斷掉）。
 --     本檔可重複執行：改完後在 Supabase SQL Editor 重跑本檔即生效，無需另立遷移檔。
+--   * v1.89.27 審查表案（reviewCases，src/lib/reviewCases.ts）：雙寫層不需改程式
+--     （docs 表以 col 區分集合，見 src/lib/dual/supabaseDocs.ts），但 RLS 須認得
+--     新集合，否則 col_kind='unknown'、讀寫全被擋（QA403）。本檔已把 reviewCases
+--     列入 'special'：讀取限登入者（can_read 預設 true）；建案限提出人本人或
+--     幹事／管理員；更新限管理員／幹事／提出人／組長（leaderIds）／被指派審查員
+--     （assignedReviewerId）／各關具名指派者（stepAssigneeIds）／召集人
+--     （convenerIds）；刪除限管理員。督導／副主任關無具名指派，規則層無法以
+--     職稱比對（沿用 Q12 B 殘留模式，UI 層 canDecideCaseStep 擋下）。
+--     注意：本檔改完須手動到 Supabase SQL Editor 重跑才生效（無自動部署）。
 
 create schema if not exists app;
 
@@ -117,7 +126,7 @@ language sql immutable as $$
     when c in ('schedules','reviews','capa','reportTemplates') then 'open'
     when c in ('users','reviewSummaries','notifications','auditLogs','reviewTasks','reviewQuotaGroups',
                'reviewRecords','reviewArchives','reviewEditRequests','reviewDrafts','reviewReservations',
-               'unlockRequests','guidelineDocReceipts') then 'special'
+               'unlockRequests','guidelineDocReceipts','reviewCases') then 'special'
     else 'unknown'
   end
 $$;
@@ -219,6 +228,8 @@ language sql stable as $$
       when 'unlockRequests' then coalesce(d->>'requestedBy', '') = app.staff_id()
                                  and coalesce(d->>'status', '') = 'pending'
       when 'guidelineDocReceipts' then coalesce(d->>'staffId', '') = app.staff_id()
+      -- v1.89.27：審查表案（reviewCases）：提出人本人或幹事／管理員可建案
+      when 'reviewCases' then coalesce(d->>'submittedBy', '') = app.staff_id() or app.is_ganshi()
       else false
     end
     else false
@@ -271,6 +282,13 @@ language sql stable as $$
           and coalesce(n->>'targetCollection', '') = coalesce(o->>'targetCollection', '')
           and coalesce(n->>'targetId', '') = coalesce(o->>'targetId', '')
       when 'unlockRequests' then app.is_ganshi()
+      -- v1.89.27：審查表案：管理員／幹事／提出人／組長／被指派審查員／各關具名指派者／召集人可改
+      when 'reviewCases' then app.is_admin() or app.is_ganshi()
+          or coalesce(o->>'submittedBy', '') = app.staff_id()
+          or jsonb_exists(coalesce(o->'leaderIds', '[]'::jsonb), app.staff_id())
+          or coalesce(o->>'assignedReviewerId', '') = app.staff_id()
+          or jsonb_exists(coalesce(o->'stepAssigneeIds', '[]'::jsonb), app.staff_id())
+          or jsonb_exists(coalesce(o->'convenerIds', '[]'::jsonb), app.staff_id())
       else false     -- auditLogs（只能新增）、reviewSummaries（僅後端可寫）
     end
     else false
@@ -296,6 +314,7 @@ language sql stable as $$
       when 'reviewReservations' then coalesce(o->>'ownerId', '') = app.staff_id()
           or app.can_read_all_reviews() or app.can_manage_schedule()
       when 'guidelineDocReceipts' then app.is_admin()
+      when 'reviewCases' then app.is_admin()
       else false
     end
     else false

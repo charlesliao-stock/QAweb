@@ -220,12 +220,12 @@ check("送審不再以審核表擋下；reviewForm 資料仍保留在模型內",
 
 /* ---------------- 6. 影響面 ---------------- */
 
-check("新文件下次審閱日恆空 → 每年審閱到期未排定（影響寫明，非靜默改壞）", () => {
+check("v1.89.27 每年審閱到期改重算：新文件無審閱日亦有到期日（制定日＋12 個月），不再恆空未排定", () => {
   const doc = { ...lib.emptyGuidelineDoc(), id: "t2", nextReviewDate: "", lastRevisionDate: "2024-01-15", announceDate: "2024-01-15" };
   const dates = lib.reviewDueDates(doc);
-  assert(dates.annualDue === "", `新文件每年審閱到期應為空（未排定），實為 ${dates.annualDue}`);
+  assert(dates.annualDue === "2025-01-15", `新文件每年審閱到期應為制定日＋12 個月＝2025-01-15（不再讀恆空的 nextReviewDate），實為 ${dates.annualDue}`);
   assert(dates.revisionDue === "2027-01-15", `修訂到期應為修訂日期＋36 個月，實為 ${dates.revisionDue}`);
-  assert(libSource.includes("下次審閱日欄位已從表單／範本隱藏"), "程式內應註明下次審閱日已隱藏的影響");
+  assert(libSource.includes("不再讀恆空的"), "程式內應註明每年審閱到期不再讀恆空的 nextReviewDate");
 });
 
 check("diff 不再比對適用範圍、恢復比對子類；既有子類模板 key 仍可解析", () => {

@@ -2,6 +2,7 @@ export type PageId =
   | "dashboard"
   | "overview"
   | "documents"
+  | "my-review"
   | "indicators"
   | "schedule"
   | "audit"
