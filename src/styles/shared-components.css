@@ -284,12 +284,12 @@
 }
 
 /* 文件管理清單（2026-12-05）：固定欄寬＋凍結首末欄＋固定表頭。
- * 11 欄固定寬合計約 1102px＋名稱自適應，最小寬 1240px；
+ * 12 欄固定寬合計約 1190px＋名稱自適應，最小寬 1336px；
  * 1920px 寬螢幕內容區可完整顯示，窄螢幕在面板內橫捲，編號／名稱／操作欄不動。
  * 只套用文件清單（.doc-list-table），不動其他頁面表格。 */
 .doc-list-table {
   table-layout: fixed;
-  min-width: 1240px;
+  min-width: 1336px;
 }
 .doc-list-table th,
 .doc-list-table td {
@@ -343,6 +343,97 @@
 }
 .doc-list-notes-text {
   margin-bottom: 4px;
+}
+
+/* 文件管理清單「修審排程」顏色（2026-12-06；class 由 reviewScheduleClass 回傳，
+ * 不用 inline style）：逾期粉紅底紅字、須修訂紅字、審閱＋須修訂橘色、
+ * 兩年審閱藍色、一年審閱綠色；無文字時不套 class。 */
+.doc-schedule-overdue,
+.doc-schedule-must-revise,
+.doc-schedule-review-revise,
+.doc-schedule-review-2y,
+.doc-schedule-review-1y {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.doc-schedule-overdue {
+  background: #fde8e8;
+  color: #c81e1e;
+}
+.doc-schedule-must-revise {
+  color: #c81e1e;
+}
+.doc-schedule-review-revise {
+  color: #c2410c;
+}
+.doc-schedule-review-2y {
+  color: #1d4ed8;
+}
+.doc-schedule-review-1y {
+  color: #15803d;
+}
+
+/* 文件管理統計卡（2026-12-06）：四張可點卡片，點卡設對應篩選＋自動搜尋；
+ * 版式沿用指標總覽統計列（.indicator-overview-stats），卡片本身為 button。 */
+.doc-stats {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 12px 20px;
+  margin-bottom: 14px;
+}
+.doc-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 20px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  border-radius: 6px;
+}
+.doc-stat:first-child {
+  padding-left: 0;
+}
+.doc-stat + .doc-stat {
+  border-left: 1px solid var(--line);
+}
+.doc-stat strong {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.doc-stat span {
+  font-size: var(--font-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.doc-stat:hover {
+  background: #f8fafb;
+}
+.doc-stat.is-selected {
+  background: #eef6f4;
+}
+.doc-stat.is-selected strong {
+  color: #2e7d6f;
+}
+@media (max-width: 767px) {
+  .doc-stats {
+    flex-wrap: wrap;
+    gap: 8px 0;
+    padding: 12px 16px;
+  }
+  .doc-stat {
+    padding: 0 14px;
+  }
 }
 .doc-list-scroll-hint {
   margin: 10px 22px 0;

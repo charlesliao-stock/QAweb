@@ -1079,12 +1079,27 @@ export function todayLocalISODate(now: Date = new Date()): string {
  * 修審排程推估（Excel 公式翻譯，純函式；只看修訂日期的年份）：
  * 設 Y＝修訂日期年份；nowTime＝YEAR(TODAY())＋(MONTH(TODAY())－1)/12；
  * D＝nowTime－Y。
- * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → Y+3年必須修訂；
- * D>=2+7/12 → Y+2年審閱，Y+3年須修訂；D>=1+7/12 → Y+1–Y+2年審閱；
- * D>=7/12 → Y+1年審閱；其餘或修訂日期缺失／無效 → 空白（不報錯）。
+ * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → 預設Y+3年必須修訂；
+ * D>=2+7/12 → 預設Y+2年審閱，Y+3年須修訂；D>=1+7/12 → 預設Y+1–Y+2年審閱；
+ * D>=7/12 → 預設Y+1年審閱；其餘或修訂日期缺失／無效 → 空白（不報錯）。
+ * 中間三段的「預設」前綴為使用者最新定案（2026-12-06，推翻計畫 §2.3 建議不加）。
  * 注意：與第 4 期 reviewDueDates（修訂到期＝修訂日期＋修訂間隔月數）
  * 是兩套並存的推估，本欄只做顯示，不取代現行到期清單與自動派案。
  */
+type ReviewScheduleBand = "overdue" | "mustRevise" | "reviewRevise" | "review2y" | "review1y" | "none";
+function reviewScheduleBand(lastRevisionDate: string, now: Date = new Date()): ReviewScheduleBand {
+  const base = toISODate(lastRevisionDate);
+  if (!base) return "none";
+  const y = Number(base.slice(0, 4));
+  const d = now.getFullYear() + now.getMonth() / 12 - y;
+  if (d >= 4) return "overdue";
+  if (d >= 3 + 7 / 12) return "mustRevise";
+  if (d >= 2 + 7 / 12) return "reviewRevise";
+  if (d >= 1 + 7 / 12) return "review2y";
+  if (d >= 7 / 12) return "review1y";
+  return "none";
+}
+
 export function reviewScheduleText(
   lastRevisionDate: string,
   now: Date = new Date(),
@@ -1092,15 +1107,32 @@ export function reviewScheduleText(
   const base = toISODate(lastRevisionDate);
   if (!base) return "";
   const y = Number(base.slice(0, 4));
-  const nowTime = now.getFullYear() + now.getMonth() / 12;
-  const d = nowTime - y;
   const currentYear = now.getFullYear();
-  if (d >= 4) return `${currentYear}年10月必須完成修訂`;
-  if (d >= 3 + 7 / 12) return `${y + 3}年必須修訂`;
-  if (d >= 2 + 7 / 12) return `${y + 2}年審閱，${y + 3}年須修訂`;
-  if (d >= 1 + 7 / 12) return `${y + 1}–${y + 2}年審閱`;
-  if (d >= 7 / 12) return `${y + 1}年審閱`;
-  return "";
+  switch (reviewScheduleBand(lastRevisionDate, now)) {
+    case "overdue": return `${currentYear}年10月必須完成修訂`;
+    case "mustRevise": return `預設${y + 3}年必須修訂`;
+    case "reviewRevise": return `預設${y + 2}年審閱，${y + 3}年須修訂`;
+    case "review2y": return `預設${y + 1}–${y + 2}年審閱`;
+    case "review1y": return `預設${y + 1}年審閱`;
+    default: return "";
+  }
+}
+
+/** 修審排程顏色 class（與 reviewScheduleText 同一段位判斷；無文字時回空字串）：
+ * overdue → 粉紅底紅字；mustRevise → 紅字；reviewRevise → 橘色；
+ * review2y → 藍色；review1y → 綠色。樣式見 src/styles/shared-components.css。 */
+export function reviewScheduleClass(
+  lastRevisionDate: string,
+  now: Date = new Date(),
+): string {
+  switch (reviewScheduleBand(lastRevisionDate, now)) {
+    case "overdue": return "doc-schedule-overdue";
+    case "mustRevise": return "doc-schedule-must-revise";
+    case "reviewRevise": return "doc-schedule-review-revise";
+    case "review2y": return "doc-schedule-review-2y";
+    case "review1y": return "doc-schedule-review-1y";
+    default: return "";
+  }
 }
 
 /**
@@ -1123,6 +1155,36 @@ export function documentReviewStatusText(item: GuidelineDoc): string {
   }
   if (item.status === "正式" && !item.announceDate.trim()) return "送審完成，待公告";
   return "--";
+}
+
+/** 統計卡「逾期未完成」定義一（2026-12-06 定案，與到期清單同一來源）：
+ * reviewDueDates 修訂到期日（修訂日期＋修訂間隔月數，無則制定日期＋間隔）
+ * ＜ 今天，且狀態為正式。 */
+export function isDocRevisionOverdue(
+  item: GuidelineDoc,
+  todayISO: string,
+  settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
+): boolean {
+  if (item.status !== "正式") return false;
+  const { revisionDue } = reviewDueDates(item, settings);
+  return !!revisionDue && revisionDue < todayISO;
+}
+
+/** 文件管理統計卡計數（純函式）：總數／新增（嚴格版 status === 草稿）／
+ * 送審中（status === 送審中）／逾期未完成（定義一，見 isDocRevisionOverdue）。
+ * 呼叫端傳入的列應已先以「其他篩選條件」（年份／類別／子類／品管組／關鍵字）
+ * 過濾，但不含狀態／逾期條件本身（避免點卡後數字歸零的邏輯矛盾）。 */
+export function countDocStats(
+  rows: GuidelineDoc[],
+  todayISO: string,
+  settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
+): { total: number; draft: number; inReview: number; overdue: number } {
+  return {
+    total: rows.length,
+    draft: rows.filter((item) => item.status === "草稿").length,
+    inReview: rows.filter((item) => item.status === "送審中").length,
+    overdue: rows.filter((item) => isDocRevisionOverdue(item, todayISO, settings)).length,
+  };
 }
 
 /** 工讀生工作內容備註：上傳 KM／上傳網頁各一組勾選＋日期，存入文件主檔。 */
@@ -2303,19 +2365,42 @@ export function abolishPrecheck(item: GuidelineDoc): { ok: boolean; reason: stri
   return { ok: true, reason: "" };
 }
 
-/** 清單篩選（抄 filterIndicators 模式：關鍵字＋類別＋狀態，排序另由頁面處理）。 */
+/** 清單篩選（抄 filterIndicators 模式：關鍵字＋類別＋狀態，排序另由頁面處理）。
+ * status 為「審核流程三種」顯示值（2026-12-06，改以 documentReviewStatusText 比對）：
+ * ""＝全部；"--" 相等；"送審中" 前綴比對（送審中：待○○○確認亦命中）；
+ * "送審完成，待公告" 相等。rawStatus 為統計卡「新增」專用（嚴格版 status === 草稿，
+ * 狀態下拉無此選項）；subCategory 為相等比對，空值＝全部；overdueOnly 為真時
+ * 只留 isDocRevisionOverdue 命中的列（定義一，須傳 todayISO，預設為今天）。 */
 export function filterGuidelineDocs(
   rows: GuidelineDoc[],
-  filters: { keyword: string; category: string; status: string; reviewGroupId?: string },
+  filters: {
+    keyword: string;
+    category: string;
+    status: string;
+    reviewGroupId?: string;
+    subCategory?: string;
+    rawStatus?: string;
+    overdueOnly?: boolean;
+    todayISO?: string;
+    reviewSettings?: DocumentReviewSettings;
+  },
 ): GuidelineDoc[] {
   const word = filters.keyword.trim().toLowerCase();
+  const todayISO = filters.todayISO ?? todayLocalISODate();
   return rows.filter((item) => {
     const text = `${item.code} ${item.name} ${item.ownerUnit} ${item.ownerName} ${item.revisionSummary}`.toLowerCase();
+    const reviewStatus = documentReviewStatusText(item);
+    const statusOk =
+      !filters.status ||
+      (filters.status === "送審中" ? reviewStatus.startsWith("送審中") : reviewStatus === filters.status);
     return (
       (!word || text.includes(word)) &&
       (!filters.category || item.category === filters.category) &&
-      (!filters.status || item.status === filters.status) &&
-      (!filters.reviewGroupId || item.reviewGroupId === filters.reviewGroupId)
+      statusOk &&
+      (!filters.reviewGroupId || item.reviewGroupId === filters.reviewGroupId) &&
+      (!filters.subCategory || item.subCategory === filters.subCategory) &&
+      (!filters.rawStatus || item.status === filters.rawStatus) &&
+      (!filters.overdueOnly || isDocRevisionOverdue(item, todayISO, filters.reviewSettings))
     );
   });
 }

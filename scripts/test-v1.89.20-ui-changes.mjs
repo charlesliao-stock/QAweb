@@ -64,20 +64,21 @@ function makeDoc(over = {}) {
 /* ---- (1) 修審排程公式 ---- */
 {
   // TODAY()＝2026-12-05 → nowTime＝2026＋11/12＝2026.9167
+  // 中間三段文字含「預設」前綴（2026-12-06 使用者最新定案，推翻計畫 §2.3 建議不加）。
   const now = new Date(2026, 11, 5);
-  assert("(1) R=2026 → D=0.9167 → 2027年審閱", L.reviewScheduleText("2026-03-01", now) === "2027年審閱");
+  assert("(1) R=2026 → D=0.9167 → 預設2027年審閱", L.reviewScheduleText("2026-03-01", now) === "預設2027年審閱");
   assert("(1) 同年 1 月與 12 月修訂結果相同（只看年份）", L.reviewScheduleText("2026-01-05", now) === L.reviewScheduleText("2026-12-01", now));
-  assert("(1) R=2025 → D=1.9167 → 2026–2027年審閱", L.reviewScheduleText("2025-06-15", now) === "2026–2027年審閱");
-  assert("(1) R=2024 → D=2.9167 → 2026年審閱，2027年須修訂", L.reviewScheduleText("2024-01-15", now) === "2026年審閱，2027年須修訂");
-  assert("(1) R=2023 → D=3.9167 → 2026年必須修訂", L.reviewScheduleText("2023-12-31", now) === "2026年必須修訂");
+  assert("(1) R=2025 → D=1.9167 → 預設2026–2027年審閱", L.reviewScheduleText("2025-06-15", now) === "預設2026–2027年審閱");
+  assert("(1) R=2024 → D=2.9167 → 預設2026年審閱，2027年須修訂", L.reviewScheduleText("2024-01-15", now) === "預設2026年審閱，2027年須修訂");
+  assert("(1) R=2023 → D=3.9167 → 預設2026年必須修訂", L.reviewScheduleText("2023-12-31", now) === "預設2026年必須修訂");
   assert("(1) R=2022 → D=4.9167 → 2026年10月必須完成修訂", L.reviewScheduleText("2022-05-01", now) === "2026年10月必須完成修訂");
   assert("(1) 修訂日期缺失回空白", L.reviewScheduleText("", now) === "");
   assert("(1) 修訂日期無效回空白", L.reviewScheduleText("不是日期", now) === "");
   assert("(1) 修訂日期格式錯誤回空白", L.reviewScheduleText("2026/12/05", now) === "");
   // 區間下界附近：now＝2026-07-01 → nowTime＝2026.5；Y=2026 → D=0.5 < 7/12 → 空白
   assert("(1) D=0.5（<7/12）回空白", L.reviewScheduleText("2026-01-01", new Date(2026, 6, 1)) === "");
-  // now＝2026-09-01 → nowTime＝2026.6667；Y=2026 → D=0.6667 → 2027年審閱
-  assert("(1) D=0.6667（>=7/12）→ 2027年審閱", L.reviewScheduleText("2026-01-01", new Date(2026, 8, 1)) === "2027年審閱");
+  // now＝2026-09-01 → nowTime＝2026.6667；Y=2026 → D=0.6667 → 預設2027年審閱
+  assert("(1) D=0.6667（>=7/12）→ 預設2027年審閱", L.reviewScheduleText("2026-01-01", new Date(2026, 8, 1)) === "預設2027年審閱");
 }
 
 /* ---- (2) 清單狀態顯示 ---- */

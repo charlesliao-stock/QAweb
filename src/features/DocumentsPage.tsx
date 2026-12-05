@@ -77,6 +77,7 @@ import {
   canSignReceipt,
   cloneTemplateSteps,
   completeReviewCase,
+  countDocStats,
   currentApprovalStepIndex,
   decideApprovalStep,
   describeWriteError,
@@ -105,6 +106,7 @@ import {
   resolveApprovalTemplateSteps,
   resolveSubCategories,
   reviewDueDates,
+  reviewScheduleClass,
   reviewScheduleText,
   saveApprovalSettings,
   saveGuidelineDoc,
@@ -126,7 +128,13 @@ import {
   type GuidelineDoc,
 } from "../lib/documents";
 
-type SortKey = "code" | "name" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
+type SortKey = "code" | "name" | "subCategory" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
+
+/** 統計卡鍵：total 總數／draft 新增（嚴格版 status === 草稿）／inReview 送審中／overdue 逾期未完成。 */
+type DocStatCardKey = "total" | "draft" | "inReview" | "overdue";
+
+/** 狀態篩選三種審核流程呈現（2026-12-06）：--／送審中／送審完成，待公告。 */
+const DOCUMENT_REVIEW_STATUS_OPTIONS = ["--", "送審中", "送審完成，待公告"] as const;
 
 /** 清單分頁筆數（2026-12-05，客戶端分頁；資料已全量在記憶體）。 */
 const PAGE_SIZE = 50;
@@ -249,6 +257,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [keywordDraft, setKeywordDraft] = useState("");
   const [keyword, setKeyword] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [subCategoryFilter, setSubCategoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   // 組織架構（2026-12-05，Q8 B）：負責審核的品管組／工作小組。
   // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供七關組別限定。
@@ -289,9 +298,14 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [hasSearched, setHasSearched] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [appliedCategory, setAppliedCategory] = useState("");
+  const [appliedSubCategory, setAppliedSubCategory] = useState("");
   const [appliedStatus, setAppliedStatus] = useState("");
   const [appliedReviewGroup, setAppliedReviewGroup] = useState("");
   const [appliedFormalOnly, setAppliedFormalOnly] = useState(false);
+  // 統計卡篩選（2026-12-06）：逾期卡設 overdueOnly 旗標；新增卡設 rawStatus="草稿"
+  //（嚴格版，狀態下拉三種值無「草稿」選項，故另以原始狀態篩選）。
+  const [appliedOverdueOnly, setAppliedOverdueOnly] = useState(false);
+  const [appliedRawStatus, setAppliedRawStatus] = useState("");
   // 分頁：每頁 50 筆。
   const [page, setPage] = useState(1);
   // 備註改為點開才編輯（清單每列不再放兩組日期輸入框）。
@@ -366,19 +380,76 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   }, [canEdit, actorId, actorName]);
 
+  // 七篩選統一草稿化（2026-12-06）：草稿條件按「搜尋」才一次套用為正式條件；
+  // 統計卡點卡亦走同一套用（卡片只動狀態／逾期／原始狀態條件，其餘不動）。
+  const applySearchValues = useCallback(async (values: {
+    keyword: string;
+    category: string;
+    subCategory: string;
+    status: string;
+    reviewGroup: string;
+    formalOnly: boolean;
+    overdueOnly: boolean;
+    rawStatus: string;
+  }) => {
+    setKeyword(values.keyword);
+    setAppliedCategory(values.category);
+    setAppliedSubCategory(values.subCategory);
+    setAppliedStatus(values.status);
+    setAppliedReviewGroup(values.reviewGroup);
+    setAppliedFormalOnly(values.formalOnly);
+    setAppliedOverdueOnly(values.overdueOnly);
+    setAppliedRawStatus(values.rawStatus);
+    setPage(1);
+    setHasSearched(true);
+    if (!dataLoaded) await reload();
+  }, [dataLoaded, reload]);
+
   // 查詢（2026-12-05）：首次按查詢才載入資料（進頁不載入）；之後按查詢只把
   // 草稿條件一次套用為正式篩選條件，不重讀資料庫（資料已全量在記憶體，篩選在
   // 客戶端做；要重讀請按清單右上「重新載入」）。
   const runSearch = useCallback(async () => {
-    setKeyword(keywordDraft);
-    setAppliedCategory(categoryFilter);
-    setAppliedStatus(statusFilter);
-    setAppliedReviewGroup(reviewGroupFilter);
-    setAppliedFormalOnly(formalOnly);
-    setPage(1);
-    setHasSearched(true);
-    if (!dataLoaded) await reload();
-  }, [keywordDraft, categoryFilter, statusFilter, reviewGroupFilter, formalOnly, dataLoaded, reload]);
+    await applySearchValues({
+      keyword: keywordDraft,
+      category: categoryFilter,
+      subCategory: subCategoryFilter,
+      status: statusFilter,
+      reviewGroup: reviewGroupFilter,
+      formalOnly,
+      overdueOnly: appliedOverdueOnly,
+      rawStatus: appliedRawStatus,
+    });
+  }, [applySearchValues, keywordDraft, categoryFilter, subCategoryFilter, statusFilter, reviewGroupFilter, formalOnly, appliedOverdueOnly, appliedRawStatus]);
+
+  // 統計卡點卡（2026-12-06）：設對應篩選＋自動搜尋、跳第 1 頁；再點同一張取消。
+  // 其餘篩選條件（年份／類別／子類／品管組／關鍵字）維持原值；草稿同步跟著改，
+  // 以免篩選列顯示與實際套用的條件不一致。
+  const onStatCardClick = useCallback(async (key: DocStatCardKey) => {
+    const active: DocStatCardKey | "" = appliedOverdueOnly
+      ? "overdue"
+      : appliedRawStatus === "草稿"
+        ? "draft"
+        : appliedStatus === "送審中"
+          ? "inReview"
+          : appliedStatus === "" && !appliedOverdueOnly && appliedRawStatus === ""
+            ? "total"
+            : "";
+    const next = key === active ? "total" : key;
+    const status = next === "inReview" ? "送審中" : "";
+    const overdueOnly = next === "overdue";
+    const rawStatus = next === "draft" ? "草稿" : "";
+    setStatusFilter(status);
+    await applySearchValues({
+      keyword,
+      category: appliedCategory,
+      subCategory: appliedSubCategory,
+      status,
+      reviewGroup: appliedReviewGroup,
+      formalOnly: appliedFormalOnly,
+      overdueOnly,
+      rawStatus,
+    });
+  }, [appliedOverdueOnly, appliedRawStatus, appliedStatus, applySearchValues, keyword, appliedCategory, appliedSubCategory, appliedReviewGroup, appliedFormalOnly]);
 
   // 年別跟隨系統管理「統計週期」設定（與指標管理、排程頁、結果分析頁讀同一份
   // systemParams/config；讀不到就用預設「年度」）。
@@ -463,6 +534,18 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     () => resolveSubCategories(settings?.subCategories ?? null),
     [settings?.subCategories],
   );
+
+  // 篩選列子類選項依類別連動：選了類別只列該類別子類；未選類別列全部子類。
+  const filterSubCategories = useMemo(() => {
+    if (categoryFilter) return effectiveSubCategories[categoryFilter as DocumentCategory];
+    const all: string[] = [];
+    for (const category of DOCUMENT_CATEGORIES) {
+      for (const sub of effectiveSubCategories[category]) {
+        if (!all.includes(sub)) all.push(sub);
+      }
+    }
+    return all;
+  }, [categoryFilter, effectiveSubCategories]);
 
   // 切換模板對象時，載入該對象的關卡（未設定者用預設七關）。
   const openTemplateFor = (key: string) => {
@@ -819,6 +902,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
+  // 今天（YYYY-MM-DD；逾期卡計數與到期清單共用）。
+  const todayISO = new Date().toISOString().slice(0, 10);
+
   // 適用單位範圍：指定單位的文件，非適用單位且非管理員／幹事者不列出
   //（第 1 期只做清單層過濾；誰可審查的範圍判斷見第 2 期）。
   const visibleDocs = useMemo(() => {
@@ -829,14 +915,50 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     );
   }, [docs, canSeeAll, user?.unitCode]);
 
-  // 篩選只看「已套用的條件」（草稿條件按「查詢」才生效）。
+  // 篩選只看「已套用的條件」（草稿條件按「搜尋」才生效）。
   const filtered = useMemo(() => {
-    const rows = filterGuidelineDocs(visibleDocs, { keyword, category: appliedCategory, status: appliedStatus, reviewGroupId: appliedReviewGroup });
+    const rows = filterGuidelineDocs(visibleDocs, {
+      keyword,
+      category: appliedCategory,
+      subCategory: appliedSubCategory,
+      status: appliedStatus,
+      reviewGroupId: appliedReviewGroup,
+      rawStatus: appliedRawStatus,
+      overdueOnly: appliedOverdueOnly,
+      todayISO,
+      reviewSettings: settings?.review,
+    });
     return appliedFormalOnly ? rows.filter((item) => isFormalDocument(item)) : rows;
-  }, [visibleDocs, keyword, appliedCategory, appliedStatus, appliedReviewGroup, appliedFormalOnly]);
+  }, [visibleDocs, keyword, appliedCategory, appliedSubCategory, appliedStatus, appliedReviewGroup, appliedRawStatus, appliedOverdueOnly, todayISO, settings?.review, appliedFormalOnly]);
+
+  // 統計卡計數（2026-12-06 定案：跟著篩選變動）：以當前其他篩選條件
+  //（類別／子類／品管組／關鍵字）過濾後的列數計，但不含狀態／逾期／原始狀態
+  //條件本身（避免點卡後數字歸零的邏輯矛盾）；「只看正式文件」亦不計入。
+  const statBaseRows = useMemo(() => filterGuidelineDocs(visibleDocs, {
+    keyword,
+    category: appliedCategory,
+    subCategory: appliedSubCategory,
+    status: "",
+    reviewGroupId: appliedReviewGroup,
+  }), [visibleDocs, keyword, appliedCategory, appliedSubCategory, appliedReviewGroup]);
+  const docStats = useMemo(
+    () => countDocStats(statBaseRows, todayISO, settings?.review),
+    [statBaseRows, todayISO, settings?.review],
+  );
+  // 卡片選中態由已套用的狀態＋逾期旗標＋原始狀態推導（點卡／下拉改狀態皆同步）。
+  const activeCard: DocStatCardKey | "" = appliedOverdueOnly
+    ? "overdue"
+    : appliedRawStatus === "草稿"
+      ? "draft"
+      : appliedStatus === "送審中"
+        ? "inReview"
+        : appliedStatus === "" && appliedRawStatus === ""
+          ? "total"
+          : "";
   const { sortedRows, sort, toggleSort } = useTableSort<GuidelineDoc, SortKey>(filtered, {
     code: (row) => row.code,
     name: (row) => row.name,
+    subCategory: (row) => row.subCategory,
     ownerUnit: (row) => row.ownerUnit,
     ownerName: (row) => row.ownerName,
     announceDate: (row) => row.announceDate,
@@ -1032,7 +1154,6 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   }, [selected?.id, selected?.status, selected?.version]);
 
   // 第 4 期：到期清單（正式文件，每年審閱／3 年修訂即將到期或逾期者）。
-  const todayISO = new Date().toISOString().slice(0, 10);
   const dueRows = useMemo(
     () => (settings ? dueReviewDocs(docs, todayISO, settings.review) : []),
     [docs, settings, todayISO],
@@ -1060,13 +1181,34 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
 
       {!inDetail && (
         <>
+          {/* 統計卡（2026-12-06）：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
+              數字跟著其他篩選條件變動（見 docStats，不含狀態／逾期條件本身）。 */}
+          <div className="doc-stats" aria-label="文件統計">
+            {([
+              { key: "total", label: "文件", count: docStats.total },
+              { key: "draft", label: "新增", count: docStats.draft },
+              { key: "inReview", label: "送審中", count: docStats.inReview },
+              { key: "overdue", label: "逾期未完成", count: docStats.overdue },
+            ] as const).map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
+                aria-pressed={activeCard === card.key}
+                onClick={() => void onStatCardClick(card.key)}
+              >
+                <strong>{card.count}</strong>
+                <span>{card.label}</span>
+              </button>
+            ))}
+          </div>
           <FilterPanel
             actions={(
               <>
-                {(keywordDraft || keyword || categoryFilter || statusFilter || reviewGroupFilter || formalOnly) && (
-                  <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setPage(1); }}>清除篩選</button>
+                {(keywordDraft || keyword || categoryFilter || subCategoryFilter || statusFilter || reviewGroupFilter || formalOnly || appliedSubCategory || appliedStatus || appliedReviewGroup || appliedOverdueOnly || appliedRawStatus) && (
+                  <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setSubCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedSubCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setAppliedOverdueOnly(false); setAppliedRawStatus(""); setPage(1); }}>清除篩選</button>
                 )}
-                <button type="button" className="button button-primary" onClick={() => void runSearch()} disabled={loading}>{loading ? "載入中…" : "查詢"}</button>
+                <button type="button" className="button button-primary" onClick={() => void runSearch()} disabled={loading}>{loading ? "載入中…" : "搜尋"}</button>
               </>
             )}
           >
@@ -1086,13 +1228,17 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <option value="year">年度</option>
               <option value="academic">學年度</option>
             </FormSelect>
-            <FormSelect label="文件類別" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+            <FormSelect label="文件類別" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setSubCategoryFilter(""); }}>
               <option value="">全部類別</option>
               {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
             </FormSelect>
+            <FormSelect label="子類" value={subCategoryFilter} onChange={(event) => setSubCategoryFilter(event.target.value)} disabled={categoryFilter !== "" && filterSubCategories.length === 0}>
+              <option value="">全部子類</option>
+              {filterSubCategories.map((item) => <option key={item} value={item}>{item}</option>)}
+            </FormSelect>
             <FormSelect label="狀態" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
               <option value="">全部狀態</option>
-              {DOCUMENT_STATUSES.map((item) => <option key={item} value={item}>{item}</option>)}
+              {DOCUMENT_REVIEW_STATUS_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
             </FormSelect>
             <FormSelect label="負責審核品管組" value={reviewGroupFilter} onChange={(event) => setReviewGroupFilter(event.target.value)}>
               <option value="">全部品管組</option>
@@ -1277,7 +1423,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           )}
 
           <ListPanel title="文件清單" count={hasSearched ? sortedRows.length : undefined} actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
-            {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「查詢」，即可載入並查看文件清單（每頁 50 筆）。</p>
+            {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「搜尋」，即可載入並查看文件清單（每頁 50 筆）。</p>
               : loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
               : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
               : sortedRows.length === 0 ? <p className="muted-text">沒有符合篩選條件的文件。</p> : (
@@ -1286,6 +1432,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <colgroup>
                   <col style={{ width: 150 }} />
                   <col />
+                  <col style={{ width: 88 }} />
                   <col style={{ width: 96 }} />
                   <col style={{ width: 88 }} />
                   <col style={{ width: 104 }} />
@@ -1299,6 +1446,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <thead><tr>
                   <SortTh label="編號" k="code" className="doc-col-code" />
                   <SortTh label="名稱" k="name" className="doc-col-name" />
+                  <SortTh label="子類" k="subCategory" />
                   <SortTh label="負責單位" k="ownerUnit" />
                   <SortTh label="負責人" k="ownerName" />
                   <SortTh label="制定日期" k="announceDate" />
@@ -1314,12 +1462,13 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                     <tr key={item.id} tabIndex={0} onClick={() => setSelectedId(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(item.id); } }}>
                       <td className="doc-col-code"><b>{item.code || "—"}</b></td>
                       <td className="doc-col-name" title={item.name || ""}><span className="doc-cell-ellipsis">{item.name || "—"}</span></td>
+                      <td title={item.subCategory || ""}><span className="doc-cell-ellipsis">{item.subCategory || "—"}</span></td>
                       <td title={item.ownerUnit || ""}><span className="doc-cell-ellipsis">{item.ownerUnit || "—"}</span></td>
                       <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}</td>
                       <td>{item.announceDate || "—"}</td>
                       <td>{item.lastRevisionDate || "—"}</td>
                       <td>{item.lastReviewDate || "—"}</td>
-                      <td>{reviewScheduleText(item.lastRevisionDate) || "—"}</td>
+                      <td>{(() => { const text = reviewScheduleText(item.lastRevisionDate); const cls = reviewScheduleClass(item.lastRevisionDate); return text ? <span className={cls}>{text}</span> : "—"; })()}</td>
                       <td>{documentReviewStatusText(item)}</td>
                       <td>
                         <span className="doc-cell-ellipsis doc-list-notes-text" title={formatWorkNotes(item.workNotes)}>{workNotesSummary(item.workNotes)}</span>
@@ -1357,7 +1506,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   ))}
                 </tbody>
               </table>
-              <p className="muted-text doc-list-scroll-hint">表格共 11 欄；欄寬不足時可左右捲動，編號、名稱與操作欄固定不動。</p>
+              <p className="muted-text doc-list-scroll-hint">表格共 12 欄；欄寬不足時可左右捲動，編號、名稱與操作欄固定不動。</p>
               {totalPages > 1 && (
                 <div className="doc-list-pagination">
                   <div className="pagination">

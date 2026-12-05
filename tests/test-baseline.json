@@ -308,6 +308,10 @@
     "scripts/test-v1.89.26-doc-import-dates.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.27-doc-list-reorg.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }
