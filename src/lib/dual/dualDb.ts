@@ -96,6 +96,21 @@ export function query(ref: CollRef, ...cs: unknown[]): QueryRef {
   return q;
 }
 
+/**
+ * 集合群組查詢（v1.89.26，資料清理孤兒版本快照用）：
+ * 列舉某父集合下所有同名子集合，如 collectionGroup("guidelineDocs", "versions")
+ * 找出 guidelineDocs/{任一父文件}/versions 下的全部快照（含父文件已刪的孤兒）。
+ * 雙寫模式以 Supabase docs 表 col=like 實作；Firestore 備援以 collectionGroup 實作。
+ */
+export interface CollectionGroupRef {
+  __dual: "collectionGroup";
+  pattern: string;
+}
+
+export function collectionGroup(parentCollection: string, collectionId: string): CollectionGroupRef {
+  return { __dual: "collectionGroup", pattern: `${parentCollection}/*/${collectionId}` };
+}
+
 function snapOf(collPath: string, id: string, row: Row | null): DocSnap {
   const ref = docOf(collection(collPath), id);
   const data = row ? (decode(row.data) as Record<string, unknown>) : undefined;
@@ -112,14 +127,22 @@ export async function getDoc(ref: DocRef): Promise<DocSnap> {
   return snapOf(ref.collPath, ref.id, r.value);
 }
 
-export async function getDocs(ref: CollRef | QueryRef): Promise<QuerySnap> {
-  const { collPath, q } = toQuery(ref);
+export async function getDocs(ref: CollRef | QueryRef | CollectionGroupRef): Promise<QuerySnap> {
+  if ((ref as CollectionGroupRef).__dual === "collectionGroup") {
+    const r = await getDualStore().listColLike((ref as CollectionGroupRef).pattern, {
+      wheres: [],
+      orderBys: [],
+    });
+    const docs = r.value.map((row) => snapOf(row.col ?? "", row.id, row));
+    return { docs, empty: docs.length === 0, size: docs.length, forEach: (cb) => docs.forEach(cb) };
+  }
+  const { collPath, q } = toQuery(ref as CollRef | QueryRef);
   const r = await getDualStore().list(collPath, q);
   const docs = r.value.map((row) => snapOf(collPath, row.id, row));
   return { docs, empty: docs.length === 0, size: docs.length, forEach: (cb) => docs.forEach(cb) };
 }
 
-export async function getCount(ref: CollRef | QueryRef): Promise<number> {
+export async function getCount(ref: CollRef | QueryRef | CollectionGroupRef): Promise<number> {
   return (await getDocs(ref)).size;
 }
 

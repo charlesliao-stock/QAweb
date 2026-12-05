@@ -17,6 +17,7 @@ import * as dual from "./dual/dualDb";
 import { isDualMode } from "./dual/bootstrap";
 import {
   collection as fsCollection,
+  collectionGroup as fsCollectionGroup,
   deleteDoc as fsDeleteDoc,
   doc as fsDoc,
   getDoc as fsGetDoc,
@@ -55,6 +56,18 @@ export function collection(db: any, ...path: string[]): any {
   return demoOn()
     ? demo.collection(path.join("/"))
     : (fsCollection as (...a: any[]) => any)(db, ...path);
+}
+
+/**
+ * 集合群組查詢（v1.89.26，資料清理孤兒版本快照用）：
+ * 列舉某父集合下所有同名子集合，如 collectionGroup(db, "guidelineDocs", "versions")。
+ * 真實模式：Firestore 原生 collectionGroup（回傳全部父集合的同名子集合，
+ * 呼叫端以文件路徑前綴過濾）；雙寫／展示模式：已按父集合限縮。
+ */
+export function collectionGroup(db: any, parentCollection: string, collectionId: string): any {
+  if (dualOn()) return dual.collectionGroup(parentCollection, collectionId);
+  if (demoOn()) return demo.collectionGroup(parentCollection, collectionId);
+  return (fsCollectionGroup as (...a: any[]) => any)(db, collectionId);
 }
 
 export function doc(first: any, ...segments: string[]): any {

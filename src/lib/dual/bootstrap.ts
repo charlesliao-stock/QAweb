@@ -5,7 +5,7 @@
  * 由 firebase.ts 的 getFirebaseDb() 在建立 Firestore 後呼叫 initDual()。
  */
 import {
-  collection, doc, getDoc, getDocs, limit, orderBy, query, startAfter, Timestamp, where, writeBatch,
+  collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, startAfter, Timestamp, where, writeBatch,
 } from "firebase/firestore";
 import type { Auth } from "firebase/auth";
 import { installDualStore, isDualInstalled } from "./dualDb";
@@ -147,7 +147,7 @@ export function initDual(firestoreDb: any, getAuth: () => Auth): void {
   const store = new DualStore({
     primary: supabase,
     secondary: firestoreDocs({
-      db: firestoreDb, collection, doc, getDoc, getDocs, query, where, orderBy, limit, startAfter, writeBatch, Timestamp,
+      db: firestoreDb, collection, collectionGroup, doc, getDoc, getDocs, query, where, orderBy, limit, startAfter, writeBatch, Timestamp,
     }),
     storage: typeof localStorage !== "undefined" ? localStorage : undefined,
     requirePersistentQueue: true,

@@ -9,7 +9,7 @@
  */
 import { encode, type Json } from "./codec";
 import type { DocAdapter, Op } from "./supabaseDocs";
-import type { Query, Row } from "./query";
+import { runQuery, type Query, type Row } from "./query";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface FirestoreSdk {
@@ -24,6 +24,8 @@ export interface FirestoreSdk {
   limit: (n: number) => any;
   startAfter: (snap: any) => any;
   writeBatch: (db: any) => any;
+  /** 集合群組查詢（v1.89.26，listColLike 用；見 firestoreDocs.ts 註解）。 */
+  collectionGroup: (db: any, collectionId: string) => any;
   Timestamp: { fromMillis: (ms: number) => any };
 }
 
@@ -64,6 +66,25 @@ export function firestoreDocs(sdk: FirestoreSdk): DocAdapter {
       if (q.limitN !== undefined) cs.push(sdk.limit(q.limitN));
       const snap = await sdk.getDocs(sdk.query(collRef(col), ...cs));
       return snap.docs.map((d: any) => rowOf(d.id, d.data()));
+    },
+
+    /**
+     * 集合群組列舉（v1.89.26）：pattern 如 guidelineDocs/<父文件>/versions（`*` 為萬用字元）。
+     * Firestore collectionGroup 只能指定子集合名，父集合前綴以文件路徑過濾；
+     * 回傳列的 col 為父集合完整路徑（如 guidelineDocs/gd-x/versions）。
+     */
+    async listColLike(pattern, q: Query) {
+      const [prefix, collectionId] = pattern.split("/*/");
+      if (!prefix || !collectionId) throw new Error(`listColLike：pattern 格式錯誤 ${pattern}`);
+      const snap = await sdk.getDocs(sdk.collectionGroup(sdk.db, collectionId));
+      const rows: Row[] = [];
+      for (const d of snap.docs as any[]) {
+        const path = String(d.ref.path ?? "");
+        if (!path.startsWith(`${prefix}/`)) continue;
+        const col = path.split("/").slice(0, -1).join("/");
+        rows.push({ ...rowOf(d.id, d.data()), col });
+      }
+      return runQuery(rows, q);
     },
 
     async apply(ops: Op[]) {

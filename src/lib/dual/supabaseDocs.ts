@@ -31,6 +31,13 @@ export interface DocAdapter {
   name: string;
   get(col: string, id: string): Promise<Row | null>;
   list(col: string, q: Query): Promise<Row[]>;
+  /**
+   * 集合群組列舉（v1.89.26，資料清理孤兒版本快照用）：
+   * pattern 如 guidelineDocs/<父文件>/versions（`*` 匹配任意字元含 `/`），
+   * 回傳的列帶 col（完整集合路徑）以便還原父文件。
+   * 未實作者回傳 undefined，呼叫端改走備援。
+   */
+  listColLike?(pattern: string, q: Query): Promise<Row[]>;
   /** 一組操作以單一交易套用（Supabase）／單一 batch（Firebase）。 */
   apply(ops: Op[]): Promise<void>;
 }
@@ -130,6 +137,31 @@ export function supabaseDocs(opt: SupabaseOptions): SupabaseAdapter {
         ].join("&");
         const res = await f(`${base}/docs?${qs}`, { headers: await headers() });
         await check(res, "list");
+        const page = (await res.json()) as Row[];
+        rows.push(...page);
+        if (page.length < pageSize) break;
+      }
+      return runQuery(rows, q);
+    },
+
+    /** 集合群組列舉：PostgREST like 以 `*` 為萬用字元，須保持 `*` 不被編碼。 */
+    async listColLike(pattern, q) {
+      const rows: Row[] = [];
+      const like = pattern
+        .split("*")
+        .map((seg) => encodeURIComponent(seg))
+        .join("*");
+      for (let offset = 0; ; offset += pageSize) {
+        const qs = [
+          `col=like.${like}`,
+          "deleted=eq.false",
+          "select=id,ts,data,col",
+          "order=id.asc",
+          `limit=${pageSize}`,
+          `offset=${offset}`,
+        ].join("&");
+        const res = await f(`${base}/docs?${qs}`, { headers: await headers() });
+        await check(res, "listColLike");
         const page = (await res.json()) as Row[];
         rows.push(...page);
         if (page.length < pageSize) break;

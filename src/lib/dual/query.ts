@@ -28,6 +28,8 @@ export interface Row {
   id: string;
   ts: number;
   data: Json;
+  /** 集合群組列舉（listColLike）時帶回完整集合路徑，如 guidelineDocs/gd-x/versions。 */
+  col?: string;
 }
 
 export function getField(data: Json, field: string): Json | undefined {

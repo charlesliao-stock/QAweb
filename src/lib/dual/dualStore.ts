@@ -399,6 +399,41 @@ export class DualStore {
     }
     return { source: this.s.name, stale: true, value: await this.call(this.s, () => this.s.list(col, q)) };
   }
+
+  /**
+   * 集合群組列舉（v1.89.26，資料清理孤兒版本快照用）：pattern 如 guidelineDocs/<父文件>/versions（`*` 為萬用字元）。
+   * 待同步佇列內有命中 pattern 的操作時，主庫列舉可能不完整，改走備援（與 list 的 owes 邏輯相同）。
+   */
+  async listColLike(pattern: string, q: Query): Promise<ReadResult<Row[]>> {
+    const queued = this.load().some(
+      (x) => x.target === this.p.name && colMatchesPattern(x.op.col, pattern),
+    );
+    if (!queued && this.p.listColLike) {
+      try {
+        return {
+          source: this.p.name,
+          stale: false,
+          value: await this.call(this.p, () => this.p.listColLike!(pattern, q)),
+        };
+      } catch (e) {
+        if (e instanceof DataError) throw e;
+        /* 轉移到備庫 */
+      }
+    }
+    if (!this.s.listColLike) throw new Error("備援資料庫不支援集合群組列舉");
+    return { source: this.s.name, stale: true, value: await this.call(this.s, () => this.s.listColLike!(pattern, q)) };
+  }
+}
+
+/** pattern 以 `*` 為萬用字元（匹配任意字元含 `/`），如 guidelineDocs/<父文件>/versions。 */
+export function colMatchesPattern(col: string, pattern: string): boolean {
+  const re = new RegExp(
+    `^${pattern
+      .split("*")
+      .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*")}$`,
+  );
+  return re.test(col);
 }
 
 export type { Json };

@@ -43,6 +43,13 @@ export interface DemoQuery {
   startAfterId?: string;
 }
 
+/** 集合群組查詢（v1.89.26，資料清理孤兒版本快照用）。 */
+export interface DemoCollectionGroupRef {
+  __demo: "collectionGroup";
+  parentCollection: string;
+  collectionId: string;
+}
+
 /** 模擬 Firestore Timestamp：支援 toDate() 與數值比較 */
 export class DemoTimestamp {
   constructor(readonly ms: number) {}
@@ -86,6 +93,14 @@ function genId(): string {
 
 export function collection(path: string): DemoCollectionRef {
   return { __demo: "collection", path };
+}
+
+/**
+ * 集合群組查詢（v1.89.26）：列舉某父集合下所有同名子集合，
+ * 如 collectionGroup("indicators", "versions")。
+ */
+export function collectionGroup(parentCollection: string, collectionId: string): DemoCollectionGroupRef {
+  return { __demo: "collectionGroup", parentCollection, collectionId };
 }
 
 /** 對應 firestore doc() 多載：doc(db, ...segments)／doc(collRef)／doc(collRef, id) */
@@ -210,8 +225,23 @@ export interface DemoQuerySnap {
   forEach: (cb: (d: DemoDocSnap) => void) => void;
 }
 
-export function getDocs(ref: DemoCollectionRef | DemoQuery): DemoQuerySnap {
+export function getDocs(
+  ref: DemoCollectionRef | DemoQuery | DemoCollectionGroupRef,
+): DemoQuerySnap {
   ensureSeeded();
+  if (ref.__demo === "collectionGroup") {
+    const prefix = `${ref.parentCollection}/`;
+    const suffix = `/${ref.collectionId}`;
+    const docs: DemoDocSnap[] = [];
+    for (const [path, m] of store) {
+      if (!path.startsWith(prefix) || !path.endsWith(suffix)) continue;
+      const middle = path.slice(prefix.length, path.length - suffix.length);
+      if (middle === "" || middle.includes("/")) continue;
+      for (const [id, data] of m) docs.push(makeDocSnap(path, id, data));
+    }
+    docs.sort((a, b) => a.ref.collPath.localeCompare(b.ref.collPath) || a.id.localeCompare(b.id));
+    return { docs, empty: docs.length === 0, size: docs.length, forEach: (cb) => docs.forEach(cb) };
+  }
   const collPath = ref.__demo === "query" ? ref.collPath : ref.path;
   let entries = [...coll(collPath).entries()];
   if (ref.__demo === "query") {
