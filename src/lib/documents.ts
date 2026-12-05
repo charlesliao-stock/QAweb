@@ -45,7 +45,7 @@ export const DOCUMENT_CATEGORIES = [
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
 /** 子類：照護標準（專科／技術／管路）、護理指標（結構／過程／結果）、衛教教材（書面／影音／電子書）。
- * 表單已不再提供子類選項（2026-12-05），此對照僅供舊檔匯入驗證與既有審核模板 key 沿用。 */
+ * 護理技術／作業指導書無子類（表單下拉停用、值留空）。 */
 export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
   照護標準: ["專科", "技術", "管路"],
   護理技術: [],
@@ -605,8 +605,9 @@ export function nextDocumentVersion(version: string): string {
 
 /**
  * 文件新舊 diff（欄位級，修訂送審時比對舊版快照全文產生）：
- * 編號／名稱／類別／擬定單位／負責人／附件／修訂摘要。
- * 子類與適用範圍已從基本資料移除顯示（2026-12-05），diff 不再比對這兩欄；
+ * 編號／名稱／類別（含子類）／擬定單位／負責人／附件／修訂摘要。
+ * 適用範圍已從基本資料移除顯示（2026-12-05），diff 不再比對該欄；
+ * 子類已加回基本資料（2026-12-05），diff 恢復比對類別／子類；
  * 內容相同回空陣列；審查人看得到 diff 才准生效（頁面在送審時算出、
  * 存進 revisionDiff，內頁顯示）。
  */
@@ -617,7 +618,7 @@ export function diffGuidelineDoc(oldDoc: GuidelineDoc, newDoc: GuidelineDoc): st
   };
   show("編號", oldDoc.code, newDoc.code);
   show("名稱／主題", oldDoc.name, newDoc.name);
-  show("類別", oldDoc.category, newDoc.category);
+  show("類別", `${oldDoc.category}${oldDoc.subCategory ? `／${oldDoc.subCategory}` : ""}`, `${newDoc.category}${newDoc.subCategory ? `／${newDoc.subCategory}` : ""}`);
   show("擬定單位", oldDoc.ownerUnit, newDoc.ownerUnit);
   show("文件負責人", oldDoc.ownerName || oldDoc.ownerId, newDoc.ownerName || newDoc.ownerId);
   const oldAttachments = oldDoc.attachments.join("、");
@@ -1189,17 +1190,18 @@ export const DOCUMENT_IMPORT_LENIENT_TEST_MODE = true;
 export const DOCUMENT_STATUS_MANUAL_TEST_MODE = true;
 
 /**
- * 批次匯入範本表頭（2026-12-05 使用者指定順序，2026-12-05 基本資料改動後）：
- * 類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態在前，
+ * 批次匯入範本表頭（2026-12-05 使用者指定順序；子類於同日加回，插在類別之後）：
+ * 類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態在前，
  * 其餘欄（版次、附件、修訂摘要）在後；
- * 子類／下次審閱日／適用範圍已從範本移除（基本資料不再顯示、不再必填），
- * 既有資料仍保留在模型內（見 GuidelineDoc），舊檔含這三欄仍可匯入（legacy 欄位，
+ * 下次審閱日／適用範圍已從範本移除（基本資料不再顯示、不再必填），
+ * 既有資料仍保留在模型內（見 GuidelineDoc），舊檔含這兩欄仍可匯入（legacy 欄位，
  * 見 parseGuidelineDocImportRows），只是新範本不再提供。
  * 欄名用畫面清單上的中文（名稱／負責單位／負責人／制定日期／修訂日期／審閱日期／狀態）。
  * 狀態值沿用 DOCUMENT_STATUSES（草稿、送審中、正式、廢止），未填預設「正式」。
  */
 export const DOCUMENT_IMPORT_HEADERS = [
   "類別",
+  "子類",
   "編號",
   "名稱",
   "負責單位",
@@ -1229,6 +1231,7 @@ export function documentImportTemplateRows(): string[][] {
     [...DOCUMENT_IMPORT_HEADERS],
     [
       "照護標準",
+      "專科",
       "護理-腫瘤-3-0029",
       "非黑色素瘤皮膚癌照護標準",
       "9B",
@@ -1274,8 +1277,8 @@ function normalizeImportVersion(raw: string): { version: string; error: string }
 /**
  * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（新欄名為主，舊欄名為別名，
  * 見 DOCUMENT_IMPORT_HEADER_ALIASES；主題／名稱皆認）；
- * 子類／下次審閱日／適用範圍三欄已不在新範本，但舊檔含這三欄時仍照常讀入存檔
- * （legacy 欄位，不再顯示、不再必填；子類不合仍擋列，沿用舊驗證）；
+ * 下次審閱日／適用範圍兩欄已不在新範本，但舊檔含這兩欄時仍照常讀入存檔
+ * （legacy 欄位，不再顯示、不再必填）；子類已加回範本，子類不合擋列走主路徑驗證；
  * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯、
  * 狀態不在四項；嚴格模式另擋名稱未填、負責人查無此人），通過的列照常匯入；
  * 回傳可匯入列、逐列錯誤與逐列警告。
@@ -1520,6 +1523,8 @@ export function parseGuidelineDocFromWordText(
     switch (header) {
       case "類別":
         return values.category ?? "";
+      case "子類":
+        return values.subCategory ?? "";
       case "編號":
         return values.code ?? "";
       case "名稱":
@@ -1551,29 +1556,10 @@ export function parseGuidelineDocFromWordText(
     existingCodes,
     options,
   );
-  // 子類／適用範圍已不在新範本表頭（基本資料改動），但 Word 內文舊標記仍認：
+  // 適用範圍已不在新範本表頭（基本資料改動），但 Word 內文舊標記仍認：
   // 解析出的值補回匯入列（存入模型、不顯示），舊 Word 檔仍可匯入。
-  // 子類不合仍擋下（新範本無此欄、解析函式不再驗，Word 路徑在此補驗）。
+  // 子類已加回範本表頭，主解析（parseGuidelineDocImportRows）已驗子類合規，不再補驗。
   if (valid.length > 0) {
-    if (values.subCategory !== undefined) {
-      const allowedSubs =
-        (DOCUMENT_SUBCATEGORIES as Record<string, string[]>)[valid[0].category] ?? [];
-      if (
-        values.subCategory &&
-        allowedSubs.length > 0 &&
-        !allowedSubs.includes(values.subCategory)
-      ) {
-        return {
-          row: null,
-          error: `子類「${values.subCategory}」不屬於「${valid[0].category}」（可用：${allowedSubs.join("、")}）。`,
-          warnings,
-        };
-      }
-      if (values.subCategory && allowedSubs.length === 0) {
-        return { row: null, error: `「${valid[0].category}」無子類，請留空。`, warnings };
-      }
-      valid[0].subCategory = values.subCategory;
-    }
     if (values.scope !== undefined) valid[0].scope = values.scope;
   }
   if (valid.length > 0) return { row: valid[0], error: "", warnings };

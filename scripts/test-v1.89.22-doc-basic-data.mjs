@@ -1,8 +1,9 @@
 /**
  * 文件管理基本資料改動斷言測試（2026-12-05，純函式驗證＋靜態接線，無需 emulator）：
- * 1. 三欄不再出現：新範本表頭／範例列無子類／下次審閱日／適用範圍；表單與內頁無這三欄。
- * 2. 舊檔仍可匯入：舊 Excel 表頭含三欄時值存入模型（不刪資料）；舊 Word 標記
- *    （子類／適用範圍／公告日／最近修訂日／最近審閱日）仍認，值存入模型。
+ * 1. 兩欄不再出現：新範本表頭／範例列無下次審閱日／適用範圍；表單與內頁無這兩欄。
+ *    子類已於同日加回（見 test-v1.89.22-doc-subcategory.mjs），本檔只斷言其餘兩欄仍去除。
+ * 2. 舊檔仍可匯入：舊 Excel 表頭含下次審閱日／適用範圍時值存入模型（不刪資料）；舊 Word 標記
+ *    （適用範圍／公告日／最近修訂日／最近審閱日）仍認，值存入模型；子類標記見子類測試檔。
  * 3. 改名一致：表單、內頁、範本、Word 新標記皆用制定日期／修訂日期／審閱日期；
  *    舊名只作匯入／Word 解析別名，不再出現在表單與內頁顯示。
  * 4. 狀態測試開關：DOCUMENT_STATUS_MANUAL_TEST_MODE＝true，開關旁有正式上線改回
@@ -10,7 +11,7 @@
  * 5. 品管審核表不顯示：頁面無該表單區塊與內頁摘要行；送審不再以審核表擋下；
  *    reviewForm 資料仍保留（normalize／快照含該欄位）。
  * 6. 影響面寫明：新文件下次審閱日恆空 → 每年審閱到期「未排定」；diff 不再比對
- *    子類／適用範圍；既有子類模板 key 仍可解析。
+ *    適用範圍（子類已加回，diff 恢復比對）；既有子類模板 key 仍可解析。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -58,12 +59,12 @@ const actor = { id: "A1", name: "幹事" };
 const H = [...lib.DOCUMENT_IMPORT_HEADERS];
 const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
 const libSource = readFileSync(resolve(ROOT, "src/lib/documents.ts"), "utf8");
-const REMOVED = ["子類", "下次審閱日", "適用範圍"];
+const REMOVED = ["下次審閱日", "適用範圍"];
 
-/* ---------------- 1. 三欄不再出現 ---------------- */
+/* ---------------- 1. 兩欄不再出現（子類已加回，見子類測試檔） ---------------- */
 
-check("新範本表頭 12 欄，不含子類／下次審閱日／適用範圍；範例列對齊", () => {
-  const expected = ["類別", "編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "狀態", "版次", "附件", "修訂摘要"];
+check("新範本表頭 13 欄，含子類、不含下次審閱日／適用範圍；範例列對齊", () => {
+  const expected = ["類別", "子類", "編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "狀態", "版次", "附件", "修訂摘要"];
   assert(eq(H, expected), `表頭應為 ${expected.join("／")}，實為 ${H.join("／")}`);
   const template = lib.documentImportTemplateRows();
   assert(template.length === 2, "範本應為表頭＋一列範例");
@@ -72,23 +73,21 @@ check("新範本表頭 12 欄，不含子類／下次審閱日／適用範圍；
     assert(!template[0].includes(field), `表頭不應含「${field}」`);
     assert(!template[1].includes(field), `範例列不應含「${field}」`);
   }
-  assert(template[1][9] === "v1.0", `範例版次應為 v1.0，實為 ${template[1][9]}`);
+  assert(template[1][10] === "v1.0", `範例版次應為 v1.0，實為 ${template[1][10]}`);
 });
 
-check("表單無子類／下次審閱日／適用範圍欄位；內頁無這三欄顯示", () => {
-  assert(!page.includes('<label className="form-field">子類'), "表單不應有子類欄位");
+check("表單無下次審閱日／適用範圍欄位；內頁無這兩欄顯示（子類已加回）", () => {
   assert(!page.includes('<label className="form-field">下次審閱日'), "表單不應有下次審閱日欄位");
   assert(!page.includes('<label className="form-field">適用單位範圍'), "表單不應有適用範圍欄位");
   assert(!page.includes("指定單位代碼"), "表單不應有指定單位代碼欄位");
   assert(!page.includes("<b>下次審閱日</b>"), "內頁不應顯示下次審閱日");
   assert(!page.includes("<b>適用範圍</b>"), "內頁不應顯示適用範圍");
-  // 註：「子類」二字只允許出現在註解（既有模板沿用說明）與下次審閱日影響說明，
-  // 不可出現在欄位 label 或內頁顯示；見下一項靜態檢查以外的程式邏輯保留。
+  // 註：「子類」已加回表單與內頁（見 test-v1.89.22-doc-subcategory.mjs），此處不再斷言其不存在。
 });
 
 /* ---------------- 2. 舊檔仍可匯入（資料不刪） ---------------- */
 
-check("舊 Excel 表頭含三欄仍可匯入，值存入模型", () => {
+check("舊 Excel 表頭含下次審閱日／適用範圍仍可匯入，值存入模型", () => {
   const oldHeader = ["類別", "編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "狀態", "子類", "版次", "下次審閱日", "適用範圍", "附件", "修訂摘要"];
   const rows = [
     oldHeader,
@@ -101,12 +100,12 @@ check("舊 Excel 表頭含三欄仍可匯入，值存入模型", () => {
   assert(valid[0].nextReviewDate === "2025-01-15", "下次審閱日應存入模型");
   assert(valid[0].scope === "全院", "適用範圍應存入模型");
   const doc = lib.buildImportedGuidelineDoc(valid[0], actor);
-  assert(doc.subCategory === "專科" && doc.nextReviewDate === "2025-01-15" && doc.scope === "全院", "匯入建檔應保留三欄值");
+  assert(doc.subCategory === "專科" && doc.nextReviewDate === "2025-01-15" && doc.scope === "全院", "匯入建檔應保留子類／下次審閱日／適用範圍值");
   const snapshot = lib.buildGuidelineDocVersionSnapshot(doc, "測試");
-  assert(snapshot.subCategory === "專科" && snapshot.nextReviewDate === "2025-01-15" && snapshot.scope === "全院", "版本快照應保留三欄值");
+  assert(snapshot.subCategory === "專科" && snapshot.nextReviewDate === "2025-01-15" && snapshot.scope === "全院", "版本快照應保留子類／下次審閱日／適用範圍值");
 });
 
-check("舊 Word 標記（子類／適用範圍／公告日／最近修訂日／最近審閱日）仍認，值存入模型", () => {
+check("舊 Word 標記（適用範圍／公告日／最近修訂日／最近審閱日）仍認，值存入模型；子類標記見子類測試檔", () => {
   const text = [
     "編號：護理-腫瘤-3-0100",
     "主題：舊 Word 文件",
@@ -127,7 +126,7 @@ check("舊 Word 標記（子類／適用範圍／公告日／最近修訂日／�
   assert(row.lastReviewDate === "2024-03-01", "最近審閱日舊標記應對到審閱日期");
 });
 
-check("normalize 既有資料三欄值不丟失", () => {
+check("normalize 既有資料子類／下次審閱日／適用範圍值不丟失", () => {
   const doc = lib.normalizeGuidelineDoc("g1", {
     code: "C-101", name: "既有文件", category: "照護標準",
     subCategory: "技術", nextReviewDate: "2025-06-01",
@@ -229,11 +228,13 @@ check("新文件下次審閱日恆空 → 每年審閱到期未排定（影響�
   assert(libSource.includes("下次審閱日欄位已從表單／範本隱藏"), "程式內應註明下次審閱日已隱藏的影響");
 });
 
-check("diff 不再比對子類／適用範圍；既有子類模板 key 仍可解析", () => {
+check("diff 不再比對適用範圍、恢復比對子類；既有子類模板 key 仍可解析", () => {
   const oldDoc = { ...lib.emptyGuidelineDoc(), id: "t3", code: "C-103", name: "甲", category: "照護標準", subCategory: "專科", scope: "全院", scopeUnitCodes: [] };
-  const newDoc = { ...oldDoc, subCategory: "技術", scope: "指定單位", scopeUnitCodes: ["9B"] };
-  const lines = lib.diffGuidelineDoc(oldDoc, newDoc);
-  assert(lines.length === 0, `只改子類／適用範圍時 diff 應為空，實為 ${lines.join("｜")}`);
+  const scopeOnly = { ...oldDoc, scope: "指定單位", scopeUnitCodes: ["9B"] };
+  assert(lib.diffGuidelineDoc(oldDoc, scopeOnly).length === 0, "只改適用範圍時 diff 應為空");
+  const subOnly = { ...oldDoc, subCategory: "技術" };
+  const subLines = lib.diffGuidelineDoc(oldDoc, subOnly);
+  assert(subLines.length === 1 && subLines[0].includes("類別"), `只改子類時 diff 應有一行類別，實為 ${subLines.join("｜")}`);
   assert(lib.templateKeyFor("照護標準", "專科") === "照護標準／專科", "既有子類模板 key 仍應解析");
   assert(lib.templateKeyFor("照護標準", "") === "照護標準", "新文件（無子類）模板 key 應為類別");
 });

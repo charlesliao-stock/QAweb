@@ -54,6 +54,7 @@ import {
   DOCUMENT_REVIEW_ORDER,
   DOCUMENT_STATUSES,
   DOCUMENT_STATUS_MANUAL_TEST_MODE,
+  DOCUMENT_SUBCATEGORIES,
   abolishPrecheck,
   approvalChecklistProgress,
   assignApprovalStepAssignee,
@@ -755,8 +756,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 模板設定對象：預設＋五類（子類已從基本資料移除，2026-12-05；
-  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用，只是不再提供選取）。
+  // 表單子類選項依類別連動（無子類的類別下拉停用、值留空）。
+  const subCategories = draft ? DOCUMENT_SUBCATEGORIES[draft.category] : [];
+  // 模板設定對象：預設＋五類（子類已加回基本資料，2026-12-05；
+  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用，此下拉仍只提供預設＋五類選取）。
   // 不新增關卡名稱，只開關／排序。
   const templateKeyOptions = useMemo(() => ["預設", ...DOCUMENT_CATEGORIES], []);
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
@@ -982,7 +985,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號整列擋下）。
-                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態（狀態：草稿／送審中／正式／廢止，未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
+                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態（狀態：草稿／送審中／正式／廢止，未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／子類：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
                     匯入成第 1 版，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
                     衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
                     測試期間寬鬆驗證：欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。
@@ -1079,7 +1082,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           <button type="button" className="button button-ghost button-sm" onClick={() => { setSelectedId(""); setAbolishOpen(false); setAbolishReason(""); }}><ChevronLeft size={15} />返回文件清單</button>
           <h2>{selected.name || "未命名文件"}</h2>
           <p className="settings-note">
-            編號 {selected.code || "—"} · {selected.category} · 版次 {selected.version} · 狀態 {selected.status}
+            編號 {selected.code || "—"} · {selected.category}{selected.subCategory ? `／${selected.subCategory}` : ""} · 版次 {selected.version} · 狀態 {selected.status}
           </p>
           <div className="capa-detail-meta">
             <span><b>擬定單位</b>{selected.ownerUnit || "—"}</span>
@@ -1261,6 +1264,12 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             <label className="form-field">文件類別
               <select className="text-input" value={draft.category} onChange={(event) => { const category = event.target.value as DocumentCategory; updateDraft({ category, subCategory: "" }); }}>
                 {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="form-field">子類
+              <select className="text-input" value={draft.subCategory} onChange={(event) => updateDraft({ subCategory: event.target.value })} disabled={subCategories.length === 0}>
+                <option value="">（無子類）</option>
+                {subCategories.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </label>
             <label className="form-field">擬定單位
