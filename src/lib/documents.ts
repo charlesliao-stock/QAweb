@@ -28,6 +28,7 @@
 import { collection, doc, getDoc, getDocs, query, setDoc, where } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
+import { maskName } from "./mask";
 
 export const DOCUMENTS_COLLECTION = "guidelineDocs";
 
@@ -887,6 +888,96 @@ export function newReviewCaseId(): string {
   return `grc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/* ------------------------------------------------------------------ */
+/* 清單「修審排程」／「狀態」／「備註」顯示（2026-12-05 UI 改動）     */
+/* ------------------------------------------------------------------ */
+
+/** 本地當天日期（YYYY-MM-DD；備註勾選時自動帶入）。 */
+export function todayLocalISODate(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * 修審排程推估（Excel 公式翻譯，純函式；只看修訂日期的年份）：
+ * 設 Y＝修訂日期年份；nowTime＝YEAR(TODAY())＋(MONTH(TODAY())－1)/12；
+ * D＝nowTime－Y。
+ * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → Y+3年必須修訂；
+ * D>=2+7/12 → Y+2年審閱，Y+3年須修訂；D>=1+7/12 → Y+1–Y+2年審閱；
+ * D>=7/12 → Y+1年審閱；其餘或修訂日期缺失／無效 → 空白（不報錯）。
+ * 注意：與第 4 期 reviewDueDates（修訂到期＝最近修訂日＋修訂間隔月數）
+ * 是兩套並存的推估，本欄只做顯示，不取代現行到期清單與自動派案。
+ */
+export function reviewScheduleText(
+  lastRevisionDate: string,
+  now: Date = new Date(),
+): string {
+  const base = toISODate(lastRevisionDate);
+  if (!base) return "";
+  const y = Number(base.slice(0, 4));
+  const nowTime = now.getFullYear() + now.getMonth() / 12;
+  const d = nowTime - y;
+  const currentYear = now.getFullYear();
+  if (d >= 4) return `${currentYear}年10月必須完成修訂`;
+  if (d >= 3 + 7 / 12) return `${y + 3}年必須修訂`;
+  if (d >= 2 + 7 / 12) return `${y + 2}年審閱，${y + 3}年須修訂`;
+  if (d >= 1 + 7 / 12) return `${y + 1}–${y + 2}年審閱`;
+  if (d >= 7 / 12) return `${y + 1}年審閱`;
+  return "";
+}
+
+/**
+ * 清單「狀態」顯示（純函式）：
+ * - 送審中 →「送審中：待OOO確認」，OOO＝目前待審關卡的具名指派者，
+ *   未具名指派時以關卡角色代之（姓名沿用 maskName 遮罩）；
+ * - 全部關卡核准、狀態正式、但公告日未填 →「送審完成，待公告」
+ *   （正常流程最終核准時會自動填公告日為當天，此狀態主要出現在
+ *   匯入／舊資料的正式文件）；
+ * - 其餘（草稿／廢止／正式且公告日已填）→「--」。
+ */
+export function documentReviewStatusText(item: GuidelineDoc): string {
+  if (item.status === "送審中") {
+    const index = currentApprovalStepIndex(item);
+    if (index < 0) return "送審中";
+    const step = item.approvalSteps[index];
+    // 具名指派者顯示遮罩姓名；未具名指派時顯示關卡角色（角色不是人名，不遮罩）。
+    const name = step.assigneeName?.trim();
+    return name ? `送審中：待${maskName(name)}確認` : `送審中：待${step.role}確認`;
+  }
+  if (item.status === "正式" && !item.announceDate.trim()) return "送審完成，待公告";
+  return "--";
+}
+
+/** 工讀生工作內容備註：上傳 KM／上傳網頁各一組勾選＋日期，存入文件主檔。 */
+export interface DocumentWorkNotes {
+  uploadKm: boolean;
+  uploadKmDate: string;
+  uploadWeb: boolean;
+  uploadWebDate: string;
+}
+
+export function emptyWorkNotes(): DocumentWorkNotes {
+  return { uploadKm: false, uploadKmDate: "", uploadWeb: false, uploadWebDate: "" };
+}
+
+export function normalizeWorkNotes(raw: unknown): DocumentWorkNotes {
+  const base = emptyWorkNotes();
+  if (!raw || typeof raw !== "object") return base;
+  const data = raw as Record<string, unknown>;
+  return {
+    uploadKm: data.uploadKm === true,
+    uploadKmDate: toISODate(typeof data.uploadKmDate === "string" ? data.uploadKmDate : ""),
+    uploadWeb: data.uploadWeb === true,
+    uploadWebDate: toISODate(typeof data.uploadWebDate === "string" ? data.uploadWebDate : ""),
+  };
+}
+
+/** 備註唯讀摘要（內頁顯示用）：例「上傳KM：2026-12-05；上傳網頁：未上傳」。 */
+export function formatWorkNotes(notes: DocumentWorkNotes): string {
+  const km = notes.uploadKm ? `上傳KM：${notes.uploadKmDate || "已勾選（未填日期）"}` : "上傳KM：未上傳";
+  const web = notes.uploadWeb ? `上傳網頁：${notes.uploadWebDate || "已勾選（未填日期）"}` : "上傳網頁：未上傳";
+  return `${km}；${web}`;
+}
+
 /** 建審閱案（純函式）：派給文件負責人；已逾期者狀態直接記「逾期」。 */
 export function buildReviewCase(
   doc: GuidelineDoc,
@@ -1628,6 +1719,8 @@ export interface GuidelineDoc {
   revisionOfVersion: string;
   /** 第 3 期修訂：送審時比對舊版快照產生的新舊 diff 摘要行（審查人看得到才准生效）。 */
   revisionDiff: string[];
+  /** 工讀生工作內容備註（2026-12-05）：上傳 KM／上傳網頁勾選＋日期，存入文件主檔。 */
+  workNotes: DocumentWorkNotes;
   /** 審核軌跡（申請／審閱／核准／退回／生效，隨主檔存，另寫 auditLogs）。 */
   history: DocumentHistoryEntry[];
   createdAt: string;
@@ -1670,6 +1763,7 @@ export function emptyGuidelineDoc(): Omit<GuidelineDoc, "id" | "createdAt" | "up
     returnCount: 0,
     revisionOfVersion: "",
     revisionDiff: [],
+    workNotes: emptyWorkNotes(),
     history: [],
   };
 }
@@ -1781,6 +1875,7 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
     revisionOfVersion: asString(data.revisionOfVersion),
     revisionDiff: asStringArray(data.revisionDiff),
+    workNotes: normalizeWorkNotes(data.workNotes),
     history: normalizeHistory(data.history),
     createdAt: asString(data.createdAt),
     updatedAt: asString(data.updatedAt),

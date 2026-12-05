@@ -1,5 +1,5 @@
 /**
- * 指標總覽頁（v1.88.31）：
+ * 指標管理頁（原指標總覽，v1.88.31）：
  * 一列一支指標的整合入口；點操作才進各子功能（管理／排程／審查／結果／CAPA）。
  * 清單只讀 indicators＋groups，不新增 Firestore collection；
  * 各子功能沿用現行頁面與權限／dataScope 過濾，本頁只做帶參數跳轉。
@@ -14,6 +14,7 @@ import {
   FormSelect,
   LoadingState,
   PageHeading,
+  RowActionMenu,
 } from "../components/ui";
 import { loadRefCollection } from "../lib/refLoad";
 import { getFirebaseDb } from "../lib/firebase";
@@ -51,6 +52,20 @@ const ACTION_LABELS: Record<OverviewAction, string> = {
   capa: "CAPA",
 };
 
+/**
+ * 狀態篩選選項：與指標管理表單「狀態」下拉（IndicatorsPage STATUSES）一致——
+ * 草稿／送審／核准／退回／啟用／停用。表單上「啟用」依啟用條件 disable 的
+ * 規則不套用於篩選器（篩選只是看，不需具備啟用條件）。
+ */
+const INDICATOR_STATUS_OPTIONS = [
+  "草稿",
+  "送審",
+  "核准",
+  "退回",
+  "啟用",
+  "停用",
+] as const;
+
 export function IndicatorOverviewPage({
   onAction,
   onOpenAction,
@@ -59,7 +74,7 @@ export function IndicatorOverviewPage({
 }: {
   onAction: (message: string) => void;
   onOpenAction: (action: OverviewAction, row: OverviewRow, year: number) => void;
-  /** 總覽頁首新增指標／批次新增（指標管理無側邊欄入口後的新增進入點）。 */
+  /** 指標管理頁首新增指標／批次新增（指標編輯頁無側邊欄入口後的新增進入點）。 */
   onCreateIndicator?: () => void;
   onBatchCreateIndicator?: () => void;
 }) {
@@ -72,6 +87,7 @@ export function IndicatorOverviewPage({
   /** 年別：與排程頁一致，鎖定系統管理「統計週期」設定（不可手動切換）。 */
   const [statsCycle, setStatsCycle] = useState<"year" | "academic">("year");
   const [groupFilter, setGroupFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
 
@@ -153,8 +169,8 @@ export function IndicatorOverviewPage({
   }, []);
 
   const filtered = useMemo(
-    () => filterOverviewRows(rows, { groupId: groupFilter, keyword }),
-    [rows, groupFilter, keyword],
+    () => filterOverviewRows(rows, { groupId: groupFilter, keyword, status: statusFilter }),
+    [rows, groupFilter, keyword, statusFilter],
   );
 
   // 頁首統計（隨篩選變動）：全部／啟用中／已停用支數。
@@ -187,27 +203,20 @@ export function IndicatorOverviewPage({
       "—"
     );
 
-  // 五顆操作按鈕：桌機表格與手機卡片共用同一組（目的地與權限邏輯不變，
-  // 只差外觀 class；手機版由 CSS 的 .action-* 淡彩色區分）。
+  // 五項操作收進「操作」下拉選單（2026-12-05，不再五顆平鋪）：
+  // 桌機表格與手機卡片共用同一組（目的地與權限邏輯不變）。
   const renderActions = (row: OverviewRow) => (
-    <div className="indicator-overview-actions">
-      {ACTIONS.map((action) => {
+    <RowActionMenu
+      items={ACTIONS.map((action) => {
         const allowed = canShowOverviewAction(can, action);
-        return (
-          <button
-            key={action}
-            type="button"
-            className={`button indicator-overview-action action-${action}`}
-            data-action={action}
-            disabled={!allowed}
-            title={allowed ? "" : "無此頁面權限，請聯絡系統管理員"}
-            onClick={() => onOpenAction(action, row, year)}
-          >
-            {ACTION_LABELS[action]}
-          </button>
-        );
+        return {
+          label: ACTION_LABELS[action],
+          disabled: !allowed,
+          title: allowed ? "" : "無此頁面權限，請聯絡系統管理員",
+          onSelect: () => onOpenAction(action, row, year),
+        };
       })}
-    </div>
+    />
   );
 
   return (
@@ -215,12 +224,13 @@ export function IndicatorOverviewPage({
       <PageHeading page="overview" />
       <FilterPanel
         actions={
-          (groupFilter || keyword) && (
+          (groupFilter || statusFilter || keyword) && (
             <button
               type="button"
               className="button button-outline"
               onClick={() => {
                 setGroupFilter("");
+                setStatusFilter("");
                 setKeyword("");
                 setKeywordDraft("");
               }}
@@ -259,6 +269,18 @@ export function IndicatorOverviewPage({
           {groups.map((g) => (
             <option key={g.id} value={g.id}>
               {g.name}
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
+          label="狀態"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="">全部</option>
+          {INDICATOR_STATUS_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}
             </option>
           ))}
         </FormSelect>
@@ -328,7 +350,7 @@ export function IndicatorOverviewPage({
       ) : filtered.length === 0 ? (
         <EmptyState
           title="沒有符合篩選條件的指標"
-          description="請調整組別或關鍵字，或清除篩選。"
+          description="請調整組別、狀態或關鍵字，或清除篩選。"
         />
       ) : (
         <>

@@ -23,7 +23,7 @@ export function SchedulePage(props: SchedulePageProps) {
   const ctx = useScheduleCtx(props);
   const { view, canEdit, groupMap, rows, myUnitCode, assignments, units, reviewersByGroup, scheduleRestrictedUnits, unitNameOf, actor, schedules, onAction, usersMap, indicatorOf, backToList, reviewerRoleIds, inactiveIds, scheduleScopeUnits, user } = ctx;
 
-  // 指標總覽帶入：預選該指標與年份，並觸發一次載入（等同於手動搜尋該指標），
+  // 指標管理帶入：預選該指標與年份，並觸發一次載入（等同於手動搜尋該指標），
   // 只設篩選、留在清單頁，不直接跳進排程編輯器；編輯仍由使用者在清單上點選，
   // 權限與範圍邏輯不動。
   // 根因（v1.88.31 起即失效）：舊寫法等 ctx.queried 才套用，但排程頁掛載時

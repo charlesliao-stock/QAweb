@@ -522,7 +522,7 @@ export function ScheduleDetailPage({
             <p className="settings-note">此排程尚無任務。</p>
           ) : (
             <>
-              <FilterPanel title="追蹤篩選">
+              <FilterPanel>
                 <div className="form-field">
                   <label className="field-label" htmlFor="track-from-month">審查區間(起)</label>
                   <input

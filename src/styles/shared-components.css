@@ -289,7 +289,6 @@
   padding: 16px 22px 18px;
   margin-bottom: 14px;
 }
-.filter-panel-head,
 .list-panel-head {
   display: flex;
   align-items: center;
@@ -297,14 +296,18 @@
   gap: 12px;
   flex-wrap: wrap;
 }
-.filter-panel-head h2,
 .list-panel-head h2 {
   margin: 0;
   font-size: var(--font-subtitle);
   color: var(--ink);
 }
-.filter-panel-head {
-  margin-bottom: 12px;
+/* 篩選區塊 actions（清除篩選等）slim 列：不佔標題高度，靠右呈現。 */
+.filter-panel-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 .filter-panel-body {
   display: flex;
@@ -643,75 +646,72 @@ th[aria-sort="descending"] .th-sort .lucide {
   color: #89979a;
 }
 
-/* 指標總覽：操作列五顆按鈕，小螢幕換行不溢出（沿用既有 .button 樣式，只補排版）。 */
-.indicator-overview-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/* 列表「操作」下拉選單（2026-12-05）：fixed 定位，不受表格捲動容器裁切。 */
+.row-action-menu-wrap {
+  display: inline-block;
 }
-.indicator-overview-actions .button {
-  padding: 4px 10px;
-  font-size: 13px;
+.row-action-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+.row-action-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card, 10px);
+  box-shadow: 0 8px 24px rgba(30, 54, 60, 0.16);
+}
+.row-action-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 8px 12px;
+  font-size: var(--font-body);
+  color: var(--ink);
+  border-radius: 6px;
+  cursor: pointer;
   white-space: nowrap;
 }
-@media (max-width: 760px) {
-  .indicator-overview-actions .button {
-    flex: 1 1 auto;
-  }
+.row-action-menu-item:hover:not(:disabled) {
+  background: var(--nav-hover);
 }
-/* 五顆淡彩按鈕：淺底＋深色文字，彼此可區分；桌機與手機共用同一組配色。 */
-.indicator-overview-action.action-manage {
-  color: #4a6fa5;
-  background: #e8eef7;
-  border-color: color-mix(in srgb, #4a6fa5 35%, transparent);
+.row-action-menu-item:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
 }
-.indicator-overview-action.action-schedule {
-  color: #2e7d6f;
-  background: #e6f2ef;
-  border-color: color-mix(in srgb, #2e7d6f 35%, transparent);
+
+/* 文件管理備註格：上傳 KM／上傳網頁各一列（勾選＋日期）。 */
+.doc-work-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 190px;
 }
-.indicator-overview-action.action-audit {
-  color: #b28a40;
-  background: #fbf5e9;
-  border-color: color-mix(in srgb, #b28a40 35%, transparent);
+.doc-work-note-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
-.indicator-overview-action.action-results {
-  color: #7b5ea7;
-  background: #f1edf7;
-  border-color: color-mix(in srgb, #7b5ea7 35%, transparent);
-}
-.indicator-overview-action.action-capa {
-  color: #b3372f;
-  background: #fbefec;
-  border-color: color-mix(in srgb, #b3372f 35%, transparent);
-}
-.indicator-overview-action.action-manage:hover:not(:disabled) {
-  background: #dbe7f4;
-}
-.indicator-overview-action.action-schedule:hover:not(:disabled) {
-  background: #d8ebe6;
-}
-.indicator-overview-action.action-audit:hover:not(:disabled) {
-  background: #f7ecd4;
-}
-.indicator-overview-action.action-results:hover:not(:disabled) {
-  background: #e7def2;
-}
-.indicator-overview-action.action-capa:hover:not(:disabled) {
-  background: #f8ded9;
-}
-/* 停用態維持灰化（不帶彩色，避免誤導可點）。 */
-.indicator-overview-actions .button:disabled {
-  color: #89979a;
-  background: #f0f3f4;
-  border-color: #e1e8e9;
-  opacity: 1;
-  transform: none;
+.doc-work-note-row .text-input {
+  width: 132px;
+  padding: 4px 6px;
+  font-size: var(--font-small);
 }
 
 /* 指標總覽手機版卡片（寬度 <768px 才顯示，桌機維持表格）。
    一張卡片三行、各一行不換行：第 1 行指標名稱、第 2 行基本資料（四項同行，
-   過長省略）、第 3 行五顆淡彩操作按鈕（同行等分）。
+   過長省略）、第 3 行操作按鈕（下拉選單，點選展開五項操作）。
    淡彩色沿用系統現有色票（雷達圖／狀態燈號色），淺底＋深色文字。 */
 .indicator-overview-cards {
   display: none;
@@ -780,18 +780,6 @@ th[aria-sort="descending"] .th-sort .lucide {
   .indicator-overview-card-meta > div:nth-child(4) {
     flex-shrink: 0;
   }
-  /* 第 3 行操作按鈕：五顆同一行不換行；等分寬度、縮小內距與字體。 */
-  .indicator-overview-card .indicator-overview-actions {
-    flex-wrap: nowrap;
-    gap: 6px;
-  }
-  .indicator-overview-card .indicator-overview-actions .button {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 40px;
-    padding: 8px 2px;
-    font-size: 13px;
-    font-weight: 700;
-  }
+  /* 第 3 行操作按鈕：單顆「操作」下拉按鈕（2026-12-05，五項收進選單）。 */
   /* 淡彩按鈕配色已移至全域（桌機與手機共用），此處只留手機版尺寸。 */
 }

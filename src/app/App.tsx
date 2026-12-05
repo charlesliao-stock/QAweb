@@ -113,12 +113,12 @@ const NAV_GROUPS = [
   {
     label: "品質管理",
     items: [
-      // 指標總覽：五項功能的整合入口，放在品質管理首位；
-      // 指標管理已整合進總覽（每列「管理」直達編輯頁、頁首可新增），
-      // 側邊欄不再單列「指標管理」入口，頁面本身保留供總覽深連。
-      { id: "overview", label: "指標總覽", kind: "overview" as BottomNavIconKind },
-      // 第 1 期文件管理：文件是基礎，指標依文件制定，審查用指標，故列於總覽之後。
+      // 文件管理：文件是基礎，指標依文件制定，審查用指標，故列於指標管理之前。
       { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
+      // 指標管理（原指標總覽）：五項功能的整合入口；
+      // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
+      // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
+      { id: "overview", label: "指標管理", kind: "overview" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
       { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
@@ -721,7 +721,7 @@ function Shell() {
     memberPageId && page === memberPageId ? "groups" : page;
   const [capaLaunch, setCapaLaunch] = useState<CapaLaunchContext | null>(null);
   const clearCapaLaunch = useCallback(() => setCapaLaunch(null), []);
-  // 指標總覽帶入的各頁 initial 參數（切頁時帶入，離開該頁即清除；
+  // 指標管理帶入的各頁 initial 參數（切頁時帶入，離開該頁即清除；
   // 直接由導覽進各頁時為 null，各頁行為與現行完全相同）。
   const [indicatorEdit, setIndicatorEdit] = useState<{ id: string; nonce: number } | null>(null);
   // 從總覽新增指標／批次新增：掛載時直接進建立表單／批次彈窗（指標管理
@@ -741,7 +741,7 @@ function Shell() {
     setResultsLaunch(null);
     setCapaFilterLaunch(null);
   }, []);
-  // 一般導覽切頁：先清掉總覽帶入參數，避免下次直接進頁時殘留上次的指標。
+  // 一般導覽切頁：先清掉指標管理帶入參數，避免下次直接進頁時殘留上次的指標。
   const goPage = useCallback((target: PageId) => {
     clearLaunches();
     setPage(target);
@@ -751,13 +751,13 @@ function Shell() {
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
   const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
-  // 從總覽進指標編輯頁的返回：清掉帶入參數、回到指標總覽
+  // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
     clearLaunches();
     setPage("overview");
   }, [clearLaunches]);
-  // 指標總覽五個操作：帶參數切頁（key 換 nonce 強制重新掛載，initial 才會重新生效）。
+  // 指標管理五個操作：帶參數切頁（key 換 nonce 強制重新掛載，initial 才會重新生效）。
   const openOverviewAction = useCallback((action: OverviewAction, row: OverviewRow, year: number) => {
     const nonce = Date.now();
     if (action === "manage") {
@@ -863,7 +863,7 @@ function Shell() {
   }, []);
   const canViewPage = useCallback(
     (target: PageId) => {
-      // 指標總覽無獨立權限鍵：五項功能任一有權限即可見入口；
+      // 指標管理無獨立權限鍵：五項功能任一有權限即可見入口；
       // 列內各操作按鈕再依各自 page 權限顯示／停用。
       if (target === "overview") {
         return (
@@ -1121,7 +1121,7 @@ function Shell() {
       <nav className="mobile-bottom-nav" aria-label="手機主要導覽">
         {[
           { id: "dashboard", label: "首頁", kind: "dashboard" as BottomNavIconKind },
-          { id: "overview", label: "總覽", kind: "overview" as BottomNavIconKind },
+          { id: "overview", label: "管理", kind: "overview" as BottomNavIconKind },
           { id: "audit", label: "審查", kind: "audit" as BottomNavIconKind },
           { id: "results", label: "分析", kind: "results" as BottomNavIconKind },
         ].filter((item) => canViewPage(item.id as PageId)).map((item) => {
@@ -1154,7 +1154,7 @@ function Shell() {
             />
             <div className="mobile-bottom-nav-more" role="menu">
               {[
-                // 「指標管理」已整合進指標總覽，更多選單不再單列入口；
+                // 「指標管理」已整合進指標管理，更多選單不再單列入口；
                 // 指標頁本身仍可由總覽深連進入（見 MORE_PAGE_IDS 註解）。
                 { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },

@@ -45,7 +45,7 @@ function makeCase(context: LaunchContext, staffId: string, staffName: string, un
 
 export function CapaPage({ onAction, launchContext, onLaunchConsumed, managementOnly = false, initialIndicatorId }: { onAction: (message: string) => void; launchContext?: LaunchContext | null; onLaunchConsumed?: () => void; managementOnly?: boolean;
   /**
-   * 指標總覽帶入：只列該指標的案件（仍先經 dataScope 範圍過濾，
+   * 指標管理帶入：只列該指標的案件（仍先經 dataScope 範圍過濾，
    * 再按指標篩選；不自動開立案件）。無此參數時列出全部可見案件。
    */
   initialIndicatorId?: string }) {
@@ -82,7 +82,7 @@ export function CapaPage({ onAction, launchContext, onLaunchConsumed, management
     return cases.filter((item) => visible.has(item.unitCode));
   }, [cases, dataScope]);
   const [selectedId, setSelectedId] = useState(""); const [keywordDraft, setKeywordDraft] = useState(""); const [keyword, setKeyword] = useState(""); const [progressFilter, setProgressFilter] = useState(""); const [sourceFilter, setSourceFilter] = useState("");
-  // 指標總覽帶入：按指標篩選案件（掛載時帶入一次，可由使用者清除）。
+  // 指標管理帶入：按指標篩選案件（掛載時帶入一次，可由使用者清除）。
   const [indicatorFilter, setIndicatorFilter] = useState("");
   useEffect(() => { if (initialIndicatorId) setIndicatorFilter(initialIndicatorId); }, [initialIndicatorId]);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);

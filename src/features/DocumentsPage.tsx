@@ -29,12 +29,19 @@ import {
   ListPanel,
   Modal,
   PageHeading,
+  RowActionMenu,
   SortableTh,
   useTableSort,
 } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import { loadRefCollection } from "../lib/refLoad";
+import { getCachedRef, SYSTEM_CONFIG_KEY } from "../lib/refCache";
+import { getDocCacheFirst } from "../lib/cacheFirst";
+import { doc } from "../lib/db";
+import { getFirebaseDb } from "../lib/firebase";
+import { yearOptionLabel } from "../lib/scheduling";
+import { overviewYearOptions } from "../lib/indicatorOverview";
 import { downloadTemplate, readWorkbookFile } from "../lib/sheetFile";
 import { extractDocxText } from "../lib/docxFile";
 import { maskName } from "../lib/mask";
@@ -60,9 +67,11 @@ import {
   decideApprovalStep,
   diffGuidelineDoc,
   documentImportTemplateRows,
+  documentReviewStatusText,
   dueReviewDocs,
   emptyGuidelineDoc,
   filterGuidelineDocs,
+  formatWorkNotes,
   importGuidelineDocs,
   isFormalDocument,
   loadApprovalSettings,
@@ -80,6 +89,7 @@ import {
   refreshReviewCaseStatus,
   resolveApprovalTemplateSteps,
   reviewDueDates,
+  reviewScheduleText,
   saveApprovalSettings,
   saveGuidelineDoc,
   saveGuidelineDocVersionSnapshot,
@@ -88,6 +98,7 @@ import {
   startRevision,
   submitForReview,
   templateKeyFor,
+  todayLocalISODate,
   validateTemplateSteps,
   type ApprovalActor,
   type DocumentApprovalSettings,
@@ -95,18 +106,80 @@ import {
   type DocumentCategory,
   type DocumentReceipt,
   type DocumentReviewCase,
-  type DocumentStatus,
+  type DocumentWorkNotes,
   type GuidelineDoc,
 } from "../lib/documents";
 
-type SortKey = "code" | "name" | "category" | "owner" | "version" | "status" | "nextReviewDate" | "updatedAt";
+type SortKey = "code" | "name" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
-const STATUS_PILL: Record<DocumentStatus, string> = {
-  草稿: "muted",
-  送審中: "blue",
-  正式: "green",
-  廢止: "muted",
-};
+/** 清單「備註」格：上傳 KM／上傳網頁各一組勾選＋日期（2026-12-05）。 */
+function WorkNotesEditor({
+  item,
+  disabled,
+  onChange,
+}: {
+  item: GuidelineDoc;
+  disabled: boolean;
+  onChange: (next: DocumentWorkNotes) => void;
+}) {
+  const notes = item.workNotes;
+  const toggle = (key: "uploadKm" | "uploadWeb", checked: boolean) => {
+    const dateKey = key === "uploadKm" ? "uploadKmDate" : "uploadWebDate";
+    onChange({
+      ...notes,
+      [key]: checked,
+      // 勾選時自動帶當天日期（已有日期亦重帶當天）；取消勾選保留日期，不刪資料。
+      [dateKey]: checked ? todayLocalISODate() : notes[dateKey],
+    });
+  };
+  const setDate = (key: "uploadKmDate" | "uploadWebDate", value: string) => {
+    onChange({ ...notes, [key]: value });
+  };
+  return (
+    <div
+      className="doc-work-notes"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <span className="doc-work-note-row">
+        <input
+          id={`wn-km-${item.id}`}
+          type="checkbox"
+          checked={notes.uploadKm}
+          disabled={disabled}
+          onChange={(e) => toggle("uploadKm", e.target.checked)}
+        />
+        <label htmlFor={`wn-km-${item.id}`}>上傳KM</label>
+        <input
+          type="date"
+          className="text-input"
+          value={notes.uploadKmDate}
+          disabled={disabled || !notes.uploadKm}
+          aria-label="上傳KM日期"
+          onChange={(e) => setDate("uploadKmDate", e.target.value)}
+        />
+      </span>
+      <span className="doc-work-note-row">
+        <input
+          id={`wn-web-${item.id}`}
+          type="checkbox"
+          checked={notes.uploadWeb}
+          disabled={disabled}
+          onChange={(e) => toggle("uploadWeb", e.target.checked)}
+        />
+        <label htmlFor={`wn-web-${item.id}`}>上傳網頁</label>
+        <input
+          type="date"
+          className="text-input"
+          value={notes.uploadWebDate}
+          disabled={disabled || !notes.uploadWeb}
+          aria-label="上傳網頁日期"
+          onChange={(e) => setDate("uploadWebDate", e.target.value)}
+        />
+      </span>
+    </div>
+  );
+}
 
 export function DocumentsPage({ onAction }: { onAction: (message: string) => void }) {
   const { user } = useAuth();
@@ -127,6 +200,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [keyword, setKeyword] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  // 年份／年別：照抄指標管理（總覽）定義與選項——年份為今年往前 2 年～往後 1 年，
+  // 年別跟隨系統管理「統計週期」設定（不可手動切換）；兩者皆為年度上下文，
+  // 不隱藏文件列（文件無年度生命週期欄位可對應）。
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [statsCycle, setStatsCycle] = useState<"year" | "academic">("year");
   const [selectedId, setSelectedId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<GuidelineDoc | null>(null);
@@ -214,6 +292,27 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   }, [canEdit, actorId, actorName]);
   useEffect(() => { void reload(); }, [reload]);
 
+  // 年別跟隨系統管理「統計週期」設定（與指標管理、排程頁、結果分析頁讀同一份
+  // systemParams/config；讀不到就用預設「年度」）。
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const snap = await getCachedRef(SYSTEM_CONFIG_KEY, () =>
+          getDocCacheFirst(doc(getFirebaseDb(), "systemParams", "config")),
+        );
+        if (cancelled) return;
+        const data = snap.data() as Record<string, unknown> | undefined;
+        setStatsCycle(data?.statsCycle === "academic" ? "academic" : "year");
+      } catch {
+        if (!cancelled) setStatsCycle("year");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 審核設定（模板＋T4 佔位）：讀不到／未建過時用預設，頁面不因此報錯。
   useEffect(() => {
     let alive = true;
@@ -292,6 +391,18 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
+  // 備註異動即寫入（merge；失敗顯示錯誤，清單先樂觀更新）。
+  const saveWorkNotes = async (item: GuidelineDoc, next: DocumentWorkNotes) => {
+    if (!canEdit) return;
+    const value: GuidelineDoc = { ...item, workNotes: next };
+    setDocs((current) => current.map((row) => (row.id === item.id ? value : row)));
+    try {
+      await saveGuidelineDoc(value, { id: actorId, name: actorName }, "更新工讀生備註", `${item.code}｜${formatWorkNotes(next)}`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "備註儲存失敗，請確認文件管理權限與資料庫連線。"));
+    }
+  };
+
   const submitDoc = async () => {
     if (!selected || !canEdit) return;
     // 第 3 期：修訂案送審附舊版快照全文與新舊 diff（審查人看得到 diff 才准生效）。
@@ -348,9 +459,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   };
 
   /** 第 3 期：正式文件發起修訂（回草稿，舊版版號記在 revisionOfVersion，核准後自動升小版）。 */
-  const startRevisionFlow = async () => {
-    if (!selected || !canEdit) return;
-    const result = startRevision(selected, { id: actorId, name: actorName });
+  const startRevisionFlow = async (item: GuidelineDoc) => {
+    if (!canEdit) return;
+    const result = startRevision(item, { id: actorId, name: actorName });
     if (!result.ok || !result.doc) { setError(result.reason); return; }
     setSaving(true);
     setError("");
@@ -540,11 +651,12 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const { sortedRows, sort, toggleSort } = useTableSort<GuidelineDoc, SortKey>(filtered, {
     code: (row) => row.code,
     name: (row) => row.name,
-    category: (row) => row.category,
-    owner: (row) => row.ownerName || row.ownerUnit,
-    version: (row) => row.version,
+    ownerUnit: (row) => row.ownerUnit,
+    ownerName: (row) => row.ownerName,
+    announceDate: (row) => row.announceDate,
+    lastRevisionDate: (row) => row.lastRevisionDate,
+    lastReviewDate: (row) => row.lastReviewDate,
     status: (row) => row.status,
-    nextReviewDate: (row) => row.nextReviewDate,
     updatedAt: (row) => row.updatedAt,
   }, { key: "updatedAt", direction: "desc" });
   const SortTh = ({ label, k }: { label: string; k: SortKey }) => (
@@ -559,13 +671,17 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     setDraft({ ...emptyGuidelineDoc(), id: newGuidelineDocId(), ownerId: actorId, ownerName: actorName, ownerUnit: user?.unitName ?? user?.unitCode ?? "", createdAt: "", updatedAt: "", createdBy: actorId, updatedBy: actorId });
     setFormOpen(true);
   };
-  const openEdit = () => {
-    if (!selected || !canEdit) return;
-    if (selected.status === "送審中") { setError("送審中不可編輯；退回修改後回到草稿再編輯。"); return; }
+  const openEditFor = (item: GuidelineDoc) => {
+    if (!canEdit) return;
+    if (item.status === "送審中") { setError("送審中不可編輯；退回修改後回到草稿再編輯。"); return; }
     // 第 3 期：正式文件不可直接編輯（否則繞過修訂送審、舊版快照也對不上），須先按「發起修訂」。
-    if (selected.status === "正式") { setError("正式文件請先按「發起修訂」，修訂須重新送審、核准後才生效（版次自動升小版）。"); return; }
-    setDraft(structuredClone(selected));
+    if (item.status === "正式") { setError("正式文件請先按「發起修訂」，修訂須重新送審、核准後才生效（版次自動升小版）。"); return; }
+    setDraft(structuredClone(item));
     setFormOpen(true);
+  };
+  const openEdit = () => {
+    if (!selected) return;
+    openEditFor(selected);
   };
   const updateDraft = (patch: Partial<GuidelineDoc>) =>
     setDraft((current) => (current ? { ...current, ...patch } : current));
@@ -696,6 +812,22 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setStatusFilter(""); }}>清除篩選</button>
             )}
           >
+            <FormSelect label="年份" value={year} onChange={(event) => setYear(Number(event.target.value))}>
+              {overviewYearOptions().map((y) => (
+                <option key={y} value={y}>
+                  {yearOptionLabel(y)}
+                </option>
+              ))}
+            </FormSelect>
+            <FormSelect
+              label="年別"
+              value={statsCycle}
+              disabled
+              title="年別跟隨系統管理「統計週期」設定"
+            >
+              <option value="year">年度</option>
+              <option value="academic">學年度</option>
+            </FormSelect>
             <FormSelect label="文件類別" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
               <option value="">全部類別</option>
               {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
@@ -869,27 +1001,58 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <table className="data-table">
                 <thead><tr>
                   <SortTh label="編號" k="code" />
-                  <SortTh label="主題／名稱" k="name" />
-                  <SortTh label="類別" k="category" />
-                  <SortTh label="負責人／擬定單位" k="owner" />
-                  <SortTh label="版次" k="version" />
+                  <SortTh label="名稱" k="name" />
+                  <SortTh label="負責單位" k="ownerUnit" />
+                  <SortTh label="負責人" k="ownerName" />
+                  <SortTh label="制定日期" k="announceDate" />
+                  <SortTh label="修訂日期" k="lastRevisionDate" />
+                  <SortTh label="審閱日期" k="lastReviewDate" />
+                  <th>修審排程</th>
                   <SortTh label="狀態" k="status" />
-                  <th>審查 checklist</th>
-                  <SortTh label="下次審閱日" k="nextReviewDate" />
-                  <SortTh label="更新時間" k="updatedAt" />
+                  <th>備註</th>
+                  <th>操作</th>
                 </tr></thead>
                 <tbody>
                   {sortedRows.map((item) => (
                     <tr key={item.id} tabIndex={0} onClick={() => setSelectedId(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(item.id); } }}>
                       <td><b>{item.code || "—"}</b></td>
                       <td>{item.name || "—"}</td>
-                      <td>{item.category}{item.subCategory ? <small className="capa-cell-sub">{item.subCategory}</small> : null}</td>
-                      <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}{item.ownerUnit ? <small className="capa-cell-sub">{item.ownerUnit}</small> : null}</td>
-                      <td>{item.version}</td>
-                      <td><span className={`capa-pill ${STATUS_PILL[item.status]}`}>{item.status}</span></td>
-                      <td>{(() => { const p = approvalChecklistProgress(item); return item.approvalSteps.length === 0 ? "尚未送審" : `${p.approved}／${p.total} 關${p.announced ? " · 公告日已填" : " · 公告日未填"}`; })()}</td>
-                      <td>{item.nextReviewDate || "—"}</td>
-                      <td>{item.updatedAt ? item.updatedAt.slice(0, 10) : "—"}</td>
+                      <td>{item.ownerUnit || "—"}</td>
+                      <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}</td>
+                      <td>{item.announceDate || "—"}</td>
+                      <td>{item.lastRevisionDate || "—"}</td>
+                      <td>{item.lastReviewDate || "—"}</td>
+                      <td>{reviewScheduleText(item.lastRevisionDate) || "—"}</td>
+                      <td>{documentReviewStatusText(item)}</td>
+                      <td>
+                        <WorkNotesEditor item={item} disabled={!canEdit} onChange={(next) => void saveWorkNotes(item, next)} />
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        {canEdit ? (
+                          <RowActionMenu
+                            items={[
+                              {
+                                label: "編輯",
+                                disabled: item.status === "送審中" || item.status === "正式",
+                                title: item.status === "送審中" ? "送審中不可編輯；退回修改後回到草稿再編輯。" : item.status === "正式" ? "正式文件請先按「發起修訂」。" : "",
+                                onSelect: () => openEditFor(item),
+                              },
+                              {
+                                label: "修訂",
+                                disabled: item.status !== "正式",
+                                title: item.status !== "正式" ? "只有正式文件可以發起修訂。" : "",
+                                onSelect: () => void startRevisionFlow(item),
+                              },
+                              {
+                                label: "廢止",
+                                disabled: item.status === "送審中" || item.status === "廢止",
+                                title: item.status === "送審中" ? "送審中不可廢止；退回修改後回到草稿再處理。" : item.status === "廢止" ? "此文件已廢止。" : "",
+                                onSelect: () => { setSelectedId(item.id); setAbolishOpen(true); setAbolishReason(""); },
+                              },
+                            ]}
+                          />
+                        ) : "—"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -913,6 +1076,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             <span><b>最近修訂日</b>{selected.lastRevisionDate || "—"}</span>
             <span><b>最近審閱日</b>{selected.lastReviewDate || "—"}</span>
             <span><b>下次審閱日</b>{selected.nextReviewDate || "—"}</span>
+            <span><b>工讀生備註</b>{formatWorkNotes(selected.workNotes)}</span>
             <span><b>適用範圍</b>{selected.scope}{selected.scope === "指定單位" && selected.scopeUnitCodes.length > 0 ? `（${selected.scopeUnitCodes.join("、")}）` : ""}</span>
             <span><b>關聯指標</b>{selected.relatedIndicatorIds.length > 0 ? `${selected.relatedIndicatorIds.length} 支` : "無（接指標模組後系統自動產生）"}</span>
           </div>
@@ -1054,7 +1218,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           {canEdit && selected.status !== "廢止" && selected.status !== "送審中" && (
             <div className="capa-action-bar">
               {selected.status === "正式" ? (
-                <button className="button button-primary" onClick={() => void startRevisionFlow()} disabled={saving}>發起修訂</button>
+                <button className="button button-primary" onClick={() => void startRevisionFlow(selected)} disabled={saving}>發起修訂</button>
               ) : (
                 <button className="button button-secondary" onClick={openEdit}>編輯</button>
               )}

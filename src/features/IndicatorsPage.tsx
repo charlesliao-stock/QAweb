@@ -1071,19 +1071,19 @@ export function IndicatorsPage({
 }: {
   onAction: (message: string) => void;
   /**
-   * 指標總覽帶入：掛載時直接開啟該指標的編輯頁
+   * 指標管理帶入：掛載時直接開啟該指標的編輯頁
    * （基本資料／10 Steps／審核表三頁籤）。無此參數時停在清單頁。
    */
   initialEditId?: string;
   /**
-   * 指標總覽頁首「新增指標」帶入：掛載時直接進建立表單。
+   * 指標管理頁首「新增指標」帶入：掛載時直接進建立表單。
    * 「批次新增」帶入：掛載時停在清單頁並開啟批次彈窗。
-   * 兩者皆由總覽進來，返回／取消／儲存成功後回到指標總覽。
+   * 兩者皆由指標管理進來，返回／取消／儲存成功後回到指標管理。
    */
   initialCreate?: boolean;
   initialBatch?: boolean;
   /**
-   * 從指標總覽進來：編輯頁的返回／取消／儲存成功後回到指標總覽，
+   * 從指標管理進來：編輯頁的返回／取消／儲存成功後回到指標管理，
    * 而不是指標管理清單。直接由導覽進來時不帶，行為與現行相同。
    */
   fromOverview?: boolean;
@@ -1432,7 +1432,7 @@ export function IndicatorsPage({
   }
 
   /**
-   * 離開編輯頁：從總覽進來回總覽，否則回清單（現行行為）。
+   * 離開編輯頁：從指標管理進來回總覽，否則回清單（現行行為）。
    * 儲存成功、取消、頁頂返回鈕共用。
    */
   const exitEdit = useCallback(() => {
@@ -1440,7 +1440,7 @@ export function IndicatorsPage({
     else setView({ kind: "list" });
   }, [fromOverview, onBackToOverview]);
 
-  // 指標總覽帶入：掛載時直接開啟該指標的編輯頁（只跑一次）。
+  // 指標管理帶入：掛載時直接開啟該指標的編輯頁（只跑一次）。
   // view 已在 useState 以編輯起始，此處只負責載入資料；讀不到時
   // （指標不存在／讀取失敗）回到總覽，不留在清單頁。
   const initialEditRef = useRef(initialEditId ?? "");
@@ -2028,7 +2028,7 @@ export function IndicatorsPage({
         }
       }
       setWasEnableEligible(nowEligible);
-      // 從總覽進來：存檔後回總覽，不回清單；否則回清單並重載（現行行為）。
+      // 從指標管理進來：存檔後回總覽，不回清單；否則回清單並重載（現行行為）。
       if (fromOverview && onBackToOverview) {
         onBackToOverview();
       } else {
@@ -2181,7 +2181,7 @@ export function IndicatorsPage({
               onClick={exitEdit}
             >
               <X size={15} />
-              {fromOverview ? "返回指標總覽" : "返回清單"}
+              {fromOverview ? "返回指標管理" : "返回清單"}
             </button>
           ) : fromOverview ? (
             // 從總覽批次新增進清單頁：側邊欄無指標管理入口，補返回總覽鈕。
@@ -2190,7 +2190,7 @@ export function IndicatorsPage({
               onClick={exitEdit}
             >
               <X size={15} />
-              返回指標總覽
+              返回指標管理
             </button>
           ) : undefined
         }

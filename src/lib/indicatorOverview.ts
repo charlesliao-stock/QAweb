@@ -1,5 +1,5 @@
 /**
- * 指標總覽（Indicator Overview）純函式——不碰 Firestore、不碰 React。
+ * 指標管理（Indicator Overview）純函式——不碰 Firestore、不碰 React。
  *
  * 取捨（2026-11-20 定案）：年份篩選只作為排程／審查／結果的年度上下文，
  * 不用來隱藏指標列——指標本身沒有年度生命週期（只有啟用／審核中／草稿
@@ -48,16 +48,17 @@ export function canShowOverviewAction(
 }
 
 /**
- * 總覽清單篩選：組別＋指標名稱／編號關鍵字。
- * 年份刻意不在此過濾（見檔頭取捨說明）。
+ * 總覽清單篩選：組別＋狀態＋指標名稱／編號關鍵字。
+ * 年份刻意不在此過濾（見檔頭取捨說明）；狀態為空字串＝全部。
  */
 export function filterOverviewRows(
   rows: OverviewRow[],
-  opts: { groupId: string; keyword: string },
+  opts: { groupId: string; keyword: string; status?: string },
 ): OverviewRow[] {
   const kw = opts.keyword.trim().toLowerCase();
   return rows.filter((row) => {
     if (opts.groupId && row.groupId !== opts.groupId) return false;
+    if (opts.status && row.status !== opts.status) return false;
     if (!kw) return true;
     return (
       row.code.toLowerCase().includes(kw) ||

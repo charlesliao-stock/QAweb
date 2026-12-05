@@ -42,7 +42,7 @@ export function ResultsPage(props: ResultsPageProps) {
   const ctx = useResultsCtx(props);
   const { can, isAdmin, allMonths, indOf, indUnit, tab, section, setSection, applied, perIndMode, rawHint, summaryPlan, summaryPlans, staleSummaryLabels, breakdownStaleLabels, legacySummaryLabels, unconfirmed, loading, fetchedAt, indexFallback, indexFallbackDismissed, setIndexFallbackDismissed, setRawHint, setRawFull, setCauseDrill, unitNameOf, causeDrill, scopedRecords } = ctx;
 
-  // 指標總覽帶入：預選該指標、起迄用結果分析預設
+  // 指標管理帶入：預選該指標、起迄用結果分析預設
   // （Q5 系統設定：學年度 8 月～本月，年度 1 月～本月；等 statsCycle 讀進來才定）。
   // 檢視不直接切 tab——handleQuery 會按篩選推導為單一指標分析。
   // 查詢仍走現行 handleQuery 與 dataScope 過濾（scopedRecords），不繞過權限。

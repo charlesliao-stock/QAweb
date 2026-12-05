@@ -29,7 +29,7 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "本月指標進度與需要關注的單位",
     },
     overview: {
-      title: "指標總覽",
+      title: "指標管理",
       description: "一列一支指標：管理、排程、審查、結果分析與 CAPA 的整合入口",
     },
     documents: {
@@ -363,14 +363,14 @@ export function SummaryCell({
  * 全站列表頁一律「篩選區塊 → 列表區塊」兩段式；樣式在 shared-components.css
  * 的 .filter-panel / .list-panel，隨主題 token 變化。 */
 
-/** 篩選區塊：放篩選欄位與搜尋，actions 放「清除」等按鈕。 */
+/** 篩選區塊：放篩選欄位與搜尋，actions 放「清除」等按鈕。
+ * 2026-12-05：標題列移除（全站篩選器不再顯示該標題字樣），
+ * actions 有傳時以不佔標題高度的 slim 列靠右呈現，無 actions 時不渲染。 */
 export function FilterPanel({
-  title = "篩選條件",
   children,
   actions,
   className,
 }: {
-  title?: string;
   children: ReactNode;
   actions?: ReactNode;
   className?: string;
@@ -378,18 +378,117 @@ export function FilterPanel({
   return (
     <section
       className={`panel filter-panel${className ? ` ${className}` : ""}`}
-      aria-label={title}
+      aria-label="篩選"
     >
-      <div className="filter-panel-head">
-        <h2>{title}</h2>
-        {actions && <div className="filter-panel-actions">{actions}</div>}
-      </div>
+      {actions && <div className="filter-panel-actions-row">{actions}</div>}
       <div className="filter-panel-body">{children}</div>
     </section>
   );
 }
 
-/** 篩選區塊的關鍵字欄位：左上標籤、輸入框固定 200px、[搜尋]按鈕緊接其右，與其他篩選器底部對齊。 */
+/** 列表每列的「操作」下拉選單（2026-12-05：指標管理五項操作、文件管理
+ * 編輯／修訂／廢止皆收進下拉，不再平鋪）。選單以 fixed 定位跟著按鈕走，
+ * 不受表格捲動容器裁切；點選項目／點外部／按 Esc／捲動／改尺寸即關閉。 */
+export interface RowActionMenuItem {
+  label: string;
+  disabled?: boolean;
+  title?: string;
+  onSelect: () => void;
+}
+
+export function RowActionMenu({
+  label = "操作",
+  items,
+}: {
+  label?: string;
+  items: RowActionMenuItem[];
+}) {
+  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!anchor) return;
+    const close = () => setAnchor(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [anchor]);
+
+  const toggle = () => {
+    if (anchor) {
+      setAnchor(null);
+      return;
+    }
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const menuWidth = 160;
+    const menuHeight = items.length * 36 + 8;
+    let top = rect.bottom + 4;
+    if (top + menuHeight > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - menuHeight - 4);
+    }
+    setAnchor({
+      top,
+      left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+    });
+  };
+
+  return (
+    <span className="row-action-menu-wrap">
+      <button
+        ref={buttonRef}
+        type="button"
+        className="button button-outline button-sm"
+        aria-haspopup="true"
+        aria-expanded={anchor !== null}
+        onClick={toggle}
+      >
+        {label}
+        <ChevronDown size={14} />
+      </button>
+      {anchor && (
+        <>
+          <button
+            type="button"
+            className="row-action-menu-backdrop"
+            aria-label="關閉操作選單"
+            onClick={() => setAnchor(null)}
+          />
+          <div
+            className="row-action-menu"
+            role="menu"
+            style={{ top: anchor.top, left: anchor.left }}
+          >
+            {items.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                role="menuitem"
+                className="row-action-menu-item"
+                disabled={item.disabled}
+                title={item.title ?? (item.disabled ? "" : undefined)}
+                onClick={() => {
+                  setAnchor(null);
+                  item.onSelect();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </span>
+  );
+}
 export function FilterSearchField({
   label,
   placeholder,

@@ -340,7 +340,7 @@ export function AuditPage({
 }: {
   onAction: (message: string) => void;
   /**
-   * 指標總覽帶入：預選該指標。只設篩選、不自動建立排程；
+   * 指標管理帶入：預選該指標。只設篩選、不自動建立排程；
    * 當月無排程時在清單上方顯示「本月無審查排程」（仍列出其他月份的排程，
    * 不進空白審查頁）。無此參數時與現行行為完全相同。
    */
@@ -363,7 +363,7 @@ export function AuditPage({
   // v1.46.0：篩選區依序為組別／指標／進度／關鍵字；進度預設進行中
   const [selGroup, setSelGroup] = useState("");
   const [selIndicator, setSelIndicator] = useState("");
-  // 指標總覽帶入：掛載時預選該指標（只設篩選，不自動建排程）。
+  // 指標管理帶入：掛載時預選該指標（只設篩選，不自動建排程）。
   const initialIndicatorRef = useRef(initialIndicatorId ?? "");
   useEffect(() => {
     if (initialIndicatorRef.current) {

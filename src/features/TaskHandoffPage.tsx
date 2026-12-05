@@ -337,7 +337,7 @@ export function TaskHandoffPage({ onAction }: { onAction: (message: string) => v
     <>
       <PageHeading page="handoff" />
       <SectionTitle title="任務交接" note="進頁不自動載入資料；請先搜尋未完成任務。只交接已分配未完成的部分，交接立即生效，已完成任務不會轉派。" />
-      <FilterPanel title="原審查員">
+      <FilterPanel>
           <label className="form-field"><span className="field-label">群組</span><select className="text-input" value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value); setUnitFilter(""); }}><option value="">全部可管理群組</option>{availableGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
           <label className="form-field"><span className="field-label">單位</span><select className="text-input" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)}><option value="">全部單位</option>{availableUnits.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
           <FilterSearchField label="職編搜尋" placeholder="輸入原審查員職編" value={staffSearch} onChange={setStaffSearch} onSearch={() => void runSearch()} disabled={searching || refLoading} />
