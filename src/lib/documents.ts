@@ -879,6 +879,82 @@ export function toISODate(value: string): string {
   return Number.isNaN(date.getTime()) ? "" : value.trim();
 }
 
+/**
+ * 匯入用日期解析（v1.89.26，文件匯入 Excel／Word 兩路共用）：
+ * toISODate 只認 YYYY-MM-DD，Excel 日期格（未開 cellDates 時為序號，如 46331）
+ * 與斜線／民國年等寫法全被丟成空字串（見 doc_list_import_fix_plan.md §2）。
+ * 本函式接受：YYYY-MM-DD、YYYY/M/D、YYYY.M.D、YYYY-M-D（月日 1–2 位）、
+ * YYYYMMDD、日期＋時間尾巴（2024-01-15 00:00／2024-01-15T00:00:00）、
+ * 民國年（113/01/15、113-1-15、113.01.15、113年1月15日、民國113年1月15日）、
+ * 中文年月日（2024年1月15日）、Excel 日期序號（29580–73415，＝1981-01-01～2100-12-31，
+ * 與 import.ts parseReviewDate 同範圍同換算，UTC 計避免時區推日前一天）、全形數字／標點。
+ * 其餘（空值、無效日期如 2024-02-30、超出範圍的序號）回空字串，呼叫端列警告。
+ * 注意：toISODate 本身不改——其他用途（到期日運算、工作備註等）仍走嚴格路徑，
+ * 只有匯入解析改用本函式。
+ */
+export function parseImportDate(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  const t = raw
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[／－．]/g, (c) =>
+      c === "／" ? "/" : c === "－" ? "-" : ".",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  const strict = (y: number, m: number, d: number): string => {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return "";
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (
+      date.getUTCFullYear() !== y ||
+      date.getUTCMonth() !== m - 1 ||
+      date.getUTCDate() !== d
+    )
+      return "";
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
+  // 民國年中文：民國113年1月15日／113年1月15日
+  let m = /^(?:民國)?(\d{1,3})年(\d{1,2})月(\d{1,2})日?$/.exec(t);
+  if (m) return strict(Number(m[1]) + 1911, Number(m[2]), Number(m[3]));
+  // 西元中文：2024年1月15日
+  m = /^(\d{4})年(\d{1,2})月(\d{1,2})日?$/.exec(t);
+  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
+  // 去掉時間尾巴（2024-01-15 00:00／2024-01-15T00:00:00／2024/01/15 00:00）
+  const datePart = t.split(/[ T]/)[0];
+  // 西元年月日：YYYY-MM-DD／YYYY/M/D／YYYY.M.D（月日 1–2 位）
+  m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(datePart);
+  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
+  // 民國年斜線／橫線／點：113/01/15、113-1-15、113.01.15（2–3 位年＋1911）
+  m = /^(\d{2,3})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(datePart);
+  if (m) return strict(Number(m[1]) + 1911, Number(m[2]), Number(m[3]));
+  // YYYYMMDD：20240115
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(datePart);
+  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
+  // Excel 日期序號：4–5 位數字，範圍同 parseReviewDate（29580–73415）
+  m = /^\d{4,5}$/.exec(datePart);
+  if (m) {
+    const n = Number(m[0]);
+    if (n < 29580 || n > 73415) return "";
+    const d = new Date(Date.UTC(1970, 0, 1) + (n - 25569) * 86400 * 1000);
+    return strict(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+  return "";
+}
+
+/**
+ * 寫入失敗原因白話翻譯（v1.89.26）：DataError 的 QA403 是 Supabase 觸發器擋下的
+ * 權限拒絕（通常是角色名新舊不一致，見 supabase/03-rls.sql is_ganshi()），
+ * 且依 dualStore 規則 DataError 不轉備援、該列確實未寫入；不要只貼原始
+ * `supabase apply_ops 400 …`，補一句白話讓匯入者知道找誰、看哪裡。
+ * 非 QA403 原樣回傳。
+ */
+export function describeWriteError(reason: string): string {
+  if (/QA403/.test(reason)) {
+    return `${reason}（Supabase 權限拒絕：你的角色在 Supabase 端未被認可，請管理員檢查 supabase/03-rls.sql 的角色名稱；該列未寫入）`;
+  }
+  return reason;
+}
+
 /** 日期加年（3 年修訂到期用；2 月 29 日順延至 2 月 28 日）。 */
 export function addYearsToISODate(iso: string, years: number): string {
   const base = toISODate(iso);
@@ -1506,12 +1582,22 @@ export function parseGuidelineDocImportRows(
       if (lenient) rowWarnings.push(`負責人「${ownerName}」在人員名單內查無此人，請事後確認`);
       else rowErrors.push(`負責人「${ownerName}」在人員名單內查無此人`);
     }
-    const announceDate = toISODate(cell(row, col("制定日期")));
-    if (!announceDate) rowWarnings.push("制定日期未填");
-    const lastRevisionDate = toISODate(cell(row, col("修訂日期")));
-    if (!lastRevisionDate) rowWarnings.push("修訂日期未填");
-    const lastReviewDate = toISODate(cell(row, col("審閱日期")));
-    if (!lastReviewDate) rowWarnings.push("審閱日期未填");
+    // 日期三欄走 parseImportDate（v1.89.26）：Excel 序號、斜線、民國年皆認；
+    // 有值但無法解析時警告附上原值，方便對照原始檔案（缺值時只寫「未填」）。
+    const dateWarning = (label: string, rawValue: string): string =>
+      rawValue
+        ? `${label}未填（「${rawValue}」無法解析，已留空）`
+        : `${label}未填`;
+    const announceRaw = cell(row, col("制定日期"));
+    const announceDate = parseImportDate(announceRaw);
+    if (!announceDate) rowWarnings.push(dateWarning("制定日期", announceRaw));
+    const lastRevisionRaw = cell(row, col("修訂日期"));
+    const lastRevisionDate = parseImportDate(lastRevisionRaw);
+    if (!lastRevisionDate)
+      rowWarnings.push(dateWarning("修訂日期", lastRevisionRaw));
+    const lastReviewRaw = cell(row, col("審閱日期"));
+    const lastReviewDate = parseImportDate(lastReviewRaw);
+    if (!lastReviewDate) rowWarnings.push(dateWarning("審閱日期", lastReviewRaw));
     const statusRaw = cell(row, col("狀態"));
     let status: DocumentStatus = "正式";
     if (!statusRaw) {
@@ -1543,7 +1629,7 @@ export function parseGuidelineDocImportRows(
       announceDate,
       lastRevisionDate,
       lastReviewDate,
-      nextReviewDate: toISODate(cell(row, col("下次審閱日"))),
+      nextReviewDate: parseImportDate(cell(row, col("下次審閱日"))),
       status,
       scope: cell(row, col("適用範圍")) || "全院",
       attachments: cell(row, col("附件"))
@@ -1786,7 +1872,9 @@ export async function importGuidelineDocs(
       existingCodes.add(row.code);
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
-      errors.push(`編號「${row.code}」寫入失敗（${reason}），其餘列已繼續匯入。`);
+      errors.push(
+        `編號「${row.code}」寫入失敗（${describeWriteError(reason)}），其餘列已繼續匯入。`,
+      );
     }
   }
   return { imported, errors, warnings, skipped };

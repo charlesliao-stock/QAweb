@@ -79,6 +79,7 @@ import {
   completeReviewCase,
   currentApprovalStepIndex,
   decideApprovalStep,
+  describeWriteError,
   diffGuidelineDoc,
   documentImportTemplateRows,
   documentReviewStatusText,
@@ -773,7 +774,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
             await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
           } catch (cause) {
-            results.push({ fileName: file.name, imported: 0, errors: [`編號「${row.code}」寫入失敗（${toErrorMessage(cause, "寫入失敗")}），其餘檔案已繼續匯入。`], warnings, skipped: [] });
+            results.push({ fileName: file.name, imported: 0, errors: [`編號「${row.code}」寫入失敗（${describeWriteError(toErrorMessage(cause, "寫入失敗"))}），其餘檔案已繼續匯入。`], warnings, skipped: [] });
             continue;
           }
           seen.add(row.code);

@@ -49,7 +49,10 @@ export async function readWorkbookFile(
       );
     }
     const buf = await file.arrayBuffer();
-    const wb = XLSX.read(buf, { type: "array" });
+    // v1.89.26：開 cellDates，Excel 日期格以 Date 物件回傳，normalizeSheetRows
+    // 轉為 YYYY-MM-DD；未開時日期格變序號（如 46331），文件匯入會丟棄。
+    // 序號仍由 parseImportDate 當備援（CSV／舊路徑傳入的純序號字串）。
+    const wb = XLSX.read(buf, { type: "array", cellDates: true });
     const out = new Map<string, string[][]>();
     for (const name of wb.SheetNames) {
       const ws = wb.Sheets[name];

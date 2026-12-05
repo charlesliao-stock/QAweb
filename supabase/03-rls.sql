@@ -13,6 +13,11 @@
 -- 與 firestore.rules 的差異：
 --   * users 的 get／list 在 Firestore 分開；這裡合併成一條讀取規則（幹事也能「單筆」讀人員，略寬）
 --   * 其餘規則一一對應；未列入的集合一律拒絕
+--   * 角色名新舊並認：v1.55 已把舊名「品管執行幹事」遷為新名「品管組執行幹事」
+--     （見 src/lib/orgLevels.ts OLD_ROLE_NAME），但 Supabase is_ganshi() 一度只認舊名，
+--     只持新名的帳號寫 Firestore 會過、寫 Supabase 會被 trigger 以 QA403 擋下；
+--     v1.89.26 起 is_ganshi() 兩名並認（舊名保留，以免尚未遷移的舊帳號斷掉）。
+--     本檔可重複執行：改完後在 Supabase SQL Editor 重跑本檔即生效，無需另立遷移檔。
 
 create schema if not exists app;
 
@@ -36,7 +41,7 @@ create or replace function app.is_admin() returns boolean
 language sql stable as $$ select app.has_role('系統管理員') $$;
 
 create or replace function app.is_ganshi() returns boolean
-language sql stable as $$ select app.has_role('品管執行幹事') or app.is_admin() $$;
+language sql stable as $$ select app.has_role('品管組執行幹事') or app.has_role('品管執行幹事') or app.is_admin() $$;
 
 create or replace function app.can_manage_schedule() returns boolean
 language sql stable as $$

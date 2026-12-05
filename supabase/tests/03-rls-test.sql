@@ -47,6 +47,7 @@ $$;
 insert into public.docs(col,id,data,ts) values
  ('users','admin','{"roles":["系統管理員"],"status":"active","unitCode":"A0"}',1),
  ('users','gan','{"roles":["品管執行幹事"],"status":"active"}',1),
+ ('users','gan2','{"roles":["品管組執行幹事"],"status":"active"}',1),
  ('users','head','{"roles":["護理長"],"status":"active","unitCode":"U1"}',1),
  ('users','nurse','{"roles":["護理師"],"status":"active","unitCode":"U1","name":"小明"}',1),
  ('users','other','{"roles":[],"status":"active","unitCode":"U2"}',1),
@@ -73,8 +74,8 @@ select test.check('登入者可讀系統參數', test.count_as('nurse', $$select
 select test.check('一般人只看得到自己的 users 文件', test.count_as('other', $$select count(*) from public.docs where col='users'$$), 1::bigint);
 select test.check('護理長看得到本單位人員（head+nurse）', test.count_as('head', $$select count(*) from public.docs where col='users'$$), 2::bigint);
 select test.check('督導看得到轄區單位人員', test.count_as('sup', $$select count(*) from public.docs where col='users'$$), 3::bigint);  -- head, nurse, + self
-select test.check('管理員看得到全部人員', test.count_as('admin', $$select count(*) from public.docs where col='users'$$), 6::bigint);
-select test.check('幹事可列出人員清單', test.count_as('gan', $$select count(*) from public.docs where col='users'$$), 6::bigint);
+select test.check('管理員看得到全部人員', test.count_as('admin', $$select count(*) from public.docs where col='users'$$), 7::bigint);
+select test.check('幹事可列出人員清單', test.count_as('gan', $$select count(*) from public.docs where col='users'$$), 7::bigint);
 select test.check('通知只看得到自己的', test.count_as('nurse', $$select count(*) from public.docs where col='notifications'$$), 1::bigint);
 select test.check('稽核紀錄非管理員讀不到', test.count_as('nurse', $$select count(*) from public.docs where col='auditLogs'$$), 0::bigint);
 select test.check('審查員可讀本人紀錄', test.count_as('nurse', $$select count(*) from public.docs where col='reviewRecords' and id='rr1'$$), 1::bigint);
@@ -91,6 +92,11 @@ select test.check('非幹事不能寫 indicators', test.as_user('nurse', test.op
 select test.check('幹事可寫 indicators', test.as_user('gan', test.op('set','indicators','i2',10,'{"name":"x"}')), 'ok');
 select test.check('幹事可寫指標版本子集合', test.as_user('gan', test.op('set','indicators/i2/versions','v1',10,'{"v":1}')), 'ok');
 select test.check('幹事可寫文件版本子集合', test.as_user('gan', test.op('set','guidelineDocs/g1/versions','v1',10,'{"v":1}')), 'ok');
+-- v1.89.26：is_ganshi() 新舊名並認——只持新名「品管組執行幹事」的帳號亦須可寫
+--（舊版只認「品管執行幹事」，新名帳號寫 Firestore 會過、寫 Supabase 被 QA403 擋下）。
+select test.check('新名幹事可寫 guidelineDocs', test.as_user('gan2', test.op('set','guidelineDocs','g2',10,'{"name":"x"}')), 'ok');
+select test.check('新名幹事可寫文件版本子集合', test.as_user('gan2', test.op('set','guidelineDocs/g2/versions','v1',10,'{"v":1}')), 'ok');
+select test.check('新名幹事可寫 indicators', test.as_user('gan2', test.op('set','indicators','i3',10,'{"name":"x"}')), 'ok');
 select test.check('幹事可寫定期修審案', test.as_user('gan', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'ok');
 select test.check('非幹事不能寫定期修審案', test.as_user('nurse', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'err:QA403');
 select test.check('本人可建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x1',10,'{"staffId":"nurse"}')), 'ok');
