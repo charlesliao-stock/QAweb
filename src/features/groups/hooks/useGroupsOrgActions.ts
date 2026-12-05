@@ -91,6 +91,20 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
       onAction("刪除前檢查單位歸屬失敗，請確認權限後再試");
       return;
     }
+    // 組織架構（2026-12-05，Q5 A）：尚有工作小組子文件時擋刪（比照單位歸屬擋刪）。
+    try {
+      const db = getFirebaseDb();
+      const wgSnap = await getDocs(
+        query(collection(db, "groups"), where("parentGroupId", "==", row.id), limit(1)),
+      );
+      if (!wgSnap.empty) {
+        onAction(`品管組「${row.name}」尚有工作小組，無法刪除（請先刪除或移出工作小組）`);
+        return;
+      }
+    } catch {
+      onAction("刪除前檢查工作小組失敗，請確認權限後再試");
+      return;
+    }
     const ok = window.confirm(`確定刪除品管組「${row.name}」？此動作無法復原。`);
     if (!ok) return;
     try {

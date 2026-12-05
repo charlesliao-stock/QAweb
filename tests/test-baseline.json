@@ -296,6 +296,10 @@
     "scripts/test-v1.25-nqmis-3items.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.25-org-structure.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

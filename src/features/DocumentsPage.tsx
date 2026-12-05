@@ -48,6 +48,16 @@ import { downloadTemplate, readWorkbookFile } from "../lib/sheetFile";
 import { extractDocxText } from "../lib/docxFile";
 import { maskName } from "../lib/mask";
 import { toErrorMessage } from "../lib/errors";
+import { parseMemberships } from "../lib/roleIdentity";
+import {
+  autoReviewGroupForDoc,
+  buildApprovalScope,
+  topLevelGroups,
+  workGroupsOf,
+  type OrgGroupInput,
+  type OrgUnitInput,
+  type OrgUserInput,
+} from "../lib/orgStructure";
 import {
   DEFAULT_APPROVAL_TEMPLATE_STEPS,
   DOCUMENT_CATEGORIES,
@@ -224,6 +234,12 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [keyword, setKeyword] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  // 組織架構（2026-12-05，Q8 B）：負責審核的品管組／工作小組。
+  // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供七關組別限定。
+  const [reviewGroups, setReviewGroups] = useState<OrgGroupInput[]>([]);
+  const [reviewUnits, setReviewUnits] = useState<OrgUnitInput[]>([]);
+  const [reviewGroupFilter, setReviewGroupFilter] = useState("");
+  const [approvalScopeUsers, setApprovalScopeUsers] = useState<OrgUserInput[]>([]);
   // 年份／年別：照抄指標管理（總覽）定義與選項——年份為今年往前 2 年～往後 1 年，
   // 年別跟隨系統管理「統計週期」設定（不可手動切換）；兩者皆為年度上下文，
   // 不隱藏文件列（文件無年度生命週期欄位可對應）。
@@ -353,6 +369,50 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     return () => { alive = false; };
   }, []);
 
+  // 組織架構（2026-12-05，Q8 B）：品管組／工作小組／單位只讀一次，
+  // 供負責審核組下拉與自動帶入；讀不到時下拉為空、自動帶入留空，不擋表單。
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const [gsnap, usnap] = await Promise.all([
+          loadRefCollection("groups"),
+          loadRefCollection("units"),
+        ]);
+        if (!alive) return;
+        setReviewGroups(
+          gsnap.docs.map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              name: typeof data.name === "string" ? data.name : d.id,
+              parentGroupId: typeof data.parentGroupId === "string" ? data.parentGroupId : "",
+              reportChain: Array.isArray(data.reportChain) ? data.reportChain.map(String) : [],
+            };
+          }),
+        );
+        setReviewUnits(
+          usnap.docs.map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              code: d.id,
+              name: typeof data.name === "string" ? data.name : d.id,
+              groupId: typeof data.groupId === "string" ? data.groupId : "",
+            };
+          }),
+        );
+      } catch {
+        if (alive) {
+          setReviewGroups([]);
+          setReviewUnits([]);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // 生效的子類對照（管理端設定＋預設值逐類別 fallback；設定未載入時全用預設值）。
   const effectiveSubCategories = useMemo(
     () => resolveSubCategories(settings?.subCategories ?? null),
@@ -465,7 +525,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     if (!selected) return;
     const index = currentApprovalStepIndex(selected);
     if (index < 0) { setError("目前無待審關卡。"); return; }
-    const result = decideApprovalStep(selected, index, actor, decision, decisionNote);
+    const result = decideApprovalStep(selected, index, actor, decision, decisionNote, approvalScope);
     if (!result.ok || !result.doc) { setError(result.reason); return; }
     setDecisionNote("");
     // 第 3 期：核准列正式文件時，先寫入版本快照（全文，append-only），
@@ -715,9 +775,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   }, [docs, canSeeAll, user?.unitCode]);
 
   const filtered = useMemo(() => {
-    const rows = filterGuidelineDocs(visibleDocs, { keyword, category: categoryFilter, status: statusFilter });
+    const rows = filterGuidelineDocs(visibleDocs, { keyword, category: categoryFilter, status: statusFilter, reviewGroupId: reviewGroupFilter });
     return formalOnly ? rows.filter((item) => isFormalDocument(item)) : rows;
-  }, [visibleDocs, keyword, categoryFilter, statusFilter, formalOnly]);
+  }, [visibleDocs, keyword, categoryFilter, statusFilter, reviewGroupFilter, formalOnly]);
   const { sortedRows, sort, toggleSort } = useTableSort<GuidelineDoc, SortKey>(filtered, {
     code: (row) => row.code,
     name: (row) => row.name,
@@ -738,7 +798,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
 
   const openCreate = () => {
     if (!canEdit) return;
-    setDraft({ ...emptyGuidelineDoc(), id: newGuidelineDocId(), ownerId: actorId, ownerName: actorName, ownerUnit: user?.unitName ?? user?.unitCode ?? "", createdAt: "", updatedAt: "", createdBy: actorId, updatedBy: actorId });
+    // 組織架構（2026-12-05，Q8 B）：新增時按類別／擬定單位自動帶入負責審核組（可手動改；對應不上留空不擋）。
+    const base = emptyGuidelineDoc();
+    const ownerUnit = user?.unitName ?? user?.unitCode ?? "";
+    const auto = autoReviewGroupForDoc(base.category, ownerUnit, reviewGroups, reviewUnits);
+    setDraft({ ...base, id: newGuidelineDocId(), ownerId: actorId, ownerName: actorName, ownerUnit, reviewGroupId: auto.reviewGroupId, reviewWorkGroupId: auto.reviewWorkGroupId, createdAt: "", updatedAt: "", createdBy: actorId, updatedBy: actorId });
     setFormOpen(true);
   };
   const openEditFor = (item: GuidelineDoc) => {
@@ -827,8 +891,51 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
-  const currentGate = selected && currentStep ? canDecideStep(selected, currentStepIndex, actor) : null;
+  // 組織架構（2026-12-05，Q9 B）：有綁定負責組／小組時，七關只認該案負責小組名單；
+  // 無綁定（舊檔）時 scope 為 undefined，維持現況（認角色名）。
+  const approvalScope = selected
+    ? buildApprovalScope(
+        { reviewGroupId: selected.reviewGroupId, reviewWorkGroupId: selected.reviewWorkGroupId },
+        approvalScopeUsers,
+      )
+    : undefined;
+  const currentGate = selected && currentStep ? canDecideStep(selected, currentStepIndex, actor, approvalScope) : null;
   const professionalDone = selected ? professionalReviewComplete(selected) : false;
+
+  // 組織架構（2026-12-05，Q9 B）：選取的文件有綁定負責組／小組時，
+  // 載入人員 memberships 供七關組別限定；無綁定時不載入（維持現況）。
+  useEffect(() => {
+    if (!selected || (!selected.reviewGroupId && !selected.reviewWorkGroupId)) {
+      setApprovalScopeUsers([]);
+      return;
+    }
+    let alive = true;
+    loadRefCollection("users")
+      .then((snap) => {
+        if (!alive) return;
+        setApprovalScopeUsers(
+          snap.docs.map((item) => {
+            const data = item.data() as Record<string, unknown>;
+            return {
+              staffId: item.id,
+              name: typeof data.name === "string" ? data.name : item.id,
+              unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
+              title: typeof data.title === "string" ? data.title : "",
+              memberships: parseMemberships(data.memberships, {
+                roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+                groupIds: Array.isArray(data.groupIds) ? data.groupIds.map(String) : [],
+              }),
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        if (alive) setApprovalScopeUsers([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selected?.id, selected?.reviewGroupId, selected?.reviewWorkGroupId]);
 
   // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄；人×版本）。
   useEffect(() => {
@@ -910,6 +1017,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             <FormSelect label="狀態" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
               <option value="">全部狀態</option>
               {DOCUMENT_STATUSES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </FormSelect>
+            <FormSelect label="負責審核品管組" value={reviewGroupFilter} onChange={(event) => setReviewGroupFilter(event.target.value)}>
+              <option value="">全部品管組</option>
+              {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </FormSelect>
             <FilterSearchField label="關鍵字" placeholder="搜尋編號、主題、擬定單位、負責人" value={keywordDraft} onChange={setKeywordDraft} onSearch={() => setKeyword(keywordDraft)} />
             <label className="form-field">
@@ -1166,6 +1277,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           </p>
           <div className="capa-detail-meta">
             <span><b>擬定單位</b>{selected.ownerUnit || "—"}</span>
+            <span><b>負責審核品管組</b>{reviewGroups.find((g) => g.id === selected.reviewGroupId)?.name || "—"}</span>
+            <span><b>負責審核工作小組</b>{reviewGroups.find((g) => g.id === selected.reviewWorkGroupId)?.name || "—"}</span>
             <span><b>文件負責人</b>{selected.ownerName ? maskName(selected.ownerName) : "—"}</span>
             <span><b>制定日期</b>{selected.announceDate || "—"}</span>
             <span><b>修訂日期</b>{selected.lastRevisionDate || "—"}</span>
@@ -1342,7 +1455,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <input className="text-input" value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} placeholder="文件主題" />
             </label>
             <label className="form-field">文件類別
-              <select className="text-input" value={draft.category} onChange={(event) => { const category = event.target.value as DocumentCategory; updateDraft({ category, subCategory: "" }); }}>
+              <select className="text-input" value={draft.category} onChange={(event) => { const category = event.target.value as DocumentCategory; if (draft.reviewGroupId) { updateDraft({ category, subCategory: "" }); return; } const auto = autoReviewGroupForDoc(category, draft.ownerUnit, reviewGroups, reviewUnits); updateDraft({ category, subCategory: "", reviewGroupId: auto.reviewGroupId, reviewWorkGroupId: "" }); }}>
                 {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </label>
@@ -1350,6 +1463,18 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <select className="text-input" value={draft.subCategory} onChange={(event) => updateDraft({ subCategory: event.target.value })} disabled={subCategories.length === 0 && !draft.subCategory}>
                 <option value="">（無子類）</option>
                 {formSubCategories.map((item) => <option key={item} value={item}>{item}{draft.subCategory === item && !subCategories.includes(item) ? "（舊值，不在現行清單）" : ""}</option>)}
+              </select>
+            </label>
+            <label className="form-field">負責審核的品管組（未設不擋；類別／擬定單位會自動帶入，可手動改）
+              <select className="text-input" value={draft.reviewGroupId} onChange={(event) => updateDraft({ reviewGroupId: event.target.value, reviewWorkGroupId: "" })}>
+                <option value="">（未設定）</option>
+                {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <label className="form-field">負責審核的工作小組（未設不擋；先選品管組）
+              <select className="text-input" value={draft.reviewWorkGroupId} onChange={(event) => updateDraft({ reviewWorkGroupId: event.target.value })} disabled={!draft.reviewGroupId}>
+                <option value="">（未設定）</option>
+                {workGroupsOf(reviewGroups, draft.reviewGroupId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
             <label className="form-field">擬定單位

@@ -1,8 +1,8 @@
 import type { TitleFlags, RoleScope } from "../../../lib/orgMeta";
 import type { Membership } from "../../../lib/roleIdentity";
 
-/** v1.21：組織與設定重整為五區（人員／單位／角色／職稱／群組） */
-export type Tab = "users" | "units" | "roles" | "titles" | "groups";
+/** v1.21：組織與設定重整為五區（人員／單位／角色／職稱／群組）；組織架構為第六區（2026-12-05） */
+export type Tab = "users" | "units" | "roles" | "titles" | "groups" | "org";
 
 export type GroupsTab = Tab;
 
@@ -18,6 +18,13 @@ export interface GroupRow {
   id: string;
   name: string;
   unitCount: number;
+  /** 組織架構（2026-12-05，Q5 A）：有值＝工作小組（指向所屬品管組）；空＝品管組。 */
+  parentGroupId?: string;
+  /** 組織架構（Q13 B）：自訂呈報鏈（層級名陣列）；未填＝預設鏈。 */
+  reportChain?: string[];
+  /** 組織架構（Q7 C）：遷移建議確認紀錄。 */
+  orgMigrationConfirmedAt?: string;
+  orgMigrationConfirmedBy?: string;
 }
 
 export interface UnitRow {

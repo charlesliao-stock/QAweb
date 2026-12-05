@@ -12,7 +12,7 @@ import type { GroupsPageProps } from "../model/pageProps";
 export function useGroupsCtx(props: GroupsPageProps) {
   const { memberPage, onOpenMemberPage, onBackToGroups, onAction } = props;
   const s0 = useGroupsState(props);
-  const { sortedRows, units, appliedUnitSearch, appliedUnitGroupFilter, listSortKey, users, groupNameOf, roleOptions, titles, isAdmin, tab, setGroupForm, setGroupView, groups, groupView, groupForm, setUnitForm, setUnitView, unitView, unitForm, setTitleForm, setTitleView, titleView, titleForm, titleLevels, roleLevels, setUserForm, setUserTitleLevelId, setUserView, setMembershipAddGroupId, setMembershipAddRoles, setMembershipAddLevelId, setMembershipAddRoleName, setMembershipError, userForm, membershipAddLevelId, membershipAddGroupId, membershipEditingGroupId, membershipAddRoles, userView, setEditingRoleId, newRoleName, setRoleCreateError, newRoleLevelId, setNewRoleName, setNewRoleLevelId, setRoleCreateOpen, tableSort, toggleSort, roleCreateOpen, setTab, userUnitFilter, userSearch, setUserUnitFilter, setUserSearch, setAppliedUserUnitFilter, setAppliedUserSearch, setUsersSearched, backfilling, unitGroupFilter, unitSearch, setUnitGroupFilter, setUnitSearch, setAppliedUnitGroupFilter, setAppliedUnitSearch, setUnitsSearched, masterLoading, masterLoadError, unitsSearched, titlesLoading, levelsLoading, titlesLoadError, levelsLoadError, usersLoading, usersLoadError, usersSearched, roleCreateError, roleCreateSaving, rolesLoading, rolesLoadError, groupError, groupSaving, unitError, unitSaving, titleError, titleSaving, userError, userErrorRef, userTitleLevelId, membershipAddRoleName, membershipError, membershipRowGroupLabel, userSaving } = s0;
+  const { sortedRows, units, appliedUnitSearch, appliedUnitGroupFilter, listSortKey, users, groupNameOf, roleOptions, titles, isAdmin, user, tab, setGroupForm, setGroupView, groups, workGroups, groupView, groupForm, setUnitForm, setUnitView, unitView, unitForm, setTitleForm, setTitleView, titleView, titleForm, titleLevels, roleLevels, setUserForm, setUserTitleLevelId, setUserView, setMembershipAddGroupId, setMembershipAddRoles, setMembershipAddLevelId, setMembershipAddRoleName, setMembershipError, userForm, membershipAddLevelId, membershipAddGroupId, membershipEditingGroupId, membershipAddRoles, userView, setEditingRoleId, newRoleName, setRoleCreateError, newRoleLevelId, setNewRoleName, setNewRoleLevelId, setRoleCreateOpen, tableSort, toggleSort, roleCreateOpen, setTab, userUnitFilter, userSearch, setUserUnitFilter, setUserSearch, setAppliedUserUnitFilter, setAppliedUserSearch, setUsersSearched, backfilling, unitGroupFilter, unitSearch, setUnitGroupFilter, setUnitSearch, setAppliedUnitGroupFilter, setAppliedUnitSearch, setUnitsSearched, masterLoading, masterLoadError, unitsSearched, titlesLoading, levelsLoading, titlesLoadError, levelsLoadError, usersLoading, usersLoadError, usersSearched, roleCreateError, roleCreateSaving, rolesLoading, rolesLoadError, groupError, groupSaving, unitError, unitSaving, titleError, titleSaving, userError, userErrorRef, userTitleLevelId, membershipAddRoleName, membershipError, membershipRowGroupLabel, userSaving } = s0;
   const s1 = useGroupsDerived(s0);
   const { roleRows, managingRole, managingTitle, visibleUnits, visibleUsers, editingRole } = s1;
   const s2 = useGroupsLoaders(props, { ...s0, ...s1 });
@@ -44,6 +44,8 @@ export function useGroupsCtx(props: GroupsPageProps) {
     managingRole,
     managingTitle,
     groups,
+    workGroups,
+    user,
     units,
     titleUnitSupervisor,
     titles,

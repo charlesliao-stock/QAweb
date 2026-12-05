@@ -14,7 +14,7 @@ import type { useGroupsDerived } from "./useGroupsDerived";
 
 export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived>) {
   const { onAction, onTabChange } = props;
-  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab, users } = prev;
+  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setWorkGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab, users } = prev;
 
   const usersLoadedRef = useRef(false);
 
@@ -80,10 +80,23 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
         loadRefCollection("units"),
       ]);
       const groupList = gsnap.docs
-        .map((d) => ({
-          id: d.id,
-          name: typeof d.data().name === "string" ? d.data().name : "",
-        }))
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: typeof data.name === "string" ? data.name : "",
+            // 組織架構（2026-12-05，Q5 A／Q13 B／Q7 C）：工作小組 parentGroupId、
+            // 自訂呈報鏈、遷移確認紀錄；舊文件缺欄位補空／預設，不炸版。
+            parentGroupId: typeof data.parentGroupId === "string" ? data.parentGroupId : "",
+            reportChain: Array.isArray(data.reportChain)
+              ? data.reportChain.map(String).filter(Boolean)
+              : [],
+            orgMigrationConfirmedAt:
+              typeof data.orgMigrationConfirmedAt === "string" ? data.orgMigrationConfirmedAt : "",
+            orgMigrationConfirmedBy:
+              typeof data.orgMigrationConfirmedBy === "string" ? data.orgMigrationConfirmedBy : "",
+          };
+        })
         .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
       const groupIdToName = new Map(groupList.map((g) => [g.id, g.name]));
 
@@ -127,10 +140,18 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
       });
 
       setGroups(
-        groupList.map((g) => ({
-          ...g,
-          unitCount: unitCountByGroup.get(g.id) ?? 0,
-        })),
+        groupList
+          .filter((g) => !g.parentGroupId)
+          .map((g) => ({
+            ...g,
+            unitCount: unitCountByGroup.get(g.id) ?? 0,
+          })),
+      );
+      // 組織架構（Q5 A）：工作小組（parentGroupId 有值）另存，不混進品管組清單。
+      setWorkGroups(
+        groupList
+          .filter((g) => g.parentGroupId)
+          .map((g) => ({ ...g, unitCount: 0 })),
       );
       setUnits(unitList);
     } catch (error) {

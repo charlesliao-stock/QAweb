@@ -156,6 +156,8 @@ interface IndicatorRow {
   code: string;
   name: string;
   groupId: string;
+  /** 組織架構（2026-12-05，Q8 B）：負責審核的工作小組 id（空＝未設；其 parentGroupId 須等於 groupId）。 */
+  reviewWorkGroupId: string;
   owners: string[];
   mainThreshold: number;
   /** 基本資料閾值（v1.15.1）；null＝未填，清單顯示時 fallback 主閾值 */
@@ -177,6 +179,8 @@ interface VersionRow {
 
 interface IndicatorForm {
   groupId: string;
+  /** 組織架構（2026-12-05，Q8 B）：負責審核的工作小組 id（空＝未設；不自動帶入，組長接單後再分）。 */
+  reviewWorkGroupId: string;
   code: string;
   name: string;
   /** 基本資料閾值（v1.17 起必填；""＝未填） */
@@ -211,6 +215,7 @@ function emptyForm(): IndicatorForm {
   const steps = emptyTenSteps();
   return {
     groupId: "",
+    reviewWorkGroupId: "",
     code: "",
     name: "",
     basicThreshold: "",
@@ -1124,6 +1129,8 @@ export function IndicatorsPage({
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [batchOpen, setBatchOpen] = useState(Boolean(initialBatch));
   const [groupMap, setGroupMap] = useState<Map<string, string>>(new Map());
+  /** 組織架構（2026-12-05，Q8 B）：工作小組清單（parentGroupId 指向品管組），供基本資料下拉。 */
+  const [workGroups, setWorkGroups] = useState<{ id: string; name: string; parentGroupId: string }[]>([]);
   const [staffMap, setStaffMap] = useState<Map<string, StaffOption>>(new Map());
   const [staffLoaded, setStaffLoaded] = useState(false);
   const formErrorRef = useRef<HTMLDivElement>(null);
@@ -1147,11 +1154,20 @@ export function IndicatorsPage({
     try {
       const gsnap = await loadRefCollection("groups");
       const gm = new Map<string, string>();
+      const wgs: { id: string; name: string; parentGroupId: string }[] = [];
       gsnap.docs.forEach((d) => {
-        const n = d.data().name;
+        const data = d.data();
+        const n = data.name;
+        const parent = typeof data.parentGroupId === "string" ? data.parentGroupId : "";
+        // 組織架構（Q5 A）：工作小組不混進品管組下拉，另存清單供負責審核小組下拉。
+        if (parent) {
+          if (typeof n === "string") wgs.push({ id: d.id, name: n, parentGroupId: parent });
+          return;
+        }
         if (typeof n === "string") gm.set(d.id, n);
       });
       setGroupMap(gm);
+      setWorkGroups(wgs);
     } catch {
       /* 群組讀取失敗時下拉為空，表單會提示 */
     }
@@ -1197,6 +1213,8 @@ export function IndicatorsPage({
           code,
           name,
           groupId,
+          reviewWorkGroupId:
+            typeof data.reviewWorkGroupId === "string" ? data.reviewWorkGroupId : "",
           owners,
           mainThreshold: primaryThreshold(data),
           basicThreshold,
@@ -1355,6 +1373,8 @@ export function IndicatorsPage({
       const questions = audit.questions;
       setForm({
         groupId,
+        reviewWorkGroupId:
+          typeof data.reviewWorkGroupId === "string" ? data.reviewWorkGroupId : "",
         code: indicatorCodeOf(snap.id),
         name: typeof data.name === "string" ? data.name : "",
         basicThreshold:
@@ -1813,6 +1833,7 @@ export function IndicatorsPage({
       const base = {
         name: form.name.trim(),
         groupId: form.groupId,
+        reviewWorkGroupId: form.reviewWorkGroupId,
         owners: form.owners,
         threshold: basicThreshold,
         basicThreshold,
@@ -2439,11 +2460,21 @@ export function IndicatorsPage({
               <div className="form-stack">
                 <FormSelect label="組別 *" value={form.groupId}
                       disabled={isEditing}
-                      onChange={(e) => setField("groupId", e.target.value)}>
+                      onChange={(e) => { const next = e.target.value; setForm((prev) => ({ ...prev, groupId: next, reviewWorkGroupId: next === prev.groupId ? prev.reviewWorkGroupId : "" })); }}>
                       <option value="">請選擇組別</option>
                       {[...groupMap.entries()].map(([id, name]) => (
                         <option key={id} value={id}>
                           {name}
+                        </option>
+                      ))}
+                    </FormSelect>
+                <FormSelect label="負責審核的工作小組（未設不擋；先選組別）" value={form.reviewWorkGroupId}
+                      disabled={!form.groupId}
+                      onChange={(e) => setField("reviewWorkGroupId", e.target.value)}>
+                      <option value="">（未設定，組長接單後再分）</option>
+                      {workGroups.filter((w) => w.parentGroupId === form.groupId).map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
                         </option>
                       ))}
                     </FormSelect>

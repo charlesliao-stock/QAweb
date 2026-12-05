@@ -11,6 +11,7 @@ import { TitleImportBar } from "./groups/tabs/titles/TitleImportBar";
 import { UserImportBar } from "./groups/tabs/users/UserImportBar";
 import { RoleImportBar } from "./groups/tabs/roles/RoleImportBar";
 import { GroupsTabSwitch } from "./groups/tabs/GroupsTabSwitch";
+import { OrgStructureTab } from "./groups/tabs/OrgStructureTab";
 import { GroupFormTab } from "./groups/tabs/groups/GroupFormTab";
 import { UnitFormTab } from "./groups/tabs/units/UnitFormTab";
 import { TitleFormTab } from "./groups/tabs/titles/TitleFormTab";
@@ -28,7 +29,7 @@ export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
 
 export function GroupsPage(props: GroupsPageProps) {
   const ctx = useGroupsCtx(props);
-  const { memberPage, managingRole, managingTitle, groups, units, titleUnitSupervisor, titles, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderGroupUnitPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, groupView, openGroupCreate, setGroupView, unitView, openUnitCreate, setUnitView, titleView, openTitleCreate, setTitleView, roleCreateOpen, setRoleCreateOpen, setRoleCreateError, setNewRoleName, userView, openUserCreate, setUserView, setTab, users, roleOptions } = ctx;
+  const { memberPage, managingRole, managingTitle, groups, workGroups, units, titleUnitSupervisor, titles, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderGroupUnitPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, groupView, openGroupCreate, setGroupView, unitView, openUnitCreate, setUnitView, titleView, openTitleCreate, setTitleView, roleCreateOpen, setRoleCreateOpen, setRoleCreateError, setNewRoleName, userView, openUserCreate, setUserView, setTab, users, roleOptions } = ctx;
 
   // v1.86.0：成員／單位管理獨立頁（App 以 PageId 切頁進入；只顯示該管理面板，不顯示頁籤與清單）
   if (memberPage) {
@@ -214,6 +215,14 @@ export function GroupsPage(props: GroupsPageProps) {
         >
           職稱<span>{titles.length}</span>
         </button>
+        <button
+          role="tab"
+          aria-selected={tab === "org"}
+          className={tab === "org" ? "active" : ""}
+          onClick={() => setTab("org")}
+        >
+          組織架構<span>{workGroups.length}</span>
+        </button>
       </div>
 
       <UserFilterBar ctx={ctx} />
@@ -227,6 +236,8 @@ export function GroupsPage(props: GroupsPageProps) {
       <RoleImportBar ctx={ctx} />
 
       <GroupsTabSwitch ctx={ctx} />
+
+      {tab === "org" && <OrgStructureTab ctx={ctx} />}
 
       <GroupFormTab ctx={ctx} />
       <UnitFormTab ctx={ctx} />

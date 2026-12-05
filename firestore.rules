@@ -142,6 +142,69 @@ service cloud.firestore {
       return hasRole('品管組執行幹事') || isAdmin();
     }
 
+    // 組織架構（2026-12-05，Q12 B）：召集人可改自己組。
+    // 限制（推版前請確認）：rules 語言無迴圈／map，無法逐筆比對 memberships
+    // 清單驗證「只改自己組的 groupId」；UI 層已按自己組收斂
+    // （見 OrgStructureTab canEditOrgGroup），rules 層只做以下收斂：
+    // － groups：召集人只可改呈報鏈／遷移確認欄位（工作小組另可更名），
+    //   不可改名品管組、不可改 parentGroupId、不可刪品管組；
+    // － users：召集人改他人 memberships 時，roles 欄進出的角色只限組織架構五角，
+    //   不可加「系統管理員」或拔他人既有非組織角色，其餘欄位一律不可動；
+    // 殘留風險：同一位召集人技術上可改他組的呈報鏈／遷移確認或他組人員的組織角色
+    // （UI 已擋，rules 擋不住）。要徹底收斂，須把召集人所屬組寫進 custom claims
+    // 或改走 Cloud Function，見實作計畫 §1.8。
+    function isConvener() {
+      return hasRole('品管組召集人');
+    }
+
+    // 組織架構五個角色名（memberships／roles 異動只允許這五個進出）。
+    function orgRoleNames() {
+      return ['品管組召集人', '品管組副召集人', '品管組執行幹事', '品管組組長', '品管組審查員'];
+    }
+
+    // 本次寫入異動的欄位是否只限指定清單。
+    function onlyKeysChanged(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // groups：召集人更新——工作小組可改名／呈報鏈／遷移確認；品管組只可改呈報鏈／遷移確認。
+    function convenerGroupsUpdate() {
+      let isWorkGroupDoc = resource.data.get('parentGroupId', '') is string
+        && resource.data.get('parentGroupId', '') != '';
+      return isConvener()
+        && ((isWorkGroupDoc
+          && onlyKeysChanged(['name', 'reportChain', 'orgMigrationConfirmedAt', 'orgMigrationConfirmedBy', 'updatedAt', 'updatedBy']))
+          || (!isWorkGroupDoc
+          && onlyKeysChanged(['reportChain', 'orgMigrationConfirmedAt', 'orgMigrationConfirmedBy', 'updatedAt', 'updatedBy'])));
+    }
+
+    // groups：召集人可新增工作小組（須有 parentGroupId、只含建檔欄位）；不可建頂層品管組。
+    function convenerWorkGroupCreate() {
+      return isConvener()
+        && request.resource.data.get('parentGroupId', '') is string
+        && request.resource.data.get('parentGroupId', '') != ''
+        && request.resource.data.keys().hasOnly(['name', 'parentGroupId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy']);
+    }
+
+    // groups：召集人可刪工作小組（parentGroupId 有值者）；頂層品管組不可刪。
+    function convenerWorkGroupDelete() {
+      return isConvener()
+        && resource.data.get('parentGroupId', '') is string
+        && resource.data.get('parentGroupId', '') != '';
+    }
+
+    // users：召集人改他人 memberships——只動 memberships／groupIds／roles／稽核欄，
+    // 且 roles 欄進出的角色只限組織架構五角。
+    function convenerMembershipUpdate() {
+      let oldRoles = resource.data.get('roles', []).toSet();
+      let newRoles = request.resource.data.get('roles', []).toSet();
+      let allowed = orgRoleNames().toSet();
+      return isConvener()
+        && onlyKeysChanged(['memberships', 'groupIds', 'roles', 'updatedAt', 'updatedBy'])
+        && newRoles.difference(oldRoles).difference(allowed).size() == 0
+        && oldRoles.difference(newRoles).difference(allowed).size() == 0;
+    }
+
     function canManageSchedule() {
       return hasRole('召集人')
         || hasRole('品管組召集人')
@@ -390,9 +453,10 @@ service cloud.firestore {
     // 幹事可查人員清單（建指標選負責人用），但不可新增/刪除
     match /users/{id} {
       allow get: if isAuthed() && (id == staffId() || isAdmin() || isUnitHeadOf(resource.data) || isSupervisorOf(resource.data));
-      allow list: if isAdmin() || isGanShi() || isUnitHeadOf(resource.data) || isSupervisorOf(resource.data) || canListCapaApprover(resource.data);
+      // 組織架構（2026-12-05，Q12 B）：召集人須讀人員清單才能設定自己組的組織架構與角色清單。
+      allow list: if isAdmin() || isGanShi() || isConvener() || isUnitHeadOf(resource.data) || isSupervisorOf(resource.data) || canListCapaApprover(resource.data);
       allow create: if isAdmin();
-      allow update: if isAuthed() && (isAdmin() || (id == staffId()
+      allow update: if isAuthed() && (isAdmin() || convenerMembershipUpdate() || (id == staffId()
         && request.resource.data.get('roles', []) == resource.data.get('roles', [])
         && request.resource.data.get('status', '') == resource.data.get('status', '')
         // v1.85.5：本人亦不得改職稱／單位／分工表（異動只許管理員改，避免
@@ -543,7 +607,11 @@ service cloud.firestore {
     }
     match /groups/{id} {
       allow read: if isAuthed();
-      allow write: if isGanShi();
+      // 組織架構（2026-12-05，Q12 B）：幹事以上全權；召集人可改自己組的組織欄位、
+      // 新增／刪除自己組下的工作小組（欄位級收斂見 convener* helper；殘留跨組風險見上方註解）。
+      allow create: if isGanShi() || convenerWorkGroupCreate();
+      allow update: if isGanShi() || convenerGroupsUpdate();
+      allow delete: if isGanShi() || convenerWorkGroupDelete();
     }
     match /titles/{id} {
       allow read: if isAuthed();

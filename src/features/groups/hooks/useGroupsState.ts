@@ -47,6 +47,9 @@ export function useGroupsState(props: GroupsPageProps) {
 
   // ---- 群組 ----
   const [groups, setGroups] = useState<GroupRow[]>([]);
+  /** 組織架構（2026-12-05，Q5 A）：工作小組是 groups 文件（parentGroupId 指向品管組），
+   * 與頂層品管組分開存放，清單／計數不混算。 */
+  const [workGroups, setWorkGroups] = useState<GroupRow[]>([]);
   const [masterLoading, setMasterLoading] = useState(true);
   const [masterLoadError, setMasterLoadError] = useState("");
   const [groupView, setGroupView] = useState<
@@ -124,7 +127,9 @@ export function useGroupsState(props: GroupsPageProps) {
       ? "全院"
       : groupId === UNGROUPED_GROUP_ID
         ? "未歸屬品管組"
-        : (groups.find((g) => g.id === groupId)?.name ?? groupId);
+        : (groups.find((g) => g.id === groupId)?.name ??
+          workGroups.find((g) => g.id === groupId)?.name ??
+          groupId);
 
   /** 該列是否全為單位級角色（角色主檔 levelId 為準，未載入時以名稱推導退路） */
   const isUnitLevelMembershipRow = (m: Membership): boolean =>
@@ -251,6 +256,7 @@ export function useGroupsState(props: GroupsPageProps) {
     setMasterLoading,
     setMasterLoadError,
     setGroups,
+    setWorkGroups,
     setUnits,
     setLevelsLoading,
     setLevelsLoadError,
@@ -270,6 +276,7 @@ export function useGroupsState(props: GroupsPageProps) {
     setGroupError,
     setGroupView,
     groups,
+    workGroups,
     groupView,
     groupForm,
     setGroupSaving,

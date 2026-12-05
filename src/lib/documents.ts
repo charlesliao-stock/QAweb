@@ -31,6 +31,12 @@ import { collection, doc, getDoc, getDocs, query, setDoc, where } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
 import { maskName } from "./mask";
+import {
+  caseRolesOf,
+  checkSingleRolePerCase,
+  ORG_ROLE_CONVENER,
+  type ApprovalScope,
+} from "./orgStructure";
 
 export const DOCUMENTS_COLLECTION = "guidelineDocs";
 
@@ -481,11 +487,18 @@ export interface ApprovalActor {
  * - 送審者／文件負責人不可核准自己（自審阻擋，管理員亦同）；
  * - 資格：管理員，或該關具名指派者，或角色／職稱含該關角色名；
  *   專家無對應職稱／角色，須先具名指派，否則無人可審（刻意擋下）。
+ * - Q9 B（組織架構）：傳入 scope（由文件 reviewGroupId／reviewWorkGroupId
+ *   建出）時，審查員關只認該案負責小組的組員、組長關只認該案負責小組的
+ *   組長、品管組召集人關只認該案負責品管組的召集人；任一組同名角色皆不可審。
+ *   scope 為 undefined（舊檔未綁定組／小組）時維持現況（認角色名），以免舊案卡死。
+ * - Q4 C：同一人在同一案中若同時符合兩個以上角色（例：既是組員又是組長），
+ *   不可決定任何一關（送審／指派時擋下並提示）。
  */
 export function canDecideStep(
   item: GuidelineDoc,
   index: number,
   actor: ApprovalActor,
+  scope?: ApprovalScope,
 ): { ok: boolean; reason: string } {
   if (item.status !== "送審中") return { ok: false, reason: "文件不在送審中，無法審核。" };
   const step = item.approvalSteps[index];
@@ -502,6 +515,42 @@ export function canDecideStep(
   }
   if (actor.isAdmin) return { ok: true, reason: "" };
   if (step.assigneeId && step.assigneeId === actor.id) return { ok: true, reason: "" };
+  // Q4 C：同一案一人一角（只在有綁定 scope 時檢查；管理員與具名指派者已先放行）。
+  if (scope) {
+    const dual = checkSingleRolePerCase(actor.id, caseRolesOf(actor.id, scope));
+    if (!dual.ok) return dual;
+  }
+  // Q9 B：有綁定時，審查員／組長／召集人三關只認該案負責小組／品管組的名單。
+  if (scope && step.role === "審查員") {
+    if (scope.reviewerIds.includes(actor.id)) return { ok: true, reason: "" };
+    return {
+      ok: false,
+      reason:
+        scope.reviewerIds.length === 0
+          ? "此案負責小組尚無組員，請先指派組員。"
+          : "此關卡須由此案負責小組的組員審核。",
+    };
+  }
+  if (scope && step.role === "組長") {
+    if (scope.leaderIds.includes(actor.id)) return { ok: true, reason: "" };
+    return {
+      ok: false,
+      reason:
+        scope.leaderIds.length === 0
+          ? "此案負責小組尚無組長，請先指派組長。"
+          : "此關卡須由此案負責小組的組長審核。",
+    };
+  }
+  if (scope && step.role === ORG_ROLE_CONVENER) {
+    if (scope.convenerIds.includes(actor.id)) return { ok: true, reason: "" };
+    return {
+      ok: false,
+      reason:
+        scope.convenerIds.length === 0
+          ? "此案負責品管組尚無召集人，請先指派召集人。"
+          : "此關卡須由此案負責品管組的召集人審核。",
+    };
+  }
   if (!step.assigneeId && (actor.roles.includes(step.role) || (actor.title && actor.title.includes(step.role)))) {
     return { ok: true, reason: "" };
   }
@@ -552,8 +601,9 @@ export function decideApprovalStep(
   actor: ApprovalActor,
   decision: "核准" | "退回",
   note: string,
+  scope?: ApprovalScope,
 ): { ok: boolean; reason: string; doc?: GuidelineDoc } {
-  const gate = canDecideStep(item, index, actor);
+  const gate = canDecideStep(item, index, actor, scope);
   if (!gate.ok) return gate;
   if (decision === "退回" && !note.trim()) {
     return { ok: false, reason: "退回時必須填寫原因。" };
@@ -674,6 +724,8 @@ export function diffGuidelineDoc(oldDoc: GuidelineDoc, newDoc: GuidelineDoc): st
   show("類別", `${oldDoc.category}${oldDoc.subCategory ? `／${oldDoc.subCategory}` : ""}`, `${newDoc.category}${newDoc.subCategory ? `／${newDoc.subCategory}` : ""}`);
   show("擬定單位", oldDoc.ownerUnit, newDoc.ownerUnit);
   show("文件負責人", oldDoc.ownerName || oldDoc.ownerId, newDoc.ownerName || newDoc.ownerId);
+  show("負責審核品管組", oldDoc.reviewGroupId, newDoc.reviewGroupId);
+  show("負責審核工作小組", oldDoc.reviewWorkGroupId, newDoc.reviewWorkGroupId);
   const oldAttachments = oldDoc.attachments.join("、");
   const newAttachments = newDoc.attachments.join("、");
   if (oldAttachments !== newAttachments) lines.push(`附件：「${oldAttachments || "—"}」→「${newAttachments || "—"}」`);
@@ -1929,6 +1981,12 @@ export interface GuidelineDoc {
   submittedByName: string;
   /** 送審時套用的模板 key（類別或類別／子類）。 */
   templateKey: string;
+  /**
+   * 組織架構（2026-12-05，Q8 B）：負責審核的品管組＋工作小組。
+   * 舊檔留空、未設不擋；reviewWorkGroupId 有值時，其 parentGroupId 須等於 reviewGroupId。
+   */
+  reviewGroupId: string;
+  reviewWorkGroupId: string;
   /** 最近一次退回原因；退回次數（不限次數重送，T2 未定前先這樣）。 */
   lastReturnReason: string;
   returnCount: number;
@@ -1979,6 +2037,8 @@ export function emptyGuidelineDoc(): Omit<GuidelineDoc, "id" | "createdAt" | "up
     submittedBy: "",
     submittedByName: "",
     templateKey: "",
+    reviewGroupId: "",
+    reviewWorkGroupId: "",
     lastReturnReason: "",
     returnCount: 0,
     revisionOfVersion: "",
@@ -2091,6 +2151,8 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     submittedBy: asString(data.submittedBy),
     submittedByName: asString(data.submittedByName),
     templateKey: asString(data.templateKey),
+    reviewGroupId: asString(data.reviewGroupId),
+    reviewWorkGroupId: asString(data.reviewWorkGroupId),
     lastReturnReason: asString(data.lastReturnReason),
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
     revisionOfVersion: asString(data.revisionOfVersion),
@@ -2156,7 +2218,7 @@ export function abolishPrecheck(item: GuidelineDoc): { ok: boolean; reason: stri
 /** 清單篩選（抄 filterIndicators 模式：關鍵字＋類別＋狀態，排序另由頁面處理）。 */
 export function filterGuidelineDocs(
   rows: GuidelineDoc[],
-  filters: { keyword: string; category: string; status: string },
+  filters: { keyword: string; category: string; status: string; reviewGroupId?: string },
 ): GuidelineDoc[] {
   const word = filters.keyword.trim().toLowerCase();
   return rows.filter((item) => {
@@ -2164,7 +2226,8 @@ export function filterGuidelineDocs(
     return (
       (!word || text.includes(word)) &&
       (!filters.category || item.category === filters.category) &&
-      (!filters.status || item.status === filters.status)
+      (!filters.status || item.status === filters.status) &&
+      (!filters.reviewGroupId || item.reviewGroupId === filters.reviewGroupId)
     );
   });
 }

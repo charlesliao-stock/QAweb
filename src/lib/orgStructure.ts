@@ -1,0 +1,658 @@
+/**
+ * 品管組組織架構（Q1–Q13 定案實作；2026-12-05）。
+ *
+ * 底層沿用現有 memberships＋角色名（Q6 A），不另建 convenerIds 等欄位為主：
+ * - 品管組層級（groupId＝品管組 id）：品管組召集人／品管組副召集人／品管組執行幹事
+ * - 工作小組層級（groupId＝工作小組 id）：品管組組長／品管組審查員（UI 顯示為「組員／審查員」）
+ * 工作小組本身是 groups 文件，以 parentGroupId 指向品管組（Q5 A），不跨組（Q2 A）。
+ *
+ * 本檔全部是純函式（不讀寫 Firestore），供組織架構頁、文件／指標綁定、
+ * 七關送審組別限定共用；呈報鏈通知與逾期提醒本次不做（見 TODO 註解）。
+ */
+
+import {
+  mergeMembership,
+  type Membership,
+} from "./roleIdentity";
+
+/* ================= 角色名（沿用現有角色集合名稱） ================= */
+
+/** 品管組召集人（Q1 A：一位） */
+export const ORG_ROLE_CONVENER = "品管組召集人";
+/** 品管組副召集人（多位） */
+export const ORG_ROLE_VICE_CONVENER = "品管組副召集人";
+/** 品管組執行幹事（多位） */
+export const ORG_ROLE_OFFICER = "品管組執行幹事";
+/** 品管組組長＝工作小組組長（多位平行，Q3 B）。注意與職稱「組長」、七關關卡名「組長」區分。 */
+export const ORG_ROLE_LEADER = "品管組組長";
+/** 品管組審查員＝工作小組組員（多位）。「組員」不是系統角色，底層沿用此角色名。 */
+export const ORG_ROLE_REVIEWER = "品管組審查員";
+
+/** 工作小組組員在 UI 的顯示名（底層角色名仍為品管組審查員）。 */
+export const WORKGROUP_MEMBER_LABEL = "組員／審查員";
+
+/** 品管組層級角色（組織架構頁「品管組」區）。 */
+export const GROUP_LEVEL_ROLES = [
+  ORG_ROLE_CONVENER,
+  ORG_ROLE_VICE_CONVENER,
+  ORG_ROLE_OFFICER,
+] as const;
+
+/** 工作小組層級角色（組織架構頁「工作小組」區）。 */
+export const WORKGROUP_LEVEL_ROLES = [ORG_ROLE_LEADER, ORG_ROLE_REVIEWER] as const;
+
+/** 角色清單排序：召集人 → 副召集人 → 執行幹事 → 組長 → 組員。 */
+export const ORG_ROLE_ORDER: Record<string, number> = {
+  [ORG_ROLE_CONVENER]: 0,
+  [ORG_ROLE_VICE_CONVENER]: 1,
+  [ORG_ROLE_OFFICER]: 2,
+  [ORG_ROLE_LEADER]: 3,
+  [ORG_ROLE_REVIEWER]: 4,
+};
+
+/* ================= 呈報鏈（Q13 B） ================= */
+
+/** 呈報鏈預設：組員 → 組長 → 品管組召集人 → 副主任。 */
+export const DEFAULT_REPORT_CHAIN = [
+  "組員",
+  "組長",
+  ORG_ROLE_CONVENER,
+  "副主任",
+] as const;
+
+/** 呈報鏈可設定的層級（順序即預設呈報順序；自訂鏈只開關／排序這些層級）。 */
+export const REPORT_CHAIN_LEVELS: string[] = [...DEFAULT_REPORT_CHAIN];
+
+/**
+ * 呈報層級 → 找人用的角色／職稱名對照：
+ * - 「組員」層對應品管組審查員角色（Q9 B：組員＝七關審查員關）；
+ * - 「組長」層對應品管組組長角色（Q9 B：小組組長＝七關組長關）；
+ * - 「副主任」是職稱，以人員 title 含「副主任」認定（非角色名）。
+ */
+export const REPORT_CHAIN_ROLE_MAP: Record<string, string> = {
+  組員: ORG_ROLE_REVIEWER,
+  組長: ORG_ROLE_LEADER,
+  [ORG_ROLE_CONVENER]: ORG_ROLE_CONVENER,
+  副主任: "副主任",
+};
+
+/* ================= 輸入型別（最小欄位，供純函式與 UI 共用） ================= */
+
+export interface OrgGroupInput {
+  id: string;
+  name: string;
+  /** Q5 A：有值＝工作小組（指向所屬品管組）；空＝品管組。 */
+  parentGroupId?: string;
+  /** Q13 B：自訂呈報鏈（層級名陣列）；未填／空＝預設鏈。 */
+  reportChain?: string[];
+  /** Q7 C：遷移建議確認紀錄（確認後才生效）。 */
+  orgMigrationConfirmedAt?: string;
+  orgMigrationConfirmedBy?: string;
+}
+
+export interface OrgUserInput {
+  staffId: string;
+  name: string;
+  unitCode: string;
+  /** 職稱（找「副主任」層用；無則空字串）。 */
+  title?: string;
+  memberships: Membership[];
+}
+
+export interface OrgUnitInput {
+  code: string;
+  name: string;
+  /** 所屬品管組 id（空＝未分類）。 */
+  groupId: string;
+}
+
+/* ================= 群組結構 ================= */
+
+/** 是否為工作小組（groups 文件含 parentGroupId）。 */
+export function isWorkGroup(group: OrgGroupInput): boolean {
+  return typeof group.parentGroupId === "string" && group.parentGroupId.trim() !== "";
+}
+
+/** 頂層品管組（排除工作小組）。 */
+export function topLevelGroups<T extends OrgGroupInput>(groups: T[]): T[] {
+  return groups.filter((g) => !isWorkGroup(g));
+}
+
+/** 某品管組下的工作小組（Q2 A：只屬於此組）。 */
+export function workGroupsOf<T extends OrgGroupInput>(groups: T[], parentGroupId: string): T[] {
+  return groups
+    .filter((g) => g.parentGroupId === parentGroupId)
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+}
+
+/* ================= 找人（memberships＋角色名） ================= */
+
+/** 在指定群組（品管組或工作小組）持有指定角色的人。 */
+export function membersWithRole(
+  users: OrgUserInput[],
+  groupId: string,
+  role: string,
+): OrgUserInput[] {
+  return users.filter((u) =>
+    u.memberships.some((m) => m.groupId === groupId && m.roles.includes(role)),
+  );
+}
+
+/** 某人是否為某品管組的召集人（Q12 B 權限判斷用）。 */
+export function isConvenerOf(memberships: Membership[], groupId: string): boolean {
+  return memberships.some(
+    (m) => m.groupId === groupId && m.roles.includes(ORG_ROLE_CONVENER),
+  );
+}
+
+/**
+ * Q12 B：誰可改此品管組的組織架構——系統管理員可改全部；
+ * 召集人只可改自己組；其餘人唯讀。工作小組以其所屬品管組判斷。
+ */
+export function canEditOrgGroup(
+  actor: { isAdmin: boolean; memberships: Membership[] },
+  groupId: string,
+  groups: OrgGroupInput[],
+): boolean {
+  if (actor.isAdmin) return true;
+  const group = groups.find((g) => g.id === groupId);
+  const topGroupId = group && isWorkGroup(group) ? (group.parentGroupId ?? "") : groupId;
+  if (!topGroupId) return false;
+  return isConvenerOf(actor.memberships, topGroupId);
+}
+
+/** 某品管組的召集人（Q1 A：應為一位；多位時全列出，由呼叫端提示取代）。 */
+export function findGroupConveners(users: OrgUserInput[], groupId: string): OrgUserInput[] {
+  return membersWithRole(users, groupId, ORG_ROLE_CONVENER);
+}
+
+/** 某品管組的副召集人（多位）。 */
+export function findGroupViceConveners(users: OrgUserInput[], groupId: string): OrgUserInput[] {
+  return membersWithRole(users, groupId, ORG_ROLE_VICE_CONVENER);
+}
+
+/** 某品管組的執行幹事（多位）。 */
+export function findGroupOfficers(users: OrgUserInput[], groupId: string): OrgUserInput[] {
+  return membersWithRole(users, groupId, ORG_ROLE_OFFICER);
+}
+
+/** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */
+export function findWorkGroupLeaders(users: OrgUserInput[], workGroupId: string): OrgUserInput[] {
+  return membersWithRole(users, workGroupId, ORG_ROLE_LEADER);
+}
+
+/** 某工作小組的組員（＝品管組審查員，多位）。 */
+export function findWorkGroupMembers(users: OrgUserInput[], workGroupId: string): OrgUserInput[] {
+  return membersWithRole(users, workGroupId, ORG_ROLE_REVIEWER);
+}
+
+/* ================= 角色 membership 異動（純函式，回新陣列） ================= */
+
+/** 從 memberships 移除某人在某群組的某角色；該群組角色清空時整列移除。 */
+export function removeRoleFromMembership(
+  memberships: Membership[],
+  groupId: string,
+  role: string,
+): Membership[] {
+  const out: Membership[] = [];
+  for (const m of memberships) {
+    if (m.groupId !== groupId) {
+      out.push({ groupId: m.groupId, roles: [...m.roles] });
+      continue;
+    }
+    const roles = m.roles.filter((r) => r !== role);
+    if (roles.length > 0) out.push({ groupId: m.groupId, roles });
+  }
+  return out;
+}
+
+/** 加入某人在某群組的某角色（沿用 mergeMembership，同群組合併、不產生第二列）。 */
+export function addRoleToMembership(
+  memberships: Membership[],
+  groupId: string,
+  role: string,
+): Membership[] {
+  return mergeMembership(memberships, groupId, [role]);
+}
+
+/**
+ * Q1 A 召集人一位檢查：同一品管組已有召集人、且要加入的是另一人時，
+ * 回傳取代提示（含現任者姓名／職編與原因），由 UI 先提示、確認後才執行取代；
+ * 無現任召集人、或加入的就是現任者時直接通過（ok: true、existing 為空）。
+ */
+export function checkConvenerReplacement(
+  users: OrgUserInput[],
+  groupId: string,
+  newStaffId: string,
+): { ok: boolean; reason: string; existing: OrgUserInput[] } {
+  const existing = findGroupConveners(users, groupId).filter(
+    (u) => u.staffId !== newStaffId,
+  );
+  if (existing.length === 0) return { ok: true, reason: "", existing: [] };
+  const names = existing.map((u) => `${u.name}（${u.staffId}）`).join("、");
+  return {
+    ok: false,
+    reason:
+      `此品管組已有召集人 ${names}（召集人只設一位，Q1 A）。` +
+      `確認後將由新任召集人取代，現任召集人的「${ORG_ROLE_CONVENER}」角色會被移除（其餘角色不受影響）。`,
+    existing,
+  };
+}
+
+/* ================= 角色清單（Q11 B：一人多列） ================= */
+
+export interface OrgRoleRow {
+  /** 所屬品管組 id／名稱。 */
+  groupId: string;
+  groupName: string;
+  /** 工作小組 id／名稱（品管組層級列為空字串）。 */
+  workGroupId: string;
+  workGroupName: string;
+  unitCode: string;
+  unitName: string;
+  staffId: string;
+  name: string;
+  /** 底層角色名（品管組召集人／副召集人／執行幹事／品管組組長／品管組審查員）。 */
+  role: string;
+  /** 顯示用角色名（組員顯示為「組員／審查員」，其餘同角色名）。 */
+  roleLabel: string;
+}
+
+/**
+ * 角色清單列（Q11 B）：
+ * - 品管組層級（召集人／副召集人／執行幹事）：品管組、單位、職編、姓名；
+ * - 工作小組層級（組長／組員）：品管組、工作小組、單位、職編、姓名；
+ * - 一人兼多組時一人多列（每小組一列，職編相同）。
+ * 單位欄顯示人員所屬單位（unitCode），非小組單位（小組無自己的單位歸屬）。
+ */
+export function buildOrgRoleRows(
+  users: OrgUserInput[],
+  groups: OrgGroupInput[],
+  units: OrgUnitInput[],
+): OrgRoleRow[] {
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const unitByCode = new Map(units.map((u) => [u.code, u]));
+  const rows: OrgRoleRow[] = [];
+  for (const user of users) {
+    for (const m of user.memberships) {
+      const group = groupById.get(m.groupId);
+      if (!group) continue;
+      const unit = unitByCode.get(user.unitCode);
+      for (const role of m.roles) {
+        if (isWorkGroup(group)) {
+          // 工作小組層級：只列組長／組員兩種角色
+          if (role !== ORG_ROLE_LEADER && role !== ORG_ROLE_REVIEWER) continue;
+          const parent = groupById.get(group.parentGroupId ?? "");
+          rows.push({
+            groupId: parent?.id ?? "",
+            groupName: parent?.name ?? "",
+            workGroupId: group.id,
+            workGroupName: group.name,
+            unitCode: user.unitCode,
+            unitName: unit?.name ?? user.unitCode,
+            staffId: user.staffId,
+            name: user.name,
+            role,
+            roleLabel: role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role,
+          });
+        } else {
+          // 品管組層級：只列召集人／副召集人／執行幹事三種角色
+          if (
+            role !== ORG_ROLE_CONVENER &&
+            role !== ORG_ROLE_VICE_CONVENER &&
+            role !== ORG_ROLE_OFFICER
+          )
+            continue;
+          rows.push({
+            groupId: group.id,
+            groupName: group.name,
+            workGroupId: "",
+            workGroupName: "",
+            unitCode: user.unitCode,
+            unitName: unit?.name ?? user.unitCode,
+            staffId: user.staffId,
+            name: user.name,
+            role,
+            roleLabel: role,
+          });
+        }
+      }
+    }
+  }
+  rows.sort(
+    (a, b) =>
+      a.groupName.localeCompare(b.groupName, "zh-Hant") ||
+      a.workGroupName.localeCompare(b.workGroupName, "zh-Hant") ||
+      (ORG_ROLE_ORDER[a.role] ?? 99) - (ORG_ROLE_ORDER[b.role] ?? 99) ||
+      a.name.localeCompare(b.name, "zh-Hant"),
+  );
+  return rows;
+}
+
+/* ================= 呈報鏈（Q13 B） ================= */
+
+/** 正規化呈報鏈：只留已知層級、去重、去空白；全空／無效時退回預設鏈。 */
+export function normalizeReportChain(chain: unknown): string[] {
+  if (!Array.isArray(chain)) return [...DEFAULT_REPORT_CHAIN];
+  const out: string[] = [];
+  for (const item of chain) {
+    if (typeof item !== "string") continue;
+    const level = item.trim();
+    if (level && REPORT_CHAIN_LEVELS.includes(level) && !out.includes(level)) {
+      out.push(level);
+    }
+  }
+  return out.length > 0 ? out : [...DEFAULT_REPORT_CHAIN];
+}
+
+/**
+ * 某組的生效呈報鏈：工作小組自訂鏈優先，其次品管組自訂鏈，未設用預設。
+ * 未知層級一律忽略、不炸版。
+ */
+export function resolveReportChain(
+  group: OrgGroupInput | undefined,
+  workGroup?: OrgGroupInput | undefined,
+): string[] {
+  if (workGroup && Array.isArray(workGroup.reportChain) && workGroup.reportChain.length > 0) {
+    return normalizeReportChain(workGroup.reportChain);
+  }
+  if (group && Array.isArray(group.reportChain) && group.reportChain.length > 0) {
+    return normalizeReportChain(group.reportChain);
+  }
+  return [...DEFAULT_REPORT_CHAIN];
+}
+
+/** 呈報鏈檢核：至少一層、皆為已知層級、無重複。 */
+export function validateReportChain(chain: string[]): { ok: boolean; reason: string } {
+  if (chain.length === 0) return { ok: false, reason: "呈報鏈至少須保留一層。" };
+  for (const level of chain) {
+    if (!REPORT_CHAIN_LEVELS.includes(level)) {
+      return { ok: false, reason: `不支援的呈報層級「${level}」。` };
+    }
+  }
+  if (new Set(chain).size !== chain.length) {
+    return { ok: false, reason: "呈報鏈不可重複同一層級。" };
+  }
+  return { ok: true, reason: "" };
+}
+
+/** 某呈報層級的負責人（組員／組長看工作小組；召集人看品管組；副主任看職稱）。 */
+export function findHoldersForLevel(
+  level: string,
+  args: { groupId: string; workGroupId: string; users: OrgUserInput[] },
+): OrgUserInput[] {
+  const { groupId, workGroupId, users } = args;
+  if (level === "組員") {
+    return workGroupId ? findWorkGroupMembers(users, workGroupId) : [];
+  }
+  if (level === "組長") {
+    return workGroupId ? findWorkGroupLeaders(users, workGroupId) : [];
+  }
+  if (level === ORG_ROLE_CONVENER) {
+    return groupId ? findGroupConveners(users, groupId) : [];
+  }
+  if (level === "副主任") {
+    return users.filter((u) => (u.title ?? "").includes("副主任"));
+  }
+  return [];
+}
+
+/**
+ * 呈報上一層：依生效呈報鏈，找 currentLevel 的下一層負責人。
+ * Q1 A「呈第一位」：回傳全部名單（all）與第一位（primary，名單順序第一位）；
+ * 已在最後一層、或下一層無人時回 null（reason 說明原因）。
+ * TODO(呈報鏈通知)：通知上一層（站內通知／Email）與逾期提醒本次不做，
+ * 呈報鏈設定與找人邏輯已完整，通知待後續排程再接。
+ */
+export function nextEscalationTarget(
+  chain: string[],
+  currentLevel: string,
+  args: { groupId: string; workGroupId: string; users: OrgUserInput[] },
+): { level: string; primary: OrgUserInput | null; all: OrgUserInput[] } | null {
+  const idx = chain.indexOf(currentLevel);
+  if (idx === -1) return null;
+  if (idx >= chain.length - 1) return null;
+  const level = chain[idx + 1];
+  const all = findHoldersForLevel(level, args);
+  if (all.length === 0) return null;
+  return { level, primary: all[0], all };
+}
+
+/* ================= 派工（Q10 A） ================= */
+
+export interface ReviewAssignment {
+  workGroupId: string;
+  leaderId: string;
+  memberId: string;
+}
+
+/**
+ * Q10 A：組長指派一位組員（完成即結案，結案條件由呼叫端任務／文件流程判定）。
+ * - 指派者須為該小組組長；被指派者須為該小組組員；一次只指派一位；
+ * - Q4 C：同一人不得在同一案兼任組長與組員（指派自己、或被指派者同時是組長時擋下）。
+ */
+export function assignReviewerToMember(
+  leaderId: string,
+  memberId: string,
+  workGroupId: string,
+  users: OrgUserInput[],
+): { ok: boolean; reason: string; assignment?: ReviewAssignment } {
+  if (!leaderId.trim() || !memberId.trim()) {
+    return { ok: false, reason: "請指定組長與組員。" };
+  }
+  if (!workGroupId.trim()) {
+    return { ok: false, reason: "請指定工作小組。" };
+  }
+  const leaders = findWorkGroupLeaders(users, workGroupId);
+  if (!leaders.some((u) => u.staffId === leaderId)) {
+    return { ok: false, reason: "指派者不是此工作小組的組長。" };
+  }
+  const members = findWorkGroupMembers(users, workGroupId);
+  if (!members.some((u) => u.staffId === memberId)) {
+    return { ok: false, reason: "被指派者不是此工作小組的組員。" };
+  }
+  if (leaderId === memberId) {
+    return { ok: false, reason: "同一人不得在同一案兼任組長與組員（Q4 C）。" };
+  }
+  if (leaders.some((u) => u.staffId === memberId)) {
+    return { ok: false, reason: "被指派者同時是此工作小組的組長，同一案一人只能擔任一個角色（Q4 C）。" };
+  }
+  return { ok: true, reason: "", assignment: { workGroupId, leaderId, memberId } };
+}
+
+/* ================= 同一案一人一角（Q4 C） ================= */
+
+/**
+ * Q4 C：同一人在同一案中若同時符合兩個以上角色（例：既是該案組員又是該案組長），
+ * 送審／指派時擋下並提示。兼任多組多職本身合法，只擋「同一案多角」。
+ * rolesInCase：此人在此案中符合的角色名（例 ["品管組審查員", "品管組組長"]）。
+ */
+export function checkSingleRolePerCase(
+  staffId: string,
+  rolesInCase: string[],
+): { ok: boolean; reason: string } {
+  const distinct = [...new Set(rolesInCase.filter(Boolean))];
+  if (distinct.length <= 1) return { ok: true, reason: "" };
+  return {
+    ok: false,
+    reason: `同一人不得在同一案兼任多個角色（${staffId} 同時為${distinct.join("、")}，Q4 C）。`,
+  };
+}
+
+/** 由 scope 名單算出某人在此案中符合的角色（供 canDecideStep 的 Q4 C 檢查用）。 */
+export function caseRolesOf(
+  staffId: string,
+  scope: { reviewerIds?: string[]; leaderIds?: string[]; convenerIds?: string[] },
+): string[] {
+  const roles: string[] = [];
+  if (scope.reviewerIds?.includes(staffId)) roles.push(ORG_ROLE_REVIEWER);
+  if (scope.leaderIds?.includes(staffId)) roles.push(ORG_ROLE_LEADER);
+  if (scope.convenerIds?.includes(staffId)) roles.push(ORG_ROLE_CONVENER);
+  return roles;
+}
+
+/* ================= 七關送審組別限定（Q9 B） ================= */
+
+export interface ApprovalScope {
+  /** 該案負責小組的組員職編（memberships 含品管組審查員且 groupId＝reviewWorkGroupId 者）。 */
+  reviewerIds: string[];
+  /** 該案負責小組的組長職編。 */
+  leaderIds: string[];
+  /** 該案負責品管組的召集人職編。 */
+  convenerIds: string[];
+}
+
+/**
+ * 由文件／指標的綁定欄位建七關送審 scope：
+ * - 有綁定（reviewGroupId 或 reviewWorkGroupId 有值）時回 scope；
+ * - 無綁定（舊檔兩欄皆空）時回 undefined，canDecideStep 維持現況（認角色名），以免舊案卡死。
+ */
+export function buildApprovalScope(
+  binding: { reviewGroupId?: string; reviewWorkGroupId?: string },
+  users: OrgUserInput[],
+): ApprovalScope | undefined {
+  const reviewGroupId = (binding.reviewGroupId ?? "").trim();
+  const reviewWorkGroupId = (binding.reviewWorkGroupId ?? "").trim();
+  if (!reviewGroupId && !reviewWorkGroupId) return undefined;
+  return {
+    reviewerIds: reviewWorkGroupId
+      ? findWorkGroupMembers(users, reviewWorkGroupId).map((u) => u.staffId)
+      : [],
+    leaderIds: reviewWorkGroupId
+      ? findWorkGroupLeaders(users, reviewWorkGroupId).map((u) => u.staffId)
+      : [],
+    convenerIds: reviewGroupId
+      ? findGroupConveners(users, reviewGroupId).map((u) => u.staffId)
+      : [],
+  };
+}
+
+/* ================= 負責審核組／小組自動帶入（Q8 B） ================= */
+
+/**
+ * 自動帶入對照規則（可讀常數）：
+ * - 文件：按類別找同名品管組；無同名組時退回擬定單位所屬品管組；皆無則留空、不擋。
+ * - 指標：按所屬組別（groupId）直接帶入；工作小組不自動猜，留空（組長接單後再分）。
+ * - 類別→品管組的例外對照（預設空物件＝一律同名；日後管理員有例外需求時在此加一筆即可）。
+ */
+export const CATEGORY_GROUP_OVERRIDES: Record<string, string> = {};
+
+export function autoReviewGroupForDoc(
+  category: string,
+  ownerUnit: string,
+  groups: OrgGroupInput[],
+  units: OrgUnitInput[],
+): { reviewGroupId: string; reviewWorkGroupId: string; reason: string } {
+  const topGroups = topLevelGroups(groups);
+  const wantedName = CATEGORY_GROUP_OVERRIDES[category] ?? category.trim();
+  const byName = wantedName
+    ? topGroups.find((g) => g.name === wantedName)
+    : undefined;
+  if (byName) {
+    return { reviewGroupId: byName.id, reviewWorkGroupId: "", reason: `類別「${category}」對應品管組「${byName.name}」。` };
+  }
+  const unitText = ownerUnit.trim();
+  if (unitText) {
+    const unit = units.find((u) => u.code === unitText || u.name === unitText);
+    const groupId = unit?.groupId ?? "";
+    const group = topGroups.find((g) => g.id === groupId);
+    if (group) {
+      return { reviewGroupId: group.id, reviewWorkGroupId: "", reason: `擬定單位「${unitText}」所屬品管組「${group.name}」。` };
+    }
+  }
+  return { reviewGroupId: "", reviewWorkGroupId: "", reason: "無法對應品管組，留空（未設不擋）。" };
+}
+
+/** 指標：負責審核組＝所屬組別；工作小組留空（組長接單後再分）。 */
+export function autoReviewGroupForIndicator(
+  groupId: string,
+): { reviewGroupId: string; reviewWorkGroupId: string } {
+  return { reviewGroupId: groupId.trim(), reviewWorkGroupId: "" };
+}
+
+/* ================= 舊資料遷移建議（Q7 C） ================= */
+
+export interface OrgMigrationSuggestion {
+  groupId: string;
+  groupName: string;
+  conveners: OrgUserInput[];
+  viceConveners: OrgUserInput[];
+  officers: OrgUserInput[];
+  /** 現有「品管組組長」角色、但未歸屬任何工作小組者（不自動指派到任一小組）。 */
+  leadersWithoutWorkGroup: OrgUserInput[];
+  /** 須管理員留意的提醒（例：召集人候選多位，請確認一位）。 */
+  warnings: string[];
+  /** 是否已確認生效。 */
+  confirmed: boolean;
+  confirmedBy: string;
+  confirmedAt: string;
+}
+
+/**
+ * Q7 C：系統依現有 memberships 算建議名單（純函式，不寫庫）。
+ * 管理員須在組織架構頁逐組按「確認生效」才算生效；未確認前維持現況。
+ */
+export function suggestOrgMigration(
+  users: OrgUserInput[],
+  groups: OrgGroupInput[],
+): OrgMigrationSuggestion[] {
+  const workGroupIds = new Set(groups.filter(isWorkGroup).map((g) => g.id));
+  return topLevelGroups(groups).map((group) => {
+    const conveners = findGroupConveners(users, group.id);
+    const viceConveners = findGroupViceConveners(users, group.id);
+    const officers = findGroupOfficers(users, group.id);
+    const leadersWithoutWorkGroup = users.filter((u) =>
+      u.memberships.some(
+        (m) =>
+          m.groupId === group.id &&
+          m.roles.includes(ORG_ROLE_LEADER) &&
+          !u.memberships.some(
+            (m2) => workGroupIds.has(m2.groupId) && m2.roles.includes(ORG_ROLE_LEADER),
+          ),
+      ),
+    );
+    const warnings: string[] = [];
+    if (conveners.length > 1) {
+      warnings.push(
+        `召集人候選多位（${conveners.length} 位），召集人只設一位（Q1 A），確認時請選一位。`,
+      );
+    }
+    if (conveners.length === 0) {
+      warnings.push("尚無召集人候選人，請管理員補設。");
+    }
+    if (leadersWithoutWorkGroup.length > 0) {
+      warnings.push(
+        `${leadersWithoutWorkGroup.length} 位組長尚未歸屬工作小組，確認後請再指派到小組（不自動指派）。`,
+      );
+    }
+    return {
+      groupId: group.id,
+      groupName: group.name,
+      conveners,
+      viceConveners,
+      officers,
+      leadersWithoutWorkGroup,
+      warnings,
+      confirmed: Boolean(group.orgMigrationConfirmedAt),
+      confirmedBy: group.orgMigrationConfirmedBy ?? "",
+      confirmedAt: group.orgMigrationConfirmedAt ?? "",
+    };
+  });
+}
+
+/**
+ * Q7 C 確認生效（純函式，回傳更新後的群組紀錄；寫庫由呼叫端執行）。
+ * 確認本身不改任何 memberships（建議名單本就來自現有 memberships），
+ * 只標記該組已確認；未確認前維持現況，不自動全量寫入。
+ */
+export function confirmMigration(
+  group: OrgGroupInput,
+  actorId: string,
+  nowISO: string = new Date().toISOString(),
+): OrgGroupInput {
+  return {
+    ...group,
+    orgMigrationConfirmedAt: nowISO,
+    orgMigrationConfirmedBy: actorId,
+  };
+}
