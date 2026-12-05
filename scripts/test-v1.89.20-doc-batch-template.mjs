@@ -162,9 +162,9 @@ check("未傳人員名單時不比對負責人、不警告", () => {
   assert(warnings.length === 0, `未傳名單時不應有警告，實為 ${warnings.join("｜")}`);
 });
 
-/* ---------------- 4. 仍擋列者 ---------------- */
+/* ---------------- 4. 寬鬆匯入：只有編號未填擋列 ---------------- */
 
-check("編號缺失／重複、類別不在五類、版次格式錯、狀態不在四項皆擋列", () => {
+check("寬鬆匯入：編號未填唯一擋列；重複編號跳過不擋其他列；類別／版次／狀態填錯改警告、仍匯入", () => {
   const rows = [
     H,
     row({ "類別": "照護標準", "編號": "", "名稱": "缺編號" }),
@@ -174,31 +174,50 @@ check("編號缺失／重複、類別不在五類、版次格式錯、狀態不�
     row({ "類別": "照護標準", "編號": "C-013", "名稱": "版次錯誤", "版次": "第一版" }),
     row({ "類別": "照護標準", "編號": "C-014", "名稱": "狀態錯誤", "狀態": "已核准" }),
   ];
-  const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
-  assert(valid.length === 1, `應只通過 1 列，實為 ${valid.length} 列`);
-  assert(valid[0].code === "C-010", "通過的應為第一筆 C-010");
-  assert(errors.length === 5, `應擋 5 列，實為 ${errors.length} 列：${errors.join("｜")}`);
-  assert(errors.some((e) => e.includes("編號未填")), "應擋編號未填");
-  assert(errors.some((e) => e.includes("已存在")), "應擋重複編號");
-  assert(errors.some((e) => e.includes("不在五類")), "應擋類別不在五類");
-  assert(errors.some((e) => e.includes("版次")), "應擋版次格式錯");
-  assert(errors.some((e) => e.includes("狀態") && e.includes("已核准")), "應擋狀態不在四項");
+  const { valid, errors, warnings, skipped } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
+  assert(valid.length === 4, `應通過 4 列（C-010 第一筆、類別／版次／狀態錯誤列），實為 ${valid.length} 列`);
+  assert(valid[0].code === "C-010", "通過的第一列應為 C-010");
+  assert(valid.find((item) => item.code === "C-011")?.category === "照護標準", "類別不在五類應警告並預設照護標準匯入");
+  assert(valid.find((item) => item.code === "C-013")?.version === "v1.0", "版次格式錯應警告並預設 v1.0 匯入");
+  assert(valid.find((item) => item.code === "C-014")?.status === "正式", "狀態不在四項應警告並預設正式匯入");
+  assert(errors.length === 1 && errors[0].includes("編號未填"), `應只擋編號未填 1 列，實為 ${errors.join("｜")}`);
+  assert(skipped.length === 1 && skipped[0].includes("C-010") && skipped[0].includes("已跳過"), `重複編號應跳過 1 列並列原因，實為 ${skipped.join("｜")}`);
+  assert(warnings.some((w) => w.includes("C-011") && w.includes("不在五類")), "類別錯誤應列警告");
+  assert(warnings.some((w) => w.includes("C-013") && w.includes("版次")), "版次錯誤應列警告");
+  assert(warnings.some((w) => w.includes("C-014") && w.includes("狀態")), "狀態錯誤應列警告");
 });
 
-check("舊檔 legacy：下次審閱日／適用範圍欄仍讀入、子類不合仍擋列", () => {
+check("寬鬆匯入：與庫內已存在編號重複亦跳過（不覆寫），檔內重複註明第幾列", () => {
+  const rows = [
+    H,
+    row({ "類別": "照護標準", "編號": "C-100", "名稱": "庫內重複" }),
+    row({ "類別": "照護標準", "編號": "C-101", "名稱": "第一筆" }),
+    row({ "類別": "照護標準", "編號": "C-101", "名稱": "檔內重複" }),
+  ];
+  const { valid, errors, skipped } = lib.parseGuidelineDocImportRows(rows, new Set(["C-100"]), { knownOwnerNames: knownNames });
+  assert(valid.length === 1 && valid[0].code === "C-101", "應只通過 C-101 第一筆");
+  assert(errors.length === 0, `應無擋列錯誤，實為 ${errors.join("｜")}`);
+  assert(skipped.length === 2, `應跳過 2 列，實為 ${skipped.join("｜")}`);
+  assert(skipped[0].includes("已存在") && skipped[0].includes("C-100"), "庫內重複應註明已存在");
+  assert(skipped[1].includes("第 3 列") && skipped[1].includes("第 4 列") && skipped[1].includes("重複"), `檔內重複應註明與第幾列重複，實為 ${skipped[1]}`);
+});
+
+check("舊檔 legacy：下次審閱日／適用範圍欄仍讀入、子類不合改警告並清空匯入", () => {
   const oldHeader = ["類別", "編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "狀態", "子類", "版次", "下次審閱日", "適用範圍", "附件", "修訂摘要"];
   const rows = [
     oldHeader,
     ["照護標準", "C-030", "子類正確", "9B", "廖苡凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "專科", "v1.0", "2025-01-15", "全院", "", ""],
     ["照護標準", "C-031", "子類錯誤", "9B", "廖苡凱", "2024-01-15", "2024-01-15", "2024-01-15", "正式", "結構類", "v1.0", "2025-01-15", "全院", "", ""],
   ];
-  const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
-  assert(valid.length === 1, `應只通過 1 列，實為 ${valid.length} 列`);
-  assert(valid[0].code === "C-030", "通過的應為 C-030");
+  const { valid, errors, warnings } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
+  assert(valid.length === 2, `兩列皆應通過（子類不合改警告清空），實為 ${valid.length} 列`);
+  assert(valid[0].code === "C-030", "通過的第一列應為 C-030");
   assert(valid[0].subCategory === "專科", "舊檔子類應存入模型");
   assert(valid[0].nextReviewDate === "2025-01-15", "舊檔下次審閱日應存入模型");
   assert(valid[0].scope === "全院", "舊檔適用範圍應存入模型");
-  assert(errors.length === 1 && errors[0].includes("不屬於"), `子類不合應擋列，實為 ${errors.join("｜")}`);
+  assert(valid[1].subCategory === "", "子類不合應清空子類匯入");
+  assert(errors.length === 0, `應無擋列錯誤，實為 ${errors.join("｜")}`);
+  assert(warnings.length === 1 && warnings[0].includes("不屬於") && warnings[0].includes("C-031"), `子類不合應列警告，實為 ${warnings.join("｜")}`);
 });
 
 /* ---------------- 5. 狀態欄 ---------------- */
@@ -268,11 +287,12 @@ check("Word 缺值／負責人查無此人同樣寬鬆通過並列警告；舊�
   assert(warnings.some((w) => w.includes("修訂日期未填") && w.includes("審閱日期未填")), `警告應註明缺的日期，實為 ${warnings.join("｜")}`);
 });
 
-check("Word 狀態非法仍擋下該檔", () => {
+check("Word 狀態非法改警告並預設正式匯入（與 Excel 同一套寬鬆邏輯）", () => {
   const text = "編號：護理-腫瘤-3-0042\n\n名稱：狀態錯誤文件\n\n狀態：已核准";
-  const { row, error } = lib.parseGuidelineDocFromWordText(text, "word3.docx", new Set());
-  assert(!row, "狀態非法應無列");
-  assert(error.includes("狀態"), `錯誤應提到狀態，實為 ${error}`);
+  const { row, error, warnings } = lib.parseGuidelineDocFromWordText(text, "word3.docx", new Set());
+  assert(row && row.status === "正式", `狀態非法應警告並預設正式匯入，實為 ${row?.status}`);
+  assert(!error, `應無錯誤，實為 ${error}`);
+  assert(warnings.some((w) => w.includes("狀態") && w.includes("已核准")), `警告應提到狀態原值，實為 ${warnings.join("｜")}`);
 });
 
 /* ---------------- 7. 靜態接線 ---------------- */
@@ -284,8 +304,8 @@ check("文件頁匯入結果顯示 warnings（提醒）、載入 users 姓名比
   assert(page.includes('loadRefCollection("users")'), "人員名單應取自 users 集合");
   assert(page.includes("狀態：草稿／送審中／正式／廢止"), "匯入說明應提到狀態欄選項");
   assert(page.includes("測試期間寬鬆驗證"), "匯入說明應提到測試期間寬鬆驗證");
-  assert(page.includes("warnings: result.warnings") || page.includes("warnings: result.warnings"), "Excel 匯入結果應帶 warnings");
-  assert(page.includes("warnings, code: row.code"), "Word 匯入結果應帶 warnings");
+  assert(page.includes("warnings: result.warnings"), "Excel 匯入結果應帶 warnings");
+  assert(page.includes("warnings, skipped: [], code: row.code"), "Word 匯入結果應帶 warnings");
 });
 
 console.log(`\nPASS ${pass} checks`);

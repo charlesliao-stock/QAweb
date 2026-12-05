@@ -308,17 +308,18 @@ check("編號缺失失敗：全文無編號，該檔不匯入", () => {
   assert(error.includes("編號未填"), `錯誤應提及編號未填，實際：${error}`);
 });
 
-check("編號重複失敗（既有）：編號已在系統，該檔不匯入", () => {
-  const { row, error } = lib.parseGuidelineDocFromWordText(
+check("編號重複跳過（既有）：編號已在系統，該檔跳過、不擋其他檔", () => {
+  const { row, error, skipped } = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0029\n\n主題：重複編號文件",
     "重複.docx",
     new Set(["護理-腫瘤-3-0029"]),
   );
   assert(row === null, "編號重複應無匯入列");
-  assert(error.includes("已存在"), `錯誤應提及編號已存在，實際：${error}`);
+  assert(!error, `重複編號不應是錯誤，實際：${error}`);
+  assert(skipped.includes("已存在") && skipped.includes("已跳過"), `跳過原因應提及編號已存在，實際：${skipped}`);
 });
 
-check("編號重複失敗（本批內）：同批第二檔用同一編號，該檔不匯入", () => {
+check("編號重複跳過（本批內）：同批第二檔用同一編號，該檔跳過", () => {
   const seen = new Set();
   const first = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0035\n\n主題：第一檔",
@@ -333,37 +334,41 @@ check("編號重複失敗（本批內）：同批第二檔用同一編號，該�
     seen,
   );
   assert(second.row === null, "同批重複編號應無匯入列");
-  assert(second.error.includes("已存在"), `錯誤應提及編號已存在，實際：${second.error}`);
+  assert(!second.error, `重複編號不應是錯誤，實際：${second.error}`);
+  assert(second.skipped.includes("已存在") && second.skipped.includes("已跳過"), `跳過原因應提及編號已存在，實際：${second.skipped}`);
 });
 
-check("類別錯誤失敗：類別不在五類，該檔不匯入", () => {
-  const { row, error } = lib.parseGuidelineDocFromWordText(
+check("類別錯誤改警告並預設照護標準匯入（與 Excel 同一套寬鬆邏輯）", () => {
+  const { row, error, warnings } = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0036\n\n主題：類別錯誤\n\n類別：不知道的類別",
     "類別錯誤.docx",
     new Set(),
   );
-  assert(row === null, "類別錯誤應無匯入列");
-  assert(error.includes("不在五類"), `錯誤應提及不在五類，實際：${error}`);
+  assert(row && row.category === "照護標準", `類別錯誤應預設照護標準匯入，實際：${row?.category}`);
+  assert(!error, `應無錯誤，實際：${error}`);
+  assert(warnings.some((w) => w.includes("不在五類")), `警告應提及不在五類，實際：${warnings.join("｜")}`);
 });
 
-check("子類錯誤失敗：子類不屬於該類別，該檔不匯入", () => {
-  const { row, error } = lib.parseGuidelineDocFromWordText(
+check("子類錯誤改警告並清空匯入：子類不屬於該類別，該檔仍匯入（子類留空）", () => {
+  const { row, error, warnings } = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0037\n\n主題：子類錯誤\n\n類別：照護標準\n\n子類：結構類",
     "子類錯誤.docx",
     new Set(),
   );
-  assert(row === null, "子類不合應無匯入列");
-  assert(error.includes("不屬於"), `錯誤應提及子類不屬於類別，實際：${error}`);
+  assert(row && row.subCategory === "", `子類不合應清空子類匯入，實際：${row?.subCategory}`);
+  assert(!error, `應無錯誤，實際：${error}`);
+  assert(warnings.some((w) => w.includes("不屬於")), `警告應提及子類不屬於類別，實際：${warnings.join("｜")}`);
 });
 
-check("版次錯誤失敗：版次非 vX.Y，該檔不匯入", () => {
-  const { row, error } = lib.parseGuidelineDocFromWordText(
+check("版次錯誤改警告並預設 v1.0 匯入：版次非 vX.Y，該檔仍匯入", () => {
+  const { row, error, warnings } = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0038\n\n主題：版次錯誤\n\n版次：v1.0.0",
     "版次錯誤.docx",
     new Set(),
   );
-  assert(row === null, "版次錯誤應無匯入列");
-  assert(error.includes("版次"), `錯誤應提及版次，實際：${error}`);
+  assert(row && row.version === "v1.0", `版次錯誤應預設 v1.0 匯入，實際：${row?.version}`);
+  assert(!error, `應無錯誤，實際：${error}`);
+  assert(warnings.some((w) => w.includes("版次")), `警告應提及版次，實際：${warnings.join("｜")}`);
 });
 
 /* ---------------- 5. 通過的列轉正式文件 ---------------- */

@@ -54,7 +54,6 @@ import {
   DOCUMENT_REVIEW_ORDER,
   DOCUMENT_STATUSES,
   DOCUMENT_STATUS_MANUAL_TEST_MODE,
-  DOCUMENT_SUBCATEGORIES,
   abolishPrecheck,
   approvalChecklistProgress,
   assignApprovalStepAssignee,
@@ -90,6 +89,7 @@ import {
   receiptProgress,
   refreshReviewCaseStatus,
   resolveApprovalTemplateSteps,
+  resolveSubCategories,
   reviewDueDates,
   reviewScheduleText,
   saveApprovalSettings,
@@ -183,6 +183,28 @@ function WorkNotesEditor({
   );
 }
 
+/** 子類設定草稿：設定值（生效對照）轉每類別頓號分隔文字，供設定區輸入框編輯。 */
+function subCategoryTextFromSettings(settings: DocumentApprovalSettings | null): Record<string, string> {
+  const resolved = resolveSubCategories(settings?.subCategories ?? null);
+  const out: Record<string, string> = {};
+  for (const category of DOCUMENT_CATEGORIES) out[category] = resolved[category].join("、");
+  return out;
+}
+
+/** 子類設定草稿轉儲存值：頓號／逗號／換行分隔，去空白、去空字串、去重。 */
+function subCategoriesFromText(text: Record<string, string>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const category of DOCUMENT_CATEGORIES) {
+    const items: string[] = [];
+    for (const item of (text[category] ?? "").split(/[、,，\n]+/)) {
+      const value = item.trim();
+      if (value && !items.includes(value)) items.push(value);
+    }
+    out[category] = items;
+  }
+  return out;
+}
+
 export function DocumentsPage({ onAction }: { onAction: (message: string) => void }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
@@ -223,6 +245,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [revisionIntervalMonths, setRevisionIntervalMonths] = useState(36);
   const [escalateRole, setEscalateRole] = useState("");
   const [manualRemindEnabled, setManualRemindEnabled] = useState(true);
+  // 子類設定草稿：每類別以頓號分隔的子類文字（管理員設定區「子類設定」小節編輯，
+  // 與模板／定期審閱設定同一顆儲存按鈕存入 systemParams/documentApprovalSettings）。
+  const [subCategoryText, setSubCategoryText] = useState<Record<string, string>>({});
   const [decisionNote, setDecisionNote] = useState("");
   const [assignId, setAssignId] = useState("");
   const [assignName, setAssignName] = useState("");
@@ -235,7 +260,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; warnings: string[]; code?: string; version?: string }[]>([]);
+  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[]; code?: string; version?: string }[]>([]);
   const importFileRef = useRef<HTMLInputElement>(null);
   const importWordFileRef = useRef<HTMLInputElement>(null);
   // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄）
@@ -319,10 +344,20 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   useEffect(() => {
     let alive = true;
     loadApprovalSettings()
-      .then((value) => { if (alive) setSettings(value); })
+      .then((value) => {
+        if (!alive) return;
+        setSettings(value);
+        setSubCategoryText(subCategoryTextFromSettings(value));
+      })
       .catch(() => { if (alive) setSettings(null); });
     return () => { alive = false; };
   }, []);
+
+  // 生效的子類對照（管理端設定＋預設值逐類別 fallback；設定未載入時全用預設值）。
+  const effectiveSubCategories = useMemo(
+    () => resolveSubCategories(settings?.subCategories ?? null),
+    [settings?.subCategories],
+  );
 
   // 切換模板對象時，載入該對象的關卡（未設定者用預設七關）。
   const openTemplateFor = (key: string) => {
@@ -336,6 +371,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
       setRevisionIntervalMonths(settings.review.revisionIntervalMonths);
       setEscalateRole(settings.review.overdueEscalateRole);
       setManualRemindEnabled(settings.review.manualRemindEnabled);
+      setSubCategoryText(subCategoryTextFromSettings(settings));
     }
   };
 
@@ -368,10 +404,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           overdueEscalateRole: escalateRole.trim(),
           manualRemindEnabled,
         },
+        subCategories: subCategoriesFromText(subCategoryText),
       };
       await saveApprovalSettings(next, { id: actorId, name: actorName });
       setSettings(next);
-      onAction("審核模板與定期審閱設定已儲存（第 4 期：提醒天數／次數、年度審閱與修訂間隔月數與逾期升級對象皆可設定）");
+      onAction("審核模板、子類設定與定期審閱設定已儲存（第 4 期：提醒天數／次數、年度審閱與修訂間隔月數與逾期升級對象皆可設定）");
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
     } finally {
@@ -544,8 +581,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 第 5 期：批次匯入（Excel／CSV；只擋錯誤的列，通過的照常匯入成第 1 版＋版本快照；
-  // 狀態依「狀態」欄，未填預設正式；測試期間欄位缺值／負責人查無此人只警告不擋列）。
+  // 第 5 期：批次匯入（Excel／CSV；錯誤不阻擋、先匯入：重複編號的列跳過、其餘驗證錯誤
+  // 改警告並以預設值／清空子類匯入，只有編號未填擋列；寫入單列失敗續跑其他列；
+  // 多檔同批共用去重集合，後面的檔含前面已匯入的編號亦跳過）。
   // 負責人比對用人員名單（users 集合姓名）：載入失敗時回傳 undefined，略過比對、不擋匯入。
   const loadKnownOwnerNames = async (): Promise<Set<string> | undefined> => {
     try {
@@ -566,18 +604,20 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     setError("");
     try {
       const knownOwnerNames = await loadKnownOwnerNames();
-      const results: { fileName: string; imported: number; errors: string[]; warnings: string[] }[] = [];
+      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[] }[] = [];
+      // 多檔同批共用去重集合（寫入成功的編號即時加入，見 importGuidelineDocs）。
+      const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
       for (const file of list) {
         const sheets = await readWorkbookFile(file);
         const rows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
-        const existing = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
-        const result = await importGuidelineDocs(rows, existing, { id: actorId, name: actorName }, { knownOwnerNames });
-        results.push({ fileName: file.name, imported: result.imported, errors: result.errors, warnings: result.warnings });
+        const result = await importGuidelineDocs(rows, seen, { id: actorId, name: actorName }, { knownOwnerNames, subCategories: effectiveSubCategories });
+        results.push({ fileName: file.name, imported: result.imported, errors: result.errors, warnings: result.warnings, skipped: result.skipped });
       }
       setImportResults(results);
       await reload();
       const total = results.reduce((sum, item) => sum + item.imported, 0);
-      onAction(`批次匯入完成：共匯入 ${total} 份文件（版次於匯入時登錄）`);
+      const skippedTotal = results.reduce((sum, item) => sum + item.skipped.length, 0);
+      onAction(`批次匯入完成：共匯入 ${total} 份文件${skippedTotal > 0 ? `，跳過重複編號 ${skippedTotal} 列` : ""}（版次於匯入時登錄）`);
     } catch (cause) {
       setError(toErrorMessage(cause, "批次匯入失敗，請確認檔案格式（Excel／CSV，工作表「文件清單」）。"));
     } finally {
@@ -586,7 +626,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；只擋錯誤的檔，通過的照常匯入成第 1 版＋版本快照；
+  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；錯誤不阻擋、先匯入：重複編號跳過、
+  // 其餘驗證錯誤改警告並以預設值／清空子類匯入，只有編號未填擋該檔；
   // 狀態依內文「狀態：」標記，未填預設正式；測試期間欄位缺值／負責人查無此人只警告不擋）。
   // 不支援 .doc（舊版二進位格式）、PDF、圖片掃描檔——選到時逐檔擋下並列原因，不擋其他正確檔案。
   const handleImportWordFiles = async (files: FileList | File[]) => {
@@ -596,34 +637,44 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     setError("");
     try {
       const knownOwnerNames = await loadKnownOwnerNames();
-      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; code?: string; version?: string }[] = [];
+      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[]; code?: string; version?: string }[] = [];
       const seen = new Set(docs.map((item) => item.code.trim()).filter(Boolean));
       for (const file of list) {
         if (!/\.docx$/i.test(file.name)) {
           const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "（無副檔名）";
-          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`], warnings: [] });
+          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`], warnings: [], skipped: [] });
           continue;
         }
         try {
           const text = await extractDocxText(file);
-          const { row, error, warnings } = parseGuidelineDocFromWordText(text, file.name, seen, { knownOwnerNames });
+          const { row, error, warnings, skipped } = parseGuidelineDocFromWordText(text, file.name, seen, { knownOwnerNames, subCategories: effectiveSubCategories });
+          if (skipped) {
+            results.push({ fileName: file.name, imported: 0, errors: [], warnings, skipped: [skipped] });
+            continue;
+          }
           if (!row) {
-            results.push({ fileName: file.name, imported: 0, errors: [error], warnings: [] });
+            results.push({ fileName: file.name, imported: 0, errors: [error], warnings: [], skipped: [] });
             continue;
           }
           const doc = buildImportedGuidelineDoc(row, { id: actorId, name: actorName });
-          await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
-          await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
+          try {
+            await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
+            await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
+          } catch (cause) {
+            results.push({ fileName: file.name, imported: 0, errors: [`編號「${row.code}」寫入失敗（${toErrorMessage(cause, "寫入失敗")}），其餘檔案已繼續匯入。`], warnings, skipped: [] });
+            continue;
+          }
           seen.add(row.code);
-          results.push({ fileName: file.name, imported: 1, errors: [], warnings, code: row.code, version: row.version });
+          results.push({ fileName: file.name, imported: 1, errors: [], warnings, skipped: [], code: row.code, version: row.version });
         } catch (cause) {
-          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")], warnings: [] });
+          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")], warnings: [], skipped: [] });
         }
       }
       setImportResults(results);
       await reload();
       const succeeded = results.filter((item) => item.imported > 0).length;
-      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded} 件（版次於匯入時登錄）`);
+      const skippedCount = results.filter((item) => item.skipped.length > 0).length;
+      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded - skippedCount} 件、跳過重複編號 ${skippedCount} 件（版次於匯入時登錄）`);
     } catch (cause) {
       setError(toErrorMessage(cause, "Word 批次匯入失敗，請確認檔案格式（.docx，一檔一份文件）。"));
     } finally {
@@ -756,12 +807,23 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     }
   };
 
-  // 表單子類選項依類別連動（無子類的類別下拉停用、值留空）。
-  const subCategories = draft ? DOCUMENT_SUBCATEGORIES[draft.category] : [];
-  // 模板設定對象：預設＋五類（子類已加回基本資料，2026-12-05；
-  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用，此下拉仍只提供預設＋五類選取）。
+  // 表單子類選項依類別連動（讀管理端設定＋預設值 fallback；無子類的類別下拉停用、值留空）。
+  // 舊文件子類值若已不在現行清單內，仍保留為選項（顯示「（舊值）」），不靜默清空。
+  const subCategories = draft ? effectiveSubCategories[draft.category] : [];
+  const formSubCategories = draft && draft.subCategory && !subCategories.includes(draft.subCategory)
+    ? [...subCategories, draft.subCategory]
+    : subCategories;
+  // 模板設定對象：預設＋五類＋現有全部「類別／子類」（子類已加回基本資料，2026-12-05；
+  // 新子類可在此選「類別／子類」設專屬模板，未設專屬模板者送審時退回類別模板；
+  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用）。
   // 不新增關卡名稱，只開關／排序。
-  const templateKeyOptions = useMemo(() => ["預設", ...DOCUMENT_CATEGORIES], []);
+  const templateKeyOptions = useMemo(() => {
+    const keys = ["預設", ...DOCUMENT_CATEGORIES];
+    for (const category of DOCUMENT_CATEGORIES) {
+      for (const sub of effectiveSubCategories[category]) keys.push(`${category}／${sub}`);
+    }
+    return keys;
+  }, [effectiveSubCategories]);
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
@@ -863,7 +925,24 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                 <>
                   <p className="settings-note">
                     T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
-                    未設定的種類沿用預設模板。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（該欄已從表單／範本隱藏，新文件恆空、每年審閱未排定；是否改以設定重算未定案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。
+                    未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日現行讀下次審閱日（該欄已從表單／範本隱藏，新文件恆空、每年審閱未排定；是否改以設定重算未定案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
+                  </p>
+                  <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
+                  <div className="capa-form-grid two">
+                    {DOCUMENT_CATEGORIES.map((category) => (
+                      <label className="form-field" key={category}>{category}子類
+                        <input
+                          className="text-input"
+                          value={subCategoryText[category] ?? ""}
+                          onChange={(event) => setSubCategoryText((current) => ({ ...current, [category]: event.target.value }))}
+                          placeholder={category === "護理技術" || category === "作業指導書" ? "無子類（留空）" : "例如 專科、技術、管路"}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="settings-note">
+                    子類異動後，新增／編輯表單的子類下拉、批次匯入的子類驗證與模板對象下拉同步更新；
+                    舊文件子類值若不在新清單內，編輯時仍顯示為「（舊值，不在現行清單）」保留、不靜默清空。
                   </p>
                   <div className="capa-form-grid two">
                     <label className="form-field">模板對象
@@ -984,11 +1063,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               {importOpen && (
                 <>
                   <p className="settings-note">
-                    編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號整列擋下）。
+                    編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號的列跳過、不覆寫舊檔，不擋其他列）。
                     匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態（狀態：草稿／送審中／正式／廢止，未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／子類：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
                     匯入成第 1 版，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
                     衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
-                    測試期間寬鬆驗證：欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。
+                    測試期間寬鬆驗證：只有編號未填擋列；編號已存在的列跳過；類別、子類、版次、狀態填錯只提醒、仍匯入（子類填錯／對不上時清空子類匯入，無子類類別填了子類亦清空匯入；版次格式錯預設 v1.0、狀態不在四項預設正式、類別不在五類預設照護標準）；欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。寫入時單列失敗亦只記該列、其餘列繼續匯入。
                   </p>
                   <div className="capa-action-bar">
                     <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
@@ -999,7 +1078,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                   </div>
                   {importResults.map((result, index) => (
                     <div key={`${result.fileName}-${index}`}>
-                      <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `匯入 ${result.imported} 份${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}。`}</p>
+                      <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `匯入 ${result.imported} 份${result.skipped.length > 0 ? `，跳過重複編號 ${result.skipped.length} 列` : ""}${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}${result.warnings.length > 0 ? `，${result.warnings.length} 則提醒` : ""}。`}</p>
+                      {result.skipped.map((line, lineIndex) => <p key={`skip-${lineIndex}`}><small>跳過：{line}</small></p>)}
                       {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
                       {result.warnings.map((line, lineIndex) => <p key={`warn-${lineIndex}`}><small>提醒：{line}</small></p>)}
                     </div>
@@ -1267,9 +1347,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               </select>
             </label>
             <label className="form-field">子類
-              <select className="text-input" value={draft.subCategory} onChange={(event) => updateDraft({ subCategory: event.target.value })} disabled={subCategories.length === 0}>
+              <select className="text-input" value={draft.subCategory} onChange={(event) => updateDraft({ subCategory: event.target.value })} disabled={subCategories.length === 0 && !draft.subCategory}>
                 <option value="">（無子類）</option>
-                {subCategories.map((item) => <option key={item} value={item}>{item}</option>)}
+                {formSubCategories.map((item) => <option key={item} value={item}>{item}{draft.subCategory === item && !subCategories.includes(item) ? "（舊值，不在現行清單）" : ""}</option>)}
               </select>
             </label>
             <label className="form-field">擬定單位

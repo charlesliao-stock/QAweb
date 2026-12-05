@@ -204,15 +204,18 @@ check("第 5 期：匯入範本表頭依序為類別／子類／編號／名稱�
     ["不是五類", "", "C-999", "類別錯誤", "", "", "", "", "", "", "", "", ""],
     ["護理技術", "", "C-100", "版次預設", "", "", "", "", "", "", "", "", ""],
   ];
-  const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set());
-  if (valid.length !== 2) throw new Error(`應通過 2 列，實為 ${valid.length} 列`);
-  if (errors.length !== 3) throw new Error(`應擋 3 列，實為 ${errors.length} 列：${errors.join("｜")}`);
+  const { valid, errors, warnings, skipped } = lib.parseGuidelineDocImportRows(rows, new Set());
+  if (valid.length !== 3) throw new Error(`應通過 3 列（重複編號跳過、類別錯誤改警告匯入），實為 ${valid.length} 列`);
+  if (errors.length !== 1) throw new Error(`應只擋編號未填 1 列，實為 ${errors.length} 列：${errors.join("｜")}`);
+  if (skipped.length !== 1) throw new Error(`應跳過重複編號 1 列，實為 ${skipped.length} 列：${skipped.join("｜")}`);
+  if (!warnings.some((w) => w.includes("C-999") && w.includes("不在五類"))) throw new Error("類別錯誤列應列警告");
   if (valid[0].version !== "v2.0") throw new Error("版次有填應用填的版次");
-  if (valid[1].version !== "v1.0") throw new Error("版次未填應預設 v1.0");
+  if (valid[2].version !== "v1.0") throw new Error("版次未填應預設 v1.0");
   if (valid[0].status !== "正式") throw new Error("狀態有填「正式」應用填的狀態");
-  if (valid[1].status !== "正式") throw new Error("狀態未填應預設正式");
+  if (valid[2].status !== "正式") throw new Error("狀態未填應預設正式");
   const existing = lib.parseGuidelineDocImportRows(rows, new Set(["護理-腫瘤-3-0029"]));
-  if (existing.valid.length !== 1) throw new Error("既有編號應整列擋下");
+  if (existing.valid.length !== 2) throw new Error("既有編號兩列應跳過、其餘兩列（類別錯誤改警告、C-100）應通過");
+  if (existing.skipped.length !== 2) throw new Error("既有編號應跳過 2 列");
 });
 
 check("第 5 期：匯入成正式文件，版次於匯入時登錄、軌跡記批次匯入", () => {

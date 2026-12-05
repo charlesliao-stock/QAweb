@@ -289,6 +289,10 @@
       "suite": "static",
       "expect": "pass"
     },
+    "scripts/test-v1.89.23-doc-import-lenient-subcat.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
     "scripts/test-v1.25-nqmis-3items.mjs": {
       "suite": "bundle",
       "expect": "pass"

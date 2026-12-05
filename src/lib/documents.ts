@@ -45,7 +45,8 @@ export const DOCUMENT_CATEGORIES = [
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
 /** 子類：照護標準（專科／技術／管路）、護理指標（結構／過程／結果）、衛教教材（書面／影音／電子書）。
- * 護理技術／作業指導書無子類（表單下拉停用、值留空）。 */
+ * 護理技術／作業指導書無子類（表單下拉停用、值留空）。
+ * 此為預設值；管理員在文件管理頁「子類設定」改過後，以設定檔為準（見 resolveSubCategories）。 */
 export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
   照護標準: ["專科", "技術", "管路"],
   護理技術: [],
@@ -53,6 +54,47 @@ export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
   護理指標: ["結構類", "過程類", "結果類"],
   衛教教材: ["書面", "影音", "電子書"],
 };
+
+/**
+ * 正規化管理端子類設定（寫入設定與讀取時皆用）：只認五類 key，
+ * 每類去空白、去空字串、去重；未知類別 key 與非陣列值忽略。
+ * 注意：空陣列是有意義值（該類別無子類），不可與「未設定」混淆。
+ */
+export function normalizeSubCategories(raw: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(key)) continue;
+    if (!Array.isArray(value)) continue;
+    const items: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const text = item.trim();
+      if (text && !items.includes(text)) items.push(text);
+    }
+    out[key] = items;
+  }
+  return out;
+}
+
+/**
+ * 解析生效的子類對照：逐類別 fallback——設定有該類別 key 時用設定值
+ * （含空陣列＝該類別無子類），缺該類別 key 時用 DOCUMENT_SUBCATEGORIES
+ * 預設值；無管理資料（null／undefined／空物件）時全用預設值，舊資料不斷。
+ */
+export function resolveSubCategories(
+  managed: Record<string, string[]> | null | undefined,
+): Record<DocumentCategory, string[]> {
+  const normalized = normalizeSubCategories(managed ?? {});
+  const out = {} as Record<DocumentCategory, string[]>;
+  for (const category of DOCUMENT_CATEGORIES) {
+    out[category] =
+      Object.prototype.hasOwnProperty.call(normalized, category)
+        ? [...normalized[category]]
+        : [...DOCUMENT_SUBCATEGORIES[category]];
+  }
+  return out;
+}
 
 /** 第 1 期狀態（規劃書 §3.3 的完整狀態機見第 2 期；廢止先只做狀態與前檢查佔位）。 */
 export const DOCUMENT_STATUSES = ["草稿", "送審中", "正式", "廢止"] as const;
@@ -240,11 +282,17 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
   revisionIntervalMonths: 36,
 };
 
-/** 審核設定（模板＋T4 佔位），存 systemParams/documentApprovalSettings。 */
+/** 審核設定（模板＋T4 佔位＋子類管理），存 systemParams/documentApprovalSettings。 */
 export interface DocumentApprovalSettings {
   /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設七關。 */
   templates: Record<string, DocumentApprovalTemplateStep[]>;
   review: DocumentReviewSettings;
+  /**
+   * 管理端子類設定：類別 → 子類清單（管理員在文件管理頁「子類設定」維護）。
+   * 空物件＝未管理，全用 DOCUMENT_SUBCATEGORIES 預設值；
+   * 某類別 key 存在（含空陣列）即以該值為準，逐類別 fallback（見 resolveSubCategories）。
+   */
+  subCategories: Record<string, string[]>;
 }
 
 export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
@@ -252,6 +300,7 @@ export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
 export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
   templates: {},
   review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
+  subCategories: {},
 };
 
 function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | null {
@@ -272,9 +321,13 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
   const base: DocumentApprovalSettings = {
     templates: {},
     review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
+    subCategories: {},
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
+  if (data.subCategories && typeof data.subCategories === "object") {
+    base.subCategories = normalizeSubCategories(data.subCategories);
+  }
   if (data.templates && typeof data.templates === "object") {
     for (const [key, value] of Object.entries(data.templates as Record<string, unknown>)) {
       const steps = normalizeTemplateSteps(value);
@@ -310,7 +363,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS } };
+  if (!snapshot.exists()) return { templates: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {} };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -320,7 +373,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, review: settings.review },
+    { templates: settings.templates, review: settings.review, subCategories: settings.subCategories ?? {} },
     { merge: true },
   );
   logAudit(db(), {
@@ -329,7 +382,7 @@ export async function saveApprovalSettings(
     action: "更新文件審核模板與定期審閱設定",
     targetType: "documentApprovalSettings",
     targetId: DOCUMENT_APPROVAL_SETTINGS_DOC,
-    detail: "簽核模板（關卡開關／順序）與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
+    detail: "簽核模板（關卡開關／順序）、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
   });
 }
 
@@ -1169,13 +1222,16 @@ export async function saveReviewCase(
  *   不搬移、不改存放方式（存放方式定案原文未提，仍待確認）。
  */
 /**
- * 測試期間寬鬆驗證開關（2026-12-05，使用者要求）：
- * - true（測試期間）：欄位缺值、負責人查無此人不擋該筆，通過並在匯入結果列警告，
- *   讓使用者事後補；正式上線前須改回 false。
- * - false（正式）：名稱未填擋列、負責人有填但在人員名單內查無此人擋列，
+ * 測試期間寬鬆驗證開關（2026-12-05，使用者要求；2026-12-05 擴大為錯誤不阻擋、先匯入）：
+ * - true（測試期間）：編號已存在的列跳過（逐列列原因，不擋其他列）；
+ *   類別、子類、版次、狀態等驗證錯誤改列警告、仍匯入（子類填錯／對不上時警告並以子類留空匯入；
+ *   無子類類別填了子類時警告並清空匯入；版次格式錯警告並以 v1.0 匯入；
+ *   狀態不在四項警告並以「正式」匯入；類別不在五類警告並以「照護標準」匯入）；
+ *   名稱未填、負責人查無此人維持警告匯入；正式上線前須改回 false。
+ * - false（正式）：名稱未填、負責人查無此人、編號重複、類別／子類／版次／狀態不合皆擋列，
  *   其餘缺值仍只警告（見 parseGuidelineDocImportRows）。
- * 編號缺失／重複、類別不在五類、子類不合、版次格式錯、狀態不在四項，
- * 兩種模式皆擋列（編號是唯一鍵，無編號無法建檔與去重）。
+ * 唯一硬擋（兩種模式皆擋）：編號未填——無編號無法建檔與去重；
+ * 寫入時單列失敗亦只記該列錯誤、續跑其他列（見 importGuidelineDocs）。
  */
 export const DOCUMENT_IMPORT_LENIENT_TEST_MODE = true;
 
@@ -1278,25 +1334,32 @@ function normalizeImportVersion(raw: string): { version: string; error: string }
  * 解析匯入表（純函式）：第一列為表頭，依欄名取欄（新欄名為主，舊欄名為別名，
  * 見 DOCUMENT_IMPORT_HEADER_ALIASES；主題／名稱皆認）；
  * 下次審閱日／適用範圍兩欄已不在新範本，但舊檔含這兩欄時仍照常讀入存檔
- * （legacy 欄位，不再顯示、不再必填）；子類已加回範本，子類不合擋列走主路徑驗證；
- * 只擋錯誤的列（編號缺失／重複、類別不在五類、子類不合、版次格式錯、
- * 狀態不在四項；嚴格模式另擋名稱未填、負責人查無此人），通過的列照常匯入；
- * 回傳可匯入列、逐列錯誤與逐列警告。
- * 測試期間寬鬆驗證（DOCUMENT_IMPORT_LENIENT_TEST_MODE＝true）：欄位缺值、
- * 負責人查無此人不擋該筆，改列警告（註明缺了什麼、負責人找不到），讓使用者事後補；
+ * （legacy 欄位，不再顯示、不再必填）；子類已加回範本，子類合規檢查走主路徑驗證；
+ * 唯一硬擋是編號未填（無編號無法建檔與去重）；測試期間寬鬆驗證
+ * （DOCUMENT_IMPORT_LENIENT_TEST_MODE＝true）下，編號已存在的列跳過（列入 skipped、
+ * 不擋其他列），類別／子類／版次／狀態驗證錯誤改列警告、仍匯入（子類填錯／對不上時
+ * 警告並以子類留空匯入；版次格式錯警告並以 v1.0 匯入；狀態不在四項警告並以「正式」
+ * 匯入；類別不在五類警告並以「照護標準」匯入）；
+ * 嚴格模式（開關＝false）下，編號重複、類別／子類／版次／狀態不合仍擋列；
+ * 回傳可匯入列、逐列錯誤、逐列警告與逐列跳過（重複編號列）。
+ * 測試期間寬鬆驗證（開關＝true）：欄位缺值、負責人查無此人不擋該筆，改列警告
+ * （註明缺了什麼、負責人找不到），讓使用者事後補；
  * 正式上線前把開關改回 false，即恢復嚴格驗證。
  * knownOwnerNames（人員名單姓名集合）：有傳才比對負責人，未傳不比對、不警告。
+ * subCategories（管理端子類對照，見 resolveSubCategories）：有傳用傳入值，
+ * 未傳用 DOCUMENT_SUBCATEGORIES 預設值。
  */
 export function parseGuidelineDocImportRows(
   rows: string[][],
   existingCodes: Set<string>,
-  options: { knownOwnerNames?: Set<string> } = {},
-): { valid: GuidelineDocImportRow[]; errors: string[]; warnings: string[] } {
+  options: { knownOwnerNames?: Set<string>; subCategories?: Record<string, string[]> } = {},
+): { valid: GuidelineDocImportRow[]; errors: string[]; warnings: string[]; skipped: string[] } {
   const valid: GuidelineDocImportRow[] = [];
   const errors: string[] = [];
   const warnings: string[] = [];
+  const skipped: string[] = [];
   if (rows.length === 0) {
-    return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"], warnings };
+    return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"], warnings, skipped };
   }
   const header = rows[0].map((cell) => cell.trim());
   const headerIndex = new Map<string, number>();
@@ -1306,13 +1369,15 @@ export function parseGuidelineDocImportRows(
   });
   const col = (name: string): number => headerIndex.get(name) ?? -1;
   const codeIdx = col("編號");
-  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"], warnings };
+  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"], warnings, skipped };
   const nameIdx = col("名稱");
-  if (nameIdx < 0) return { valid, errors: ["缺少「名稱」欄（請下載範本填寫）。"], warnings };
+  if (nameIdx < 0) return { valid, errors: ["缺少「名稱」欄（請下載範本填寫）。"], warnings, skipped };
   const cell = (row: string[], index: number): string =>
     index >= 0 && index < row.length ? row[index].trim() : "";
   const lenient = DOCUMENT_IMPORT_LENIENT_TEST_MODE;
+  const subCategoryMap = options.subCategories ?? DOCUMENT_SUBCATEGORIES;
   const seen = new Set<string>([...existingCodes].map((code) => code.trim()));
+  const seenLine = new Map<string, number>();
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
     if (row.every((item) => !item.trim())) continue;
@@ -1322,27 +1387,64 @@ export function parseGuidelineDocImportRows(
     const rowErrors: string[] = [];
     const rowWarnings: string[] = [];
     if (!code) rowErrors.push("編號未填");
-    else if (seen.has(code)) rowErrors.push(`編號「${code}」已存在（編號唯一、永不重用）`);
+    else if (seen.has(code)) {
+      // 重複編號：寬鬆模式跳過該列（不覆寫、不更新），不擋其他列；
+      // 嚴格模式擋列。區分與庫內重複／與檔內第 N 列重複。
+      const firstLine = seenLine.get(code);
+      if (lenient) {
+        skipped.push(
+          firstLine !== undefined
+            ? `第 ${lineNo} 列（編號 ${code}）：編號與檔內第 ${firstLine} 列重複，已跳過（編號唯一、永不重用）。`
+            : `第 ${lineNo} 列（編號 ${code}）：編號已存在，已跳過（編號唯一、永不重用，不覆寫舊檔）。`,
+        );
+        continue;
+      }
+      rowErrors.push(`編號「${code}」已存在（編號唯一、永不重用）`);
+    }
     if (!name) {
       if (lenient) rowWarnings.push("名稱未填");
       else rowErrors.push("名稱未填");
     }
     const categoryRaw = cell(row, col("類別"));
-    const category = categoryRaw || "照護標準";
+    let category = categoryRaw || "照護標準";
     if (!categoryRaw) rowWarnings.push("類別未填，已預設為「照護標準」");
     if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(category)) {
-      rowErrors.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材）`);
+      if (lenient) {
+        rowWarnings.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材），已預設為「照護標準」`);
+        category = "照護標準";
+      } else {
+        rowErrors.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材）`);
+      }
     }
-    const subCategory = cell(row, col("子類"));
-    const allowedSubs = (DOCUMENT_SUBCATEGORIES as Record<string, string[]>)[category] ?? [];
+    let subCategory = cell(row, col("子類"));
+    const allowedSubs = (subCategoryMap as Record<string, string[]>)[category] ?? [];
     if (subCategory && allowedSubs.length > 0 && !allowedSubs.includes(subCategory)) {
-      rowErrors.push(`子類「${subCategory}」不屬於「${category}」（可用：${allowedSubs.join("、")}）`);
+      if (lenient) {
+        rowWarnings.push(`子類「${subCategory}」不屬於「${category}」（可用：${allowedSubs.join("、")}），已清空子類匯入；送審模板改以「${category}」為準`);
+        subCategory = "";
+      } else {
+        rowErrors.push(`子類「${subCategory}」不屬於「${category}」（可用：${allowedSubs.join("、")}）`);
+      }
     }
     if (subCategory && allowedSubs.length === 0) {
-      rowErrors.push(`「${category}」無子類，請留空`);
+      if (lenient) {
+        rowWarnings.push(`「${category}」無子類，子類「${subCategory}」已清空匯入`);
+        subCategory = "";
+      } else {
+        rowErrors.push(`「${category}」無子類，請留空`);
+      }
     }
-    const { version, error: versionError } = normalizeImportVersion(cell(row, col("版次")));
-    if (versionError) rowErrors.push(versionError);
+    const versionRaw = cell(row, col("版次"));
+    const { version: parsedVersion, error: versionError } = normalizeImportVersion(versionRaw);
+    let version = parsedVersion;
+    if (versionError) {
+      if (lenient) {
+        rowWarnings.push(`版次「${versionRaw}」格式錯誤，已預設為 v1.0 匯入（請填 vX.Y，例如 v1.0）`);
+        version = "v1.0";
+      } else {
+        rowErrors.push(versionError);
+      }
+    }
     const ownerUnit = cell(row, col("負責單位"));
     if (!ownerUnit) rowWarnings.push("負責單位未填");
     const ownerName = cell(row, col("負責人"));
@@ -1364,6 +1466,8 @@ export function parseGuidelineDocImportRows(
       rowWarnings.push("狀態未填，已預設為「正式」");
     } else if ((DOCUMENT_STATUSES as readonly string[]).includes(statusRaw)) {
       status = statusRaw as DocumentStatus;
+    } else if (lenient) {
+      rowWarnings.push(`狀態「${statusRaw}」不在選項（草稿、送審中、正式、廢止），已預設為「正式」`);
     } else {
       rowErrors.push(`狀態「${statusRaw}」不在選項（草稿、送審中、正式、廢止）`);
     }
@@ -1375,6 +1479,7 @@ export function parseGuidelineDocImportRows(
       warnings.push(`第 ${lineNo} 列（編號 ${code || "未填"}）：${rowWarnings.join("；")}。`);
     }
     seen.add(code);
+    seenLine.set(code, lineNo);
     valid.push({
       code,
       name,
@@ -1396,7 +1501,7 @@ export function parseGuidelineDocImportRows(
       revisionSummary: cell(row, col("修訂摘要")),
     });
   }
-  return { valid, errors, warnings };
+  return { valid, errors, warnings, skipped };
 }
 
 /**
@@ -1449,19 +1554,20 @@ const WORD_DOC_MARKERS: Record<string, WordDocField> = {
 
 /**
  * Word 全文轉匯入列（純函式）：先依上表抽欄位，再走同一套
- * parseGuidelineDocImportRows 驗證（編號必填且唯一永不重用、類別五類、
- * 子類合乎類別、版次 vX.Y、狀態四項；版次未填預設 v1.0、類別未填預設
+ * parseGuidelineDocImportRows 驗證（寬鬆模式：編號已存在跳過、類別／子類／版次／
+ * 狀態驗證錯誤改警告仍匯入，唯一硬擋是編號未填；版次未填預設 v1.0、類別未填預設
  * 照護標準、狀態未填預設正式、適用範圍未填預設全院）。
  * 主題備援：第一個非標記行（第一個標題行）→ 檔名（去副檔名）；
- * 編號無備援，找不到＝該檔失敗。回傳列、錯誤與警告（警告見
- * parseGuidelineDocImportRows；測試期間寬鬆驗證開關同 Excel 路徑）。
+ * 編號無備援，找不到＝該檔失敗。回傳列、錯誤、警告與跳過原因（重複編號時 row 為 null、
+ * skipped 有值；編號未填等硬擋時 error 有值）。
+ * subCategories 選項直通主解析（管理端子類對照；未傳用預設值）。
  */
 export function parseGuidelineDocFromWordText(
   text: string,
   fileName: string,
   existingCodes: Set<string>,
-  options: { knownOwnerNames?: Set<string> } = {},
-): { row: GuidelineDocImportRow | null; error: string; warnings: string[] } {
+  options: { knownOwnerNames?: Set<string>; subCategories?: Record<string, string[]> } = {},
+): { row: GuidelineDocImportRow | null; error: string; warnings: string[]; skipped: string } {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -1551,7 +1657,7 @@ export function parseGuidelineDocFromWordText(
         return "";
     }
   });
-  const { valid, errors, warnings } = parseGuidelineDocImportRows(
+  const { valid, errors, warnings, skipped } = parseGuidelineDocImportRows(
     [[...DOCUMENT_IMPORT_HEADERS], row],
     existingCodes,
     options,
@@ -1562,8 +1668,9 @@ export function parseGuidelineDocFromWordText(
   if (valid.length > 0) {
     if (values.scope !== undefined) valid[0].scope = values.scope;
   }
-  if (valid.length > 0) return { row: valid[0], error: "", warnings };
-  return { row: null, error: errors[0] ?? "Word 內容解析失敗。", warnings };
+  if (valid.length > 0) return { row: valid[0], error: "", warnings, skipped: "" };
+  if (skipped.length > 0) return { row: null, error: "", warnings, skipped: skipped[0] };
+  return { row: null, error: errors[0] ?? "Word 內容解析失敗。", warnings, skipped: "" };
 }
 
 /** 匯入列轉文件（純函式）：狀態依匯入列（未填預設「正式」），軌跡記批次匯入；版次即登錄的版本。 */
@@ -1604,24 +1711,33 @@ export function buildImportedGuidelineDoc(
 
 /**
  * 批次匯入（寫庫）：通過的列逐筆寫入主檔＋版本快照全文（匯入時登錄）；
- * 錯誤的列只擋該列、不擋整批；回傳匯入筆數、逐列錯誤與逐列警告
- * （警告：測試期間寬鬆驗證下通過但有缺值／負責人查無此人的列）。
+ * 重複編號的列跳過（列入 skipped，不覆寫）、其餘錯誤的列只擋該列、不擋整批；
+ * 寫入時單列失敗只記該列錯誤、續跑其餘列；寫入成功的編號即時加入 existingCodes，
+ * 同批多檔含相同編號時後面的檔亦判定重複跳過；
+ * 回傳匯入筆數、逐列錯誤、逐列警告與逐列跳過
+ * （警告：測試期間寬鬆驗證下通過但有缺值／驗證錯誤已預設值或清空子類的列）。
  */
 export async function importGuidelineDocs(
   rows: string[][],
   existingCodes: Set<string>,
   actor: { id: string; name: string },
-  options: { knownOwnerNames?: Set<string> } = {},
-): Promise<{ imported: number; errors: string[]; warnings: string[] }> {
-  const { valid, errors, warnings } = parseGuidelineDocImportRows(rows, existingCodes, options);
+  options: { knownOwnerNames?: Set<string>; subCategories?: Record<string, string[]> } = {},
+): Promise<{ imported: number; errors: string[]; warnings: string[]; skipped: string[] }> {
+  const { valid, errors, warnings, skipped } = parseGuidelineDocImportRows(rows, existingCodes, options);
   let imported = 0;
   for (const row of valid) {
     const doc = buildImportedGuidelineDoc(row, actor);
-    await saveGuidelineDoc(doc, actor, "批次匯入文件", `紙本／Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
-    await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
-    imported++;
+    try {
+      await saveGuidelineDoc(doc, actor, "批次匯入文件", `紙本／Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
+      await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
+      imported++;
+      existingCodes.add(row.code);
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      errors.push(`編號「${row.code}」寫入失敗（${reason}），其餘列已繼續匯入。`);
+    }
   }
-  return { imported, errors, warnings };
+  return { imported, errors, warnings, skipped };
 }
 
 

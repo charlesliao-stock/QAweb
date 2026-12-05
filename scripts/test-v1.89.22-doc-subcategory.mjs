@@ -5,8 +5,8 @@
  * 2. 表單子類在類別之後（原位）、選項依類別連動（DOCUMENT_SUBCATEGORIES 對照；
  *    無子類類別下拉停用、值留空）；內頁標題行恢復「類別／子類」後綴。
  * 3. 列表不加子類欄（任務明定）。
- * 4. Excel：子類正確通過、不合擋列、無子類類別填了擋列、留空通過。
- * 5. Word：子類標記直通主解析、不合擋下（不再走事後補驗）。
+ * 4. Excel：子類正確通過、留空通過；不合改警告並清空匯入、無子類類別填了改警告並清空匯入。
+ * 5. Word：子類標記直通主解析、不合改警告並清空匯入、無子類類別填了改警告並清空匯入。
  * 6. 修訂 diff 恢復比對類別／子類。
  * 7. 寬鬆驗證開關 DOCUMENT_IMPORT_LENIENT_TEST_MODE 仍為 true，不擅自改開關。
  */
@@ -87,15 +87,17 @@ check("子類對照：三類有子類、兩類無子類", () => {
   assert(eq(subs["作業指導書"], []), "作業指導書應無子類");
 });
 
-check("表單子類在類別之後、擬定單位之前；選項依類別連動，無子類時停用", () => {
+check("表單子類在類別之後、擬定單位之前；選項依類別連動（管理端設定＋預設 fallback），無子類時停用；舊值保留", () => {
   const categoryIdx = page.indexOf('<label className="form-field">文件類別');
   const subIdx = page.indexOf('<label className="form-field">子類');
   const unitIdx = page.indexOf('<label className="form-field">擬定單位');
   assert(categoryIdx >= 0 && subIdx > categoryIdx, "表單應有子類欄位，且在類別之後");
   assert(unitIdx > subIdx, "子類欄位應在擬定單位之前");
-  assert(page.includes("DOCUMENT_SUBCATEGORIES[draft.category]"), "子類選項應依 draft.category 取對照");
-  assert(page.includes("disabled={subCategories.length === 0}"), "無子類類別的子類下拉應停用");
+  assert(page.includes("effectiveSubCategories[draft.category]"), "子類選項應依生效對照（管理端設定＋預設 fallback）取 draft.category");
+  assert(page.includes("formSubCategories"), "表單應以 formSubCategories 呈現選項（含舊值保留）");
+  assert(page.includes("disabled={subCategories.length === 0 && !draft.subCategory}"), "無子類類別且無舊值時子類下拉應停用");
   assert(page.includes('<option value="">（無子類）</option>'), "子類下拉應有（無子類）留空選項");
+  assert(page.includes("（舊值，不在現行清單）"), "舊子類值不在清單時應標示舊值保留、不靜默清空");
   assert(page.includes('updateDraft({ category, subCategory: "" })'), "切換類別時子類應重置為空");
 });
 
@@ -113,7 +115,7 @@ check("列表不加子類欄", () => {
 
 /* ---------------- 4. Excel 子類驗證 ---------------- */
 
-check("Excel：子類正確通過、留空通過；不合擋列、無子類類別填了擋列", () => {
+check("Excel：子類正確通過、留空通過；不合改警告並清空匯入、無子類類別填了改警告並清空匯入", () => {
   const rows = [
     H,
     row({ "類別": "照護標準", "子類": "專科", "編號": "C-200", "名稱": "子類正確" }),
@@ -122,39 +124,43 @@ check("Excel：子類正確通過、留空通過；不合擋列、無子類類�
     row({ "類別": "照護標準", "子類": "結構類", "編號": "C-203", "名稱": "子類不合" }),
     row({ "類別": "護理技術", "子類": "專科", "編號": "C-204", "名稱": "無子類卻填了" }),
   ];
-  const { valid, errors } = lib.parseGuidelineDocImportRows(rows, new Set());
-  assert(valid.length === 3, `應通過 3 列，實為 ${valid.length} 列`);
+  const { valid, errors, warnings } = lib.parseGuidelineDocImportRows(rows, new Set());
+  assert(valid.length === 5, `五列皆應通過（子類不合改警告清空），實為 ${valid.length} 列`);
   assert(valid[0].subCategory === "專科", "通過列的子類應存入模型");
   assert(valid[1].subCategory === "", "留空的子類應為空字串");
-  assert(errors.length === 2, `應擋 2 列，實為 ${errors.length} 列：${errors.join("｜")}`);
-  assert(errors.some((e) => e.includes("結構類") && e.includes("不屬於")), "子類不合應擋列並說明不屬於該類別");
-  assert(errors.some((e) => e.includes("護理技術") && e.includes("無子類")), "無子類類別填子類應擋列");
+  assert(valid[3].subCategory === "", "子類不合應清空子類匯入");
+  assert(valid[4].subCategory === "", "無子類類別填了子類應清空子類匯入");
+  assert(errors.length === 0, `應無擋列錯誤，實為 ${errors.join("｜")}`);
+  assert(warnings.some((w) => w.includes("C-203") && w.includes("結構類") && w.includes("不屬於")), "子類不合應列警告並說明不屬於該類別");
+  assert(warnings.some((w) => w.includes("C-204") && w.includes("護理技術") && w.includes("無子類")), "無子類類別填子類應列警告");
   const doc = lib.buildImportedGuidelineDoc(valid[0], actor);
   assert(doc.subCategory === "專科", "匯入建檔應保留子類");
 });
 
 /* ---------------- 5. Word 子類標記 ---------------- */
 
-check("Word：子類標記直通主解析；不合擋下、無子類類別填了擋下", () => {
+check("Word：子類標記直通主解析；不合改警告並清空匯入、無子類類別填了改警告並清空匯入", () => {
   const ok = lib.parseGuidelineDocFromWordText(
     ["編號：護理-腫瘤-3-0200", "主題：Word 子類正確", "類別：照護標準", "子類：專科"].join("\n"),
     "ok.docx",
     new Set(),
   );
-  assert(!ok.error, `應無錯誤，實為 ${ok.error}`);
+  assert(!ok.error && !ok.skipped, `應無錯誤與跳過，實為 ${ok.error}${ok.skipped}`);
   assert(ok.row && ok.row.subCategory === "專科", `Word 子類應直通存入，實為 ${ok.row?.subCategory}`);
   const bad = lib.parseGuidelineDocFromWordText(
     ["編號：護理-腫瘤-3-0201", "主題：Word 子類錯誤", "類別：照護標準", "子類：結構類"].join("\n"),
     "bad.docx",
     new Set(),
   );
-  assert(bad.row === null && bad.error.includes("不屬於"), `Word 子類不合應擋下，實為 ${bad.error}`);
+  assert(bad.row && bad.row.subCategory === "" && !bad.error, `Word 子類不合應警告並清空匯入，實為 row=${bad.row?.subCategory} error=${bad.error}`);
+  assert(bad.warnings.some((w) => w.includes("不屬於")), `Word 子類不合應列警告，實為 ${bad.warnings.join("｜")}`);
   const noSub = lib.parseGuidelineDocFromWordText(
     ["編號：護理-腫瘤-3-0202", "主題：Word 無子類卻填", "類別：護理技術", "子類：專科"].join("\n"),
     "nosub.docx",
     new Set(),
   );
-  assert(noSub.row === null && noSub.error.includes("無子類"), `無子類類別填子類應擋下，實為 ${noSub.error}`);
+  assert(noSub.row && noSub.row.subCategory === "" && !noSub.error, `無子類類別填子類應警告並清空匯入，實為 row=${noSub.row?.subCategory} error=${noSub.error}`);
+  assert(noSub.warnings.some((w) => w.includes("無子類")), `無子類類別填子類應列警告，實為 ${noSub.warnings.join("｜")}`);
 });
 
 /* ---------------- 6. diff 恢復比對子類 ---------------- */
