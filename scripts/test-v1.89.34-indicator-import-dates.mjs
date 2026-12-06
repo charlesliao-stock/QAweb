@@ -219,7 +219,7 @@ check("IndicatorsPage 自帶清單：制定／修訂／審閱三欄，缺值顯�
   assert(page.includes('<td>{row.createdDate || "—"}</td>'), "制定日期缺值應顯示「—」");
   assert(page.includes('<td>{row.lastRevisionDate || "—"}</td>'), "修訂日期缺值應顯示「—」");
   assert(page.includes('<td>{row.lastReviewDate || "—"}</td>'), "審閱日期缺值應顯示「—」");
-  assert(page.includes("colSpan={compact ? 4 : 10}"), "空列 colSpan 應隨三欄改為 10");
+  assert(page.includes("colSpan={compact ? 5 : 11}"), "空列 colSpan 應隨三欄＋批次刪除勾選欄改為 11（v1.89.38 多一欄勾選欄）");
 });
 
 /* ---------------- 6. 批次 4 表匯入：警告不再整檔被拒 ---------------- */

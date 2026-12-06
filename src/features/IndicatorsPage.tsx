@@ -27,6 +27,7 @@ import {
   FilterSearchField,
   ListPanel,
   LoadingState,
+  Modal,
   PageHeading,
   SectionTitle,
   SortableTh,
@@ -47,6 +48,7 @@ import {
   changedScoringFields,
   compareIndicatorRows,
   createQuestionGroup,
+  deleteIndicator,
   diffAuditQuestions,
   displayThreshold,
   emptyAuditFormValue,
@@ -60,6 +62,7 @@ import {
   indicatorDocId,
   indicatorISODate,
   isBasicCompleteFor,
+  isIndicatorBatchDeleteConfirmed,
   isScoringChange,
   meetsEnableConditions,
   moveQuestionInList,
@@ -70,6 +73,7 @@ import {
   normalizeTenSteps,
   optionLabelsOf,
   parseIndicatorDocId,
+  planBatchDeleteIndicators,
   primaryThreshold,
   removeQuestionGroupFromList,
   renameQuestionGroupInList,
@@ -1147,6 +1151,13 @@ export function IndicatorsPage({
   const [wasEnableEligible, setWasEnableEligible] = useState(false);
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [batchOpen, setBatchOpen] = useState(Boolean(initialBatch));
+  // v1.89.38：指標清單勾選批次刪除（仿文件管理 v1.89.30 批次處理列）。
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleteText, setBatchDeleteText] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  // 批次刪除預查：開 Modal 前逐筆查 reviewRecords，id → 是否有審查資料。
+  const [batchReviewData, setBatchReviewData] = useState<Map<string, boolean>>(new Map());
   const [groupMap, setGroupMap] = useState<Map<string, string>>(new Map());
   /** 組織架構（2026-12-05，Q8 B）：工作小組清單（parentGroupId 指向品管組），供基本資料下拉。 */
   const [workGroups, setWorkGroups] = useState<{ id: string; name: string; parentGroupId: string }[]>([]);
@@ -1210,6 +1221,8 @@ export function IndicatorsPage({
 
   const loadList = useCallback(async () => {
     setQueried(true);
+    // v1.89.38：重新查詢後清空勾選，避免誤選已不在清單的列（仿文件頁 applySearchValues）。
+    setSelectedIds(new Set());
     setLoading(true);
     try {
       const snap = await loadRefCollection("indicators");
@@ -1278,6 +1291,37 @@ export function IndicatorsPage({
       compareIndicatorRows(a, b, sortKey, sortDir, groupNameOf),
     );
   }, [rows, searchKw, groupFilter, sortKey, sortDir, groupMap]);
+
+  // v1.89.38：批次刪除勾選（清單無分頁，全選即全選篩選結果 visibleRows；選取以 id 為 key 存於整頁 state，換篩選條件不清空、重新查詢才清空）。
+  const selectedIndicators = useMemo(
+    () => rows.filter((row) => selectedIds.has(row.id)),
+    [rows, selectedIds],
+  );
+  const allVisibleSelected =
+    visibleRows.length > 0 &&
+    visibleRows.every((row) => selectedIds.has(row.id));
+  const someVisibleSelected = visibleRows.some((row) =>
+    selectedIds.has(row.id),
+  );
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (allVisibleSelected) {
+        for (const row of visibleRows) next.delete(row.id);
+      } else {
+        for (const row of visibleRows) next.add(row.id);
+      }
+      return next;
+    });
+  };
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     loadMeta();
@@ -2180,7 +2224,7 @@ export function IndicatorsPage({
     }
   }
 
-  /** v1.45.0：清單列 [刪除]。已有已審紀錄（reviewRecords）者擋下；無紀錄者確認後刪主檔＋版本子集合。 */
+  /** v1.45.0：清單列 [刪除]。已有已審紀錄（reviewRecords）者擋下；無紀錄者確認後刪主檔＋版本子集合（寫入走 src/lib/indicators.ts deleteIndicator，與批次刪除共用）。 */
   async function handleDelete(docId: string) {
     if (!user) return;
     const code = indicatorCodeOf(docId);
@@ -2194,37 +2238,64 @@ export function IndicatorsPage({
     );
     if (!ok) return;
     try {
-      const db = getFirebaseDb();
-      // Firestore 無級聯刪除：先刪 versions 子集合各文件，再刪主檔
-      const vsnap = await getDocs(
-        collection(db, "indicators", docId, "versions"),
+      await deleteIndicator(
+        { id: docId, code },
+        { id: user.staffId, name: user.name },
+        "刪除指標",
       );
-      // 改用 writeBatch（每批 ≤ 450 筆）取代逐筆 await；主檔放最後一批，
-      // 中途失敗時主檔仍在，可重試刪除。
-      const refs = [
-        ...vsnap.docs.map((v) => doc(db, "indicators", docId, "versions", v.id)),
-        doc(db, "indicators", docId),
-      ];
-      const DELETE_BATCH_SIZE = 450;
-      for (let i = 0; i < refs.length; i += DELETE_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        for (const ref of refs.slice(i, i + DELETE_BATCH_SIZE)) batch.delete(ref);
-        await batch.commit();
-      }
-      logAudit(db, {
-        actor: user.staffId,
-        actorName: user.name,
-        action: "刪除指標",
-        targetType: "indicator",
-        targetId: docId,
-        detail: code,
-      });
       onAction(`指標 ${code} 已刪除`);
       await loadList();
     } catch (error) {
       onAction(`刪除失敗：${toErrorMessage(error)}`);
     }
   }
+
+  // v1.89.38：批次刪除（仿文件管理 v1.89.30：開 Modal 前逐筆預查審查資料，Modal 內輸入「刪除」二字確認）。
+  const openBatchDelete = async () => {
+    if (selectedIndicators.length === 0 || batchBusy) return;
+    setBatchDeleteText("");
+    const checks = new Map<string, boolean>();
+    for (const row of selectedIndicators) {
+      checks.set(row.id, await checkReviewData(row.id));
+    }
+    setBatchReviewData(checks);
+    setBatchDeleteOpen(true);
+  };
+
+  const confirmBatchDelete = async () => {
+    if (!user || !isIndicatorBatchDeleteConfirmed(batchDeleteText)) return;
+    const { deletable, blocked } = planBatchDeleteIndicators(
+      selectedIndicators,
+      batchReviewData,
+    );
+    if (deletable.length === 0) {
+      onAction("所選指標皆不可刪除（送審中或已有審查資料）。");
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const deletedIds: string[] = [];
+      for (const item of deletable) {
+        await deleteIndicator(
+          item,
+          { id: user.staffId, name: user.name },
+          "批次刪除指標",
+        );
+        deletedIds.push(item.id);
+      }
+      setSelectedIds(new Set());
+      setBatchDeleteOpen(false);
+      setBatchDeleteText("");
+      onAction(
+        `批次刪除完成：刪除 ${deletedIds.length} 筆${blocked.length > 0 ? `，略過 ${blocked.length} 筆（送審中或已有審查資料）` : ""}（刪除後無法復原，稽核已寫入 auditLogs）`,
+      );
+      await loadList();
+    } catch (error) {
+      onAction(`批次刪除失敗：${toErrorMessage(error)}`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   const isEditing = view.kind === "edit";
 
@@ -2310,6 +2381,15 @@ export function IndicatorsPage({
         </FilterPanel>
       )}
 
+      {/* v1.89.38：批次刪除列（勾選後可批次刪除；仿文件管理 v1.89.30 批次處理列）。 */}
+      {view.kind === "list" && queried && (
+        <div className="doc-batch-bar">
+          <span>已選取 {selectedIds.size} 筆</span>
+          <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
+          {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
+        </div>
+      )}
+
       {view.kind === "list" ? (
         !queried ? (
           <EmptyState
@@ -2330,9 +2410,20 @@ export function IndicatorsPage({
             title="指標清單"
             count={visibleRows.length}
           >
-              <table className="permission-table">
+              <table className="permission-table has-select">
                 <thead>
                   <tr>
+                    {/* v1.89.38：批次刪除勾選欄（全選＝全選篩選結果）。 */}
+                    <th className="doc-col-select">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        ref={(el) => { if (el) el.indeterminate = someVisibleSelected && !allVisibleSelected; }}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="全選篩選結果"
+                        title="全選篩選結果"
+                      />
+                    </th>
                     {compact ? (
                       <>
                         <SortableTh label="組別" sortKey="group" sort={tableSort} onSort={toggleSort} />
@@ -2358,13 +2449,22 @@ export function IndicatorsPage({
                 <tbody>
                   {visibleRows.length === 0 ? (
                     <tr>
-                      <td colSpan={compact ? 4 : 10} className="muted-text">
+                      <td colSpan={compact ? 5 : 11} className="muted-text">
                         沒有符合篩選條件的指標
                       </td>
                     </tr>
                   ) : (
                     visibleRows.map((row) => (
                       <tr key={row.id}>
+                        {/* v1.89.38：批次刪除勾選。 */}
+                        <td className="doc-col-select" onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(row.id)}
+                            onChange={() => toggleSelectOne(row.id)}
+                            aria-label={`選取 ${row.code || row.name || "指標"}`}
+                          />
+                        </td>
                         {compact ? (
                           <>
                             <td>{groupMap.get(row.groupId) || "—"}</td>
@@ -3006,6 +3106,25 @@ export function IndicatorsPage({
           }}
         />
       )}
+
+      {/* v1.89.38：批次刪除（輸入「刪除」確認；刪除後無法復原，稽核寫入 auditLogs；仿文件管理 v1.89.30）。 */}
+      {batchDeleteOpen && (() => {
+        const { deletable, blocked } = planBatchDeleteIndicators(selectedIndicators, batchReviewData);
+        return (
+          <Modal title="批次刪除" note="刪除後無法復原：所選指標將自清單移除，版本快照連動刪除。" onClose={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>
+            <p>可刪除 {deletable.length} 筆{blocked.length > 0 ? `，略過 ${blocked.length} 筆` : ""}。</p>
+            {deletable.length > 0 && <p><small>{deletable.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
+            {blocked.map((entry) => <p key={entry.row.id}><small>略過：{entry.row.code}（{entry.reason}）</small></p>)}
+            <label className="form-field">請輸入「刪除」以確認
+              <input className="text-input" value={batchDeleteText} onChange={(event) => setBatchDeleteText(event.target.value)} placeholder="刪除" />
+            </label>
+            <div className="capa-action-bar">
+              <button type="button" className="button button-secondary" onClick={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>取消</button>
+              <button type="button" className="button button-danger" onClick={() => void confirmBatchDelete()} disabled={batchBusy || deletable.length === 0 || !isIndicatorBatchDeleteConfirmed(batchDeleteText)}>{batchBusy ? "刪除中…" : `確認刪除 ${deletable.length} 筆`}</button>
+            </div>
+          </Modal>
+        );
+      })()}
     </>
   );
 }

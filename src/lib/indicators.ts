@@ -1321,3 +1321,94 @@ export function pickFrozenAuditForm(
       : "此任務建立時未凍結版本，沿用最新版題目。",
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* v1.89.38：指標清單批次刪除（仿文件管理 v1.89.30 三函式：          */
+/* planBatchDelete／isBatchDeleteConfirmed／deleteGuidelineDoc）。    */
+/* ------------------------------------------------------------------ */
+
+/** 批次刪除候選列（planBatchDeleteIndicators 的輸入；IndicatorListRow 的子集）。 */
+export interface IndicatorBatchDeleteCandidate {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+}
+
+/**
+ * 批次刪除規劃（純函式）：狀態「送審」者擋（送審中有進行中的審查，不可刪除）；
+ * 已有審查資料（reviewRecords 有該指標）者擋；其餘可刪除。
+ * hasReviewDataById 為開 Modal 前逐筆 checkReviewData 的預查結果
+ * （id → 是否有審查資料；純函式內不讀庫）。
+ * 啟用中不另擋：單筆刪除亦只在 UI 層隱藏 [刪除]（須先停用），handleDelete 本身不擋狀態。
+ */
+export function planBatchDeleteIndicators(
+  rows: IndicatorBatchDeleteCandidate[],
+  hasReviewDataById: ReadonlyMap<string, boolean>,
+): {
+  deletable: IndicatorBatchDeleteCandidate[];
+  blocked: { row: IndicatorBatchDeleteCandidate; reason: string }[];
+} {
+  const deletable: IndicatorBatchDeleteCandidate[] = [];
+  const blocked: { row: IndicatorBatchDeleteCandidate; reason: string }[] = [];
+  for (const row of rows) {
+    if (row.status === "送審") {
+      blocked.push({ row, reason: "送審中有進行中的審查，不可刪除" });
+      continue;
+    }
+    if (hasReviewDataById.get(row.id)) {
+      blocked.push({ row, reason: "已有審查資料，無法刪除" });
+      continue;
+    }
+    deletable.push(row);
+  }
+  return { deletable, blocked };
+}
+
+/** 批次刪除輸入確認（純函式）：輸入框須完整輸入「刪除」才放行（前後空白忽略；與文件側 isBatchDeleteConfirmed 同口徑）。 */
+export function isIndicatorBatchDeleteConfirmed(input: string): boolean {
+  return input.trim() === "刪除";
+}
+
+/**
+ * 刪除一支指標（寫庫；批次與單筆共用）：先以 writeBatch（每批 ≤ 450 筆）
+ * 刪 versions 子集合各文件、主檔放最後一批（中途失敗主檔仍在、可重試），
+ * 再寫稽核 auditLogs。auditAction 由呼叫端傳：單筆「刪除指標」、
+ * 批次「批次刪除指標」，以便稽核區分。
+ * 規則層：indicators 與 versions 子集合寫入皆限幹事／管理員（見 firestore.rules），
+ * Supabase RLS 同口徑。
+ * 注意：db／firebase／audit 採動態 import——本檔原本是純模型（僅 type import），
+ * 多支 node 測試打包本檔時不帶 import.meta.env；頂層靜態 import 會在載入時
+ * 拉起 dual/bootstrap 而在測試環境拋錯，寫庫依賴只在真正刪除時才載入。
+ */
+export async function deleteIndicator(
+  item: { id: string; code: string },
+  actor: { id: string; name: string },
+  auditAction: "刪除指標" | "批次刪除指標",
+): Promise<{ versionsDeleted: number }> {
+  const { collection, doc, getDocs, writeBatch } = await import("./db");
+  const { getFirebaseDb } = await import("./firebase");
+  const { logAudit } = await import("./audit");
+  const db = getFirebaseDb();
+  // Firestore 無級聯刪除：先刪 versions 子集合各文件，再刪主檔。
+  const vsnap = await getDocs(collection(db, "indicators", item.id, "versions"));
+  const refs = [
+    ...vsnap.docs.map((v) => doc(db, "indicators", item.id, "versions", v.id)),
+    doc(db, "indicators", item.id),
+  ];
+  const DELETE_BATCH_SIZE = 450;
+  for (let i = 0; i < refs.length; i += DELETE_BATCH_SIZE) {
+    const batch = writeBatch(db);
+    for (const ref of refs.slice(i, i + DELETE_BATCH_SIZE)) batch.delete(ref);
+    await batch.commit();
+  }
+  logAudit(db, {
+    actor: actor.id,
+    actorName: actor.name,
+    action: auditAction,
+    targetType: "indicator",
+    targetId: item.id,
+    detail: item.code,
+  });
+  return { versionsDeleted: vsnap.docs.length };
+}

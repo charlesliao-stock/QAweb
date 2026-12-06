@@ -335,6 +335,12 @@
   min-width: 36px;
   text-align: center;
 }
+/* v1.89.37：指標清單勾選欄（permission-table；36px 固定，不 sticky）。 */
+.permission-table.has-select .doc-col-select {
+  width: 36px;
+  min-width: 36px;
+  text-align: center;
+}
 .doc-list-table.has-select .doc-col-code {
   left: 36px;
 }

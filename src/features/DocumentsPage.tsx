@@ -1632,7 +1632,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             <div className="doc-batch-bar">
               <span>已選取 {selectedIds.size} 筆</span>
               <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchReview}>批次定期審閱</button>
-              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchDelete}>批次刪除</button>
+              <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchDelete}>批次刪除</button>
+              {canEdit && selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的文件。</small>}
               {!canEdit && <small className="muted-text">批次處理限系統管理員／品管組執行幹事。</small>}
             </div>
           )}

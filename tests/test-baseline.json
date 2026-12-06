@@ -361,6 +361,10 @@
       "suite": "bundle",
       "expect": "pass"
     },
+    "scripts/test-v1.89.38-batch-delete.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
     "scripts/test-v1.89.37-indicator-owner-import.mjs": {
       "suite": "bundle",
       "expect": "pass"
