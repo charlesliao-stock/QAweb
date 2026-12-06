@@ -23,11 +23,15 @@
  *   清單操作選單加「審閱」，修訂／廢止先開審查表、送出後建案、文件改送審中，
  *   廢止核准後狀態才改廢止；到期清單每列可直接提出審閱／修訂；備註改多筆文字
  *   （清單只顯示最後一筆，歷史保留在備註 Modal 內；舊 workNotes 四欄保留）。
+ * v1.89.30：依 UI 示意圖調整文件管理清單——批次匯入改新檔蓋舊檔（寫入前比對確認、
+ *   覆蓋保留快照與稽核）、清單勾選批次定期審閱／批次刪除、設定收進設定視窗、
+ *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
+ *   標題下方說明移除。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, Settings, X } from "lucide-react";
 import "./capa/capa.css";
 import {
   EmptyState,
@@ -75,7 +79,7 @@ import {
   approvalChecklistProgress,
   assignApprovalStepAssignee,
   autoAssignReviewCases,
-  buildImportedGuidelineDoc,
+  buildBatchReview,
   buildReceipt,
   canDecideStep,
   canSignReceipt,
@@ -84,8 +88,10 @@ import {
   countDocStats,
   currentApprovalStepIndex,
   decideApprovalStep,
+  deleteGuidelineDoc,
   describeWriteError,
   diffGuidelineDoc,
+  diffImportRowChanges,
   docNoteSummary,
   documentImportTemplateRows,
   documentReviewStatusText,
@@ -93,7 +99,7 @@ import {
   emptyGuidelineDoc,
   filterGuidelineDocs,
   formatWorkNotes,
-  importGuidelineDocs,
+  isBatchDeleteConfirmed,
   isFormalDocument,
   loadApprovalSettings,
   loadGuidelineDocVersionSnapshot,
@@ -104,6 +110,9 @@ import {
   newGuidelineDocId,
   normalizeGuidelineDoc,
   parseGuidelineDocFromWordText,
+  parseGuidelineDocImportRows,
+  planBatchDelete,
+  planBatchReview,
   professionalReviewComplete,
   receiptAudience,
   receiptProgress,
@@ -121,6 +130,7 @@ import {
   submitForReview,
   templateKeyFor,
   validateTemplateSteps,
+  writeImportedGuidelineDoc,
   type ApprovalActor,
   type DocumentApprovalSettings,
   type DocumentApprovalTemplateStep,
@@ -128,6 +138,7 @@ import {
   type DocumentReceipt,
   type DocumentReviewCase,
   type GuidelineDoc,
+  type GuidelineDocImportRow,
 } from "../lib/documents";
 import {
   buildReviewCaseForDoc,
@@ -148,6 +159,20 @@ const DOCUMENT_REVIEW_STATUS_OPTIONS = ["--", "送審中", "送審完成，待�
 
 /** 清單分頁筆數（2026-12-05，客戶端分頁；資料已全量在記憶體）。 */
 const PAGE_SIZE = 50;
+
+/** v1.89.30 匯入寫入前比對：每筆是新增或覆蓋、覆蓋的異動內容；確認後才寫入。 */
+type ImportPlanItem = {
+  fileName: string;
+  source: "Excel" | "Word";
+  row: GuidelineDocImportRow;
+  oldDoc: GuidelineDoc | null;
+  changes: string[];
+};
+type ImportPlan = {
+  items: ImportPlanItem[];
+  errors: string[];
+  warnings: string[];
+};
 
 /** 子類設定草稿：設定值（生效對照）轉每類別頓號分隔文字，供設定區輸入框編輯。 */
 function subCategoryTextFromSettings(settings: DocumentApprovalSettings | null): Record<string, string> {
@@ -260,9 +285,18 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[]; code?: string; version?: string }[]>([]);
+  const [importResults, setImportResults] = useState<{ fileName: string; imported: number; overwritten?: number; errors: string[]; warnings: string[]; skipped: string[]; overwrites?: string[]; code?: string; version?: string }[]>([]);
   const importFileRef = useRef<HTMLInputElement>(null);
   const importWordFileRef = useRef<HTMLInputElement>(null);
+  // v1.89.30：匯入寫入前比對（確認後才寫入）＋清單勾選批次處理
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [importConfirming, setImportConfirming] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchReviewOpen, setBatchReviewOpen] = useState(false);
+  const [batchReviewDate, setBatchReviewDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleteText, setBatchDeleteText] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
   // 第 6 期：閱讀簽收（正式文件內頁才載入適用人員與簽收紀錄）
   const [receiptUsers, setReceiptUsers] = useState<{ staffId: string; name: string; unitCode: string }[]>([]);
   const [receipts, setReceipts] = useState<DocumentReceipt[]>([]);
@@ -351,6 +385,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     setAppliedRawStatus(values.rawStatus);
     setPage(1);
     setHasSearched(true);
+    // v1.89.30：篩選結果改變時清除勾選（勾選以當次篩選結果為範圍，避免誤選已不在清單的列）。
+    setSelectedIds(new Set());
     if (!dataLoaded) await reload();
   }, [dataLoaded, reload]);
 
@@ -804,9 +840,11 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     }
   };
 
-  // 第 5 期：批次匯入（Excel／CSV；錯誤不阻擋、先匯入：重複編號的列跳過、其餘驗證錯誤
-  // 改警告並以預設值／清空子類匯入，只有編號未填擋列；寫入單列失敗續跑其他列；
-  // 多檔同批共用去重集合，後面的檔含前面已匯入的編號亦跳過）。
+  // 第 5 期：批次匯入（Excel／CSV；錯誤不阻擋、先匯入：只有編號未填擋列，其餘驗證錯誤
+  // 改警告並以預設值／清空子類匯入；寫入單列失敗續跑其他列；
+  // 多檔同批共用去重集合，後面的檔含前面已匯入的編號亦判定覆蓋）。
+  // v1.89.30：改兩段式——先解析產生寫入前比對清單（新增／覆蓋＋日期異動），
+  // 使用者確認後才寫入；取消則不寫入。
   // 負責人比對用人員名單（users 集合姓名）：載入失敗時回傳 undefined，略過比對、不擋匯入。
   const loadKnownOwnerNames = async (): Promise<Set<string> | undefined> => {
     try {
@@ -820,6 +858,27 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     }
   };
 
+  // 匯入列轉比對項目（覆蓋列以編號對照舊檔算異動；同批重複的新編號無舊檔可對照時註明）。
+  const toPlanItem = (
+    fileName: string,
+    source: "Excel" | "Word",
+    row: GuidelineDocImportRow,
+    byCode: Map<string, GuidelineDoc>,
+  ): ImportPlanItem => {
+    const oldDoc = row.action === "覆蓋" ? (byCode.get(row.code) ?? null) : null;
+    return {
+      fileName,
+      source,
+      row,
+      oldDoc,
+      changes: oldDoc
+        ? diffImportRowChanges(oldDoc, row)
+        : row.action === "覆蓋"
+          ? ["同批重複編號，以本列為準（覆蓋同批較早列）"]
+          : [],
+    };
+  };
+
   const handleImportFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0 || !canEdit) return;
@@ -827,25 +886,31 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     setError("");
     try {
       const knownOwnerNames = await loadKnownOwnerNames();
-      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[] }[] = [];
-      // 多檔同批共用去重集合（寫入成功的編號即時加入，見 importGuidelineDocs）。
-      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會重複匯入。
+      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會誤判新增。
       const rows = dataLoaded ? docs : await reload();
       if (rows === null) return;
       const seen = new Set(rows.map((item) => item.code.trim()).filter(Boolean));
+      const byCode = new Map(rows.map((item) => [item.code.trim(), item]));
+      const itemsByCode = new Map<string, ImportPlanItem>();
+      const errors: string[] = [];
+      const warnings: string[] = [];
       for (const file of list) {
         const sheets = await readWorkbookFile(file);
-        const rows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
-        const result = await importGuidelineDocs(rows, seen, { id: actorId, name: actorName }, { knownOwnerNames, subCategories: effectiveSubCategories });
-        results.push({ fileName: file.name, imported: result.imported, errors: result.errors, warnings: result.warnings, skipped: result.skipped });
+        const sheetRows = sheets.get("文件清單") ?? [...sheets.values()][0] ?? [];
+        const parsed = parseGuidelineDocImportRows(sheetRows, seen, { knownOwnerNames, subCategories: effectiveSubCategories });
+        errors.push(...parsed.errors);
+        warnings.push(...parsed.warnings);
+        for (const row of parsed.valid) {
+          seen.add(row.code);
+          itemsByCode.set(row.code, toPlanItem(file.name, "Excel", row, byCode));
+        }
       }
-      setImportResults(results);
-      await reload();
-      setHasSearched(true);
-      setPage(1);
-      const total = results.reduce((sum, item) => sum + item.imported, 0);
-      const skippedTotal = results.reduce((sum, item) => sum + item.skipped.length, 0);
-      onAction(`批次匯入完成：共匯入 ${total} 份文件${skippedTotal > 0 ? `，跳過重複編號 ${skippedTotal} 列` : ""}（版次於匯入時登錄）`);
+      const items = [...itemsByCode.values()];
+      if (items.length === 0) {
+        setImportResults([{ fileName: "批次匯入", imported: 0, overwritten: 0, errors, warnings, skipped: [], overwrites: [] }]);
+        return;
+      }
+      setImportPlan({ items, errors, warnings });
     } catch (cause) {
       setError(toErrorMessage(cause, "批次匯入失敗，請確認檔案格式（Excel／CSV，工作表「文件清單」）。"));
     } finally {
@@ -854,7 +919,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     }
   };
 
-  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；錯誤不阻擋、先匯入：重複編號跳過、
+  // 第 5 期：Word 批次匯入（.docx 一檔一份文件；錯誤不阻擋、先匯入：重複編號改為覆蓋、
   // 其餘驗證錯誤改警告並以預設值／清空子類匯入，只有編號未填擋該檔；
   // 狀態依內文「狀態：」標記，未填預設正式；測試期間欄位缺值／負責人查無此人只警告不擋）。
   // 不支援 .doc（舊版二進位格式）、PDF、圖片掃描檔——選到時逐檔擋下並列原因，不擋其他正確檔案。
@@ -865,49 +930,40 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     setError("");
     try {
       const knownOwnerNames = await loadKnownOwnerNames();
-      const results: { fileName: string; imported: number; errors: string[]; warnings: string[]; skipped: string[]; code?: string; version?: string }[] = [];
-      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會重複匯入。
+      // 查詢前匯入時資料尚未載入，先載入再取編號，否則去重集合為空、重複編號會誤判新增。
       const rows = dataLoaded ? docs : await reload();
       if (rows === null) return;
       const seen = new Set(rows.map((item) => item.code.trim()).filter(Boolean));
+      const byCode = new Map(rows.map((item) => [item.code.trim(), item]));
+      const itemsByCode = new Map<string, ImportPlanItem>();
+      const errors: string[] = [];
+      const warnings: string[] = [];
       for (const file of list) {
         if (!/\.docx$/i.test(file.name)) {
           const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "（無副檔名）";
-          results.push({ fileName: file.name, imported: 0, errors: [`不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`], warnings: [], skipped: [] });
+          errors.push(`「${file.name}」：不支援的檔案格式「${ext}」：僅支援 .docx（Word 2007 以上）；.doc 舊檔、PDF 與圖片掃描檔無法匯入。`);
           continue;
         }
         try {
           const text = await extractDocxText(file);
-          const { row, error, warnings, skipped } = parseGuidelineDocFromWordText(text, file.name, seen, { knownOwnerNames, subCategories: effectiveSubCategories });
-          if (skipped) {
-            results.push({ fileName: file.name, imported: 0, errors: [], warnings, skipped: [skipped] });
-            continue;
-          }
+          const { row, error, warnings: fileWarnings } = parseGuidelineDocFromWordText(text, file.name, seen, { knownOwnerNames, subCategories: effectiveSubCategories });
+          warnings.push(...fileWarnings);
           if (!row) {
-            results.push({ fileName: file.name, imported: 0, errors: [error], warnings: [], skipped: [] });
-            continue;
-          }
-          const doc = buildImportedGuidelineDoc(row, { id: actorId, name: actorName });
-          try {
-            await saveGuidelineDoc(doc, { id: actorId, name: actorName }, "批次匯入文件", `Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
-            await saveGuidelineDocVersionSnapshot(doc, "批次匯入", { id: actorId, name: actorName });
-          } catch (cause) {
-            results.push({ fileName: file.name, imported: 0, errors: [`編號「${row.code}」寫入失敗（${describeWriteError(toErrorMessage(cause, "寫入失敗"))}），其餘檔案已繼續匯入。`], warnings, skipped: [] });
+            if (error) errors.push(`「${file.name}」：${error}`);
             continue;
           }
           seen.add(row.code);
-          results.push({ fileName: file.name, imported: 1, errors: [], warnings, skipped: [], code: row.code, version: row.version });
+          itemsByCode.set(row.code, toPlanItem(file.name, "Word", row, byCode));
         } catch (cause) {
-          results.push({ fileName: file.name, imported: 0, errors: [toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")], warnings: [], skipped: [] });
+          errors.push(`「${file.name}」：${toErrorMessage(cause, "Word 檔讀取失敗，請確認檔案未損毀且為 .docx 格式。")}`);
         }
       }
-      setImportResults(results);
-      await reload();
-      setHasSearched(true);
-      setPage(1);
-      const succeeded = results.filter((item) => item.imported > 0).length;
-      const skippedCount = results.filter((item) => item.skipped.length > 0).length;
-      onAction(`Word 批次匯入完成：成功 ${succeeded} 件、失敗 ${results.length - succeeded - skippedCount} 件、跳過重複編號 ${skippedCount} 件（版次於匯入時登錄）`);
+      const items = [...itemsByCode.values()];
+      if (items.length === 0) {
+        setImportResults([{ fileName: "批次匯入", imported: 0, overwritten: 0, errors, warnings, skipped: [], overwrites: [] }]);
+        return;
+      }
+      setImportPlan({ items, errors, warnings });
     } catch (cause) {
       setError(toErrorMessage(cause, "Word 批次匯入失敗，請確認檔案格式（.docx，一檔一份文件）。"));
     } finally {
@@ -915,6 +971,119 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       if (importWordFileRef.current) importWordFileRef.current.value = "";
     }
   };
+
+  // v1.89.30：匯入寫入前比對確認後才寫入（取消則不寫入）；逐列寫入，
+  // 單列失敗只記該列、其餘列繼續；覆蓋列先保留舊版快照再覆蓋。
+  const confirmImportPlan = async () => {
+    if (!importPlan || !canEdit) return;
+    setImportConfirming(true);
+    setError("");
+    try {
+      const byCode = new Map(docs.map((item) => [item.code.trim(), item]));
+      let imported = 0;
+      let overwritten = 0;
+      const errors: string[] = [...importPlan.errors];
+      const warnings: string[] = [...importPlan.warnings];
+      for (const item of importPlan.items) {
+        try {
+          const result = await writeImportedGuidelineDoc(item.row, byCode, { id: actorId, name: actorName });
+          if (result.action === "覆蓋") overwritten++;
+          else imported++;
+          byCode.set(item.row.code, result.doc);
+        } catch (cause) {
+          errors.push(`編號「${item.row.code}」（${item.fileName}）：${describeWriteError(toErrorMessage(cause, "寫入失敗"))}，其餘列已繼續匯入。`);
+        }
+      }
+      setImportResults([{
+        fileName: "批次匯入",
+        imported,
+        overwritten,
+        errors,
+        warnings,
+        skipped: [],
+        overwrites: importPlan.items
+          .filter((item) => item.row.action === "覆蓋")
+          .map((item) => `編號 ${item.row.code}：已覆蓋舊檔${item.changes.length > 0 ? `（${item.changes.join("；")}）` : ""}`),
+      }]);
+      setImportPlan(null);
+      setSelectedIds(new Set());
+      await reload();
+      setHasSearched(true);
+      setPage(1);
+      onAction(`批次匯入完成：新增 ${imported} 筆、覆蓋 ${overwritten} 筆（版次於匯入時登錄；覆蓋前舊版已保留快照）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "批次匯入寫入失敗，請稍後再試。"));
+    } finally {
+      setImportConfirming(false);
+    }
+  };
+
+  // v1.89.30：批次處理（勾選）——批次定期審閱／批次刪除。
+  const openBatchReview = () => {
+    if (selectedDocs.length === 0 || !canEdit) return;
+    setBatchReviewDate(new Date().toISOString().slice(0, 10));
+    setBatchReviewOpen(true);
+  };
+
+  const confirmBatchReview = async () => {
+    if (!canEdit || !batchReviewDate) return;
+    const { creatable, skipped } = planBatchReview(selectedDocs, reviewCases);
+    if (creatable.length === 0) { setError("所選文件皆無法建立定期審閱案（非正式文件或已有進行中的每年審閱案）。"); return; }
+    setBatchBusy(true);
+    setError("");
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const newCases: DocumentReviewCase[] = [];
+      const updatedDocs: GuidelineDoc[] = [];
+      for (const item of creatable) {
+        const built = buildBatchReview(item, batchReviewDate, { id: actorId, name: actorName }, today);
+        await saveReviewCase(built.reviewCase, { id: actorId, name: actorName }, "批次定期審閱", `${item.code}｜每年審閱｜本次定期審閱日期 ${batchReviewDate}`);
+        await saveGuidelineDoc(built.doc, { id: actorId, name: actorName }, "批次定期審閱", `${item.code}｜審閱日期寫入 ${batchReviewDate}`);
+        newCases.push(built.reviewCase);
+        updatedDocs.push(built.doc);
+      }
+      setReviewCases((current) => [...newCases, ...current]);
+      setDocs((current) => current.map((row) => updatedDocs.find((next) => next.id === row.id) ?? row));
+      setSelectedIds(new Set());
+      setBatchReviewOpen(false);
+      onAction(`批次定期審閱完成：建立 ${newCases.length} 筆審閱案、審閱日期寫入 ${batchReviewDate}${skipped.length > 0 ? `，略過 ${skipped.length} 筆` : ""}`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "批次定期審閱失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const openBatchDelete = () => {
+    if (selectedDocs.length === 0 || !canEdit) return;
+    setBatchDeleteText("");
+    setBatchDeleteOpen(true);
+  };
+
+  const confirmBatchDelete = async () => {
+    if (!canEdit || !isBatchDeleteConfirmed(batchDeleteText)) return;
+    const { deletable, blocked } = planBatchDelete(selectedDocs);
+    if (deletable.length === 0) { setError("所選文件皆不可刪除（送審中或仍有指標引用）。"); return; }
+    setBatchBusy(true);
+    setError("");
+    try {
+      const deletedIds: string[] = [];
+      for (const item of deletable) {
+        await deleteGuidelineDoc(item, { id: actorId, name: actorName });
+        deletedIds.push(item.id);
+      }
+      setDocs((current) => current.filter((row) => !deletedIds.includes(row.id)));
+      setSelectedIds(new Set());
+      setBatchDeleteOpen(false);
+      setBatchDeleteText("");
+      onAction(`批次刪除完成：刪除 ${deletedIds.length} 筆${blocked.length > 0 ? `，略過 ${blocked.length} 筆（送審中或仍有指標引用）` : ""}（刪除後無法復原，稽核已寫入 auditLogs）`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "批次刪除失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
 
   const signReceipt = async () => {
     if (!selected) return;
@@ -1020,6 +1189,43 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     return pages;
   }, [totalPages, safePage]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+
+  // v1.89.30：批次處理勾選（以篩選後全部列為範圍，可跨頁；全選即全選篩選結果）。
+  const selectedDocs = useMemo(() => docs.filter((item) => selectedIds.has(item.id)), [docs, selectedIds]);
+  const allFilteredSelected = sortedRows.length > 0 && sortedRows.every((item) => selectedIds.has(item.id));
+  const someFilteredSelected = sortedRows.some((item) => selectedIds.has(item.id));
+  const toggleSelectAllFiltered = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (allFilteredSelected) {
+        for (const item of sortedRows) next.delete(item.id);
+      } else {
+        for (const item of sortedRows) next.add(item.id);
+      }
+      return next;
+    });
+  };
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  // 篩選列有任一條件（草稿或已套用）時顯示「清除篩選」。
+  const hasActiveFilter = Boolean(
+    keywordDraft || keyword || categoryFilter || subCategoryFilter || statusFilter
+    || reviewGroupFilter || formalOnly || appliedSubCategory || appliedStatus
+    || appliedReviewGroup || appliedOverdueOnly || appliedRawStatus,
+  );
+  const clearFilters = () => {
+    setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setSubCategoryFilter("");
+    setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false);
+    setAppliedCategory(""); setAppliedSubCategory(""); setAppliedStatus("");
+    setAppliedReviewGroup(""); setAppliedFormalOnly(false);
+    setAppliedOverdueOnly(false); setAppliedRawStatus(""); setPage(1);
+  };
 
   const selected = visibleDocs.find((item) => item.id === selectedId) ?? null;
   const inDetail = selected != null;
@@ -1192,12 +1398,60 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     <div className="documents-page">
       <PageHeading
         page="documents"
-        action={canEdit ? <button className="button button-primary" onClick={openCreate}><Plus size={16} />新增文件</button> : undefined}
+        hideDescription
+        action={canEdit ? (
+          <span className="heading-actions">
+            <button className="button button-primary" onClick={openCreate}><Plus size={16} />新增文件</button>
+            <button className="button button-primary" onClick={() => setImportOpen((open) => !open)} aria-expanded={importOpen}><Plus size={16} />批次新增</button>
+            {isAdmin && (
+              <button className="button button-outline" onClick={() => { setSettingsOpen(true); openTemplateFor(templateKey); }}><Settings size={16} />設定</button>
+            )}
+          </span>
+        ) : undefined}
       />
-      <p className="settings-note">
-        第 2 期審核流程：動態簽核模板（示意圖七階：提出申請→審查員審核→督導審查→組長複審→執行幹事檢核→召集人核准→副主任核准生效）、專業全過才進行政、退回必填原因且不限次數重送、送審者不可自審；審核完成才列正式文件、才能用於審查。第 4 期定期修審：每年審閱由系統自動派案、到期與逾期列在下方清單、手動發催繳只記軌跡；提醒管道為系統內清單，不發 LINE、不做即時通知。第 6 期閱讀簽收：正式文件內頁簽收，完成度以「人×版本」追蹤，未簽收只列管、不擋事。
-        {!canEdit && " 此帳號僅可查看（建立與編輯限系統管理員／品管組執行幹事）。"}
-      </p>
+      {/* v1.89.30：批次新增面板（點標題列「批次新增」展開；原清單下方的展開按鈕已移除）。 */}
+      {canEdit && importOpen && (
+        <section className="panel doc-import-panel" aria-label="批次新增">
+          <h3>批次新增 — 批次匯入（Excel／Word／紙本）</h3>
+          <p className="settings-note">
+            一次匯入多筆文件。已匯入但日期缺漏的資料，可直接用同一份新檔重新匯入補齊，不需先刪除。
+            <b>新檔蓋舊檔（以編號為準）：</b>匯入時編號相同 → 新檔資料直接覆蓋舊檔，含制定、修訂、審閱日期一併更新，不再擋重複、不用先刪舊檔；編號不存在 → 新增一筆。寫入前會列出「新增幾筆、覆蓋幾筆、哪幾筆日期有變」供確認，取消則不寫入；覆蓋前舊版會保留版本快照並寫入稽核軌跡。
+          </p>
+          <div className="doc-import-blocks">
+            <div className="doc-import-block">
+              <h4>Excel 批次匯入</h4>
+              <p>上傳文件清單 Excel，日期 YYYY/MM/DD 自動轉為 YYYY-MM-DD。匯入前先比對編號，顯示新增／覆蓋清單再確認。</p>
+              <button type="button" className="button button-primary" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇 Excel 檔"}</button>
+              <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(event) => void handleImportFiles(event.target.files ?? [])} />
+            </div>
+            <div className="doc-import-block">
+              <h4>Word 批次匯入</h4>
+              <p>多選 .docx 逐檔解析（編號、名稱、制定／修訂／審閱日期）；同編號以新檔內容為準。</p>
+              <button type="button" className="button button-primary" onClick={() => importWordFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇 Word 檔（.docx，可多選）"}</button>
+              <input ref={importWordFileRef} type="file" accept=".docx" multiple hidden onChange={(event) => void handleImportWordFiles(event.target.files ?? [])} />
+            </div>
+            <div className="doc-import-block">
+              <h4>紙本掃描匯入</h4>
+              <p>紙本文件掃描後請先整理為 Excel（依範本填寫）或 Word（.docx）再匯入；掃描圖片／PDF 無法直接匯入。若編號與既有文件相同，視為更新該筆，不重複建檔。</p>
+              <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
+            </div>
+          </div>
+          <p className="settings-note">
+            匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態：草稿／送審中／正式／廢止（未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／子類：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
+            匯入版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
+            測試期間寬鬆驗證：只有編號未填擋列；類別、子類、版次、狀態填錯只提醒、仍匯入（子類填錯／對不上時清空子類匯入，無子類類別填了子類亦清空匯入；版次格式錯預設 v1.0、狀態不在四項預設正式、類別不在五類預設照護標準）；欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。寫入時單列失敗亦只記該列、其餘列繼續匯入。
+          </p>
+          {importResults.map((result, index) => (
+            <div key={`${result.fileName}-${index}`}>
+              <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `新增 ${result.imported} 筆、覆蓋 ${result.overwritten ?? 0} 筆${result.skipped.length > 0 ? `，跳過重複編號 ${result.skipped.length} 列` : ""}${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}${result.warnings.length > 0 ? `，${result.warnings.length} 則提醒` : ""}。`}</p>
+              {result.overwrites?.map((line, lineIndex) => <p key={`over-${lineIndex}`}><small>覆蓋：{line}</small></p>)}
+              {result.skipped.map((line, lineIndex) => <p key={`skip-${lineIndex}`}><small>跳過：{line}</small></p>)}
+              {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
+              {result.warnings.map((line, lineIndex) => <p key={`warn-${lineIndex}`}><small>提醒：{line}</small></p>)}
+            </div>
+          ))}
+        </section>
+      )}
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
 
       {!inDetail && (
@@ -1223,13 +1477,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               </button>
             ))}
           </div>
-          <FilterPanel
-            actions={
-              (keywordDraft || keyword || categoryFilter || subCategoryFilter || statusFilter || reviewGroupFilter || formalOnly || appliedSubCategory || appliedStatus || appliedReviewGroup || appliedOverdueOnly || appliedRawStatus) && (
-                <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setSubCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedSubCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setAppliedOverdueOnly(false); setAppliedRawStatus(""); setPage(1); }}>清除篩選</button>
-              )
-            }
-          >
+          <FilterPanel>
             <FormSelect label="年份" value={year} onChange={(event) => setYear(Number(event.target.value))}>
               {overviewYearOptions().map((y) => (
                 <option key={y} value={y}>
@@ -1262,84 +1510,20 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               <option value="">全部品管組</option>
               {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </FormSelect>
-            <FilterSearchField label="關鍵字" placeholder="搜尋編號、主題、擬定單位、負責人" value={keywordDraft} onChange={setKeywordDraft} onSearch={() => void runSearch()} />
+            <FilterSearchField
+              label="關鍵字"
+              placeholder="搜尋編號、主題、擬定單位、負責人"
+              value={keywordDraft}
+              onChange={setKeywordDraft}
+              onSearch={() => void runSearch()}
+              afterSearch={
+                <button type="button" className="button button-outline" disabled={!hasActiveFilter} onClick={clearFilters}>清除篩選</button>
+              }
+            />
             <label className="form-field">
               <input type="checkbox" checked={formalOnly} onChange={(event) => setFormalOnly(event.target.checked)} /> 只看正式文件（可用於審查）
             </label>
           </FilterPanel>
-          {isAdmin && (
-            <section className="panel">
-              <button type="button" className="button button-ghost button-sm" onClick={() => { setSettingsOpen((open) => !open); if (!settingsOpen) openTemplateFor(templateKey); }}>
-                {settingsOpen ? "收合簽核模板與定期審閱設定" : "展開簽核模板與定期審閱設定（管理員）"}
-              </button>
-              {settingsOpen && (
-                <>
-                  <p className="settings-note">
-                    T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設六關，不新增。
-                    未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
-                  </p>
-                  <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
-                  <div className="capa-form-grid two">
-                    {DOCUMENT_CATEGORIES.map((category) => (
-                      <label className="form-field" key={category}>{category}子類
-                        <input
-                          className="text-input"
-                          value={subCategoryText[category] ?? ""}
-                          onChange={(event) => setSubCategoryText((current) => ({ ...current, [category]: event.target.value }))}
-                          placeholder={category === "護理技術" || category === "作業指導書" ? "無子類（留空）" : "例如 專科、技術、管路"}
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <p className="settings-note">
-                    子類異動後，新增／編輯表單的子類下拉、批次匯入的子類驗證與模板對象下拉同步更新；
-                    舊文件子類值若不在新清單內，編輯時仍顯示為「（舊值，不在現行清單）」保留、不靜默清空。
-                  </p>
-                  <div className="capa-form-grid two">
-                    <label className="form-field">模板對象
-                      <select className="text-input" value={templateKey} onChange={(event) => openTemplateFor(event.target.value)}>
-                        {templateKeyOptions.map((key) => <option key={key} value={key}>{key === "預設" ? "預設（全部種類未設定時沿用）" : key}</option>)}
-                      </select>
-                    </label>
-                    <label className="form-field">提醒天數（到期前幾天，以頓號分隔；可設定，預設 30）
-                      <input className="text-input" value={remindDaysText} onChange={(event) => setRemindDaysText(event.target.value)} placeholder="例如 60、30、7" />
-                    </label>
-                    <label className="form-field">提醒次數（可設定，預設 1）
-                      <input type="number" min={1} className="text-input" value={remindTimes} onChange={(event) => setRemindTimes(Number(event.target.value))} />
-                    </label>
-                    <label className="form-field">年度審閱間隔（月，可設定，預設 12）
-                      <input type="number" min={1} className="text-input" value={annualReviewMonths} onChange={(event) => setAnnualReviewMonths(Number(event.target.value))} />
-                    </label>
-                    <label className="form-field">修訂間隔（月，可設定，預設 36）
-                      <input type="number" min={1} className="text-input" value={revisionIntervalMonths} onChange={(event) => setRevisionIntervalMonths(Number(event.target.value))} />
-                    </label>
-                    <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定；手動發時顯示）
-                      <input className="text-input" value={escalateRole} onChange={(event) => setEscalateRole(event.target.value)} placeholder="例如 組長／督導" />
-                    </label>
-                  </div>
-                  <label className="form-field">
-                    <input type="checkbox" checked={manualRemindEnabled} onChange={(event) => setManualRemindEnabled(event.target.checked)} /> 開放手動發催繳（正式文件內頁按鈕；本期只記軌跡，未實際發通知）
-                  </label>
-                  <h3>關卡（{templateKey}，共 {templateSteps.length} 關；順序即審核順序）</h3>
-                  {templateSteps.map((step, index) => (
-                    <div key={`${step.phase}-${step.role}-${index}`} className="capa-approval-row">
-                      <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
-                      <div><b>第 {index + 1} 關 · {step.phase} · {step.role}</b><small>{step.enabled ? "開啟" : "關閉（送審時不列入）"}</small></div>
-                      <div className="approval-actions">
-                        <label className="form-field"><input type="checkbox" checked={step.enabled} onChange={(event) => setTemplateSteps((current) => current.map((row, idx) => idx === index ? { ...row, enabled: event.target.checked } : row))} /> 開啟</label>
-                        <button type="button" className="button button-outline button-sm" disabled={index === 0} onClick={() => moveTemplateStep(index, -1)}>上移</button>
-                        <button type="button" className="button button-outline button-sm" disabled={index === templateSteps.length - 1} onClick={() => moveTemplateStep(index, 1)}>下移</button>
-                      </div>
-                    </div>
-                  ))}
-                  <div className="capa-action-bar">
-                    <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設六關</button>
-                    <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
           {/* 第 4 期：定期修審（每年審閱／3 年修訂） */}
           <section className="panel">
             <button type="button" className="button button-ghost button-sm" onClick={() => setReviewOpen((open) => !open)}>
@@ -1416,49 +1600,31 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             )}
           </section>
 
-          {/* 第 5 期：批次匯入（編號沿用院內既有編號；紙本／Word 匯入時登錄資料及版本） */}
-          {canEdit && (
-            <section className="panel">
-              <button type="button" className="button button-ghost button-sm" onClick={() => setImportOpen((open) => !open)}>
-                {importOpen ? "收合批次匯入（紙本／Word）" : "展開批次匯入（紙本／Word）"}
-              </button>
-              {importOpen && (
-                <>
-                  <p className="settings-note">
-                    編號沿用院內既有編號（匯入帶入原編號，系統不自動產生；編號唯一、永不重用，重複編號的列跳過、不覆寫舊檔，不擋其他列）。
-                    匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態（狀態：草稿／送審中／正式／廢止，未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／子類：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
-                    匯入成第 1 版，版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。
-                    衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
-                    測試期間寬鬆驗證：只有編號未填擋列；編號已存在的列跳過；類別、子類、版次、狀態填錯只提醒、仍匯入（子類填錯／對不上時清空子類匯入，無子類類別填了子類亦清空匯入；版次格式錯預設 v1.0、狀態不在四項預設正式、類別不在五類預設照護標準）；欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。寫入時單列失敗亦只記該列、其餘列繼續匯入。
-                  </p>
-                  <div className="capa-action-bar">
-                    <button type="button" className="button button-outline" onClick={() => void downloadImportTemplate()}>下載匯入範本</button>
-                    <button type="button" className="button button-primary" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇匯入檔（.xlsx／.csv）"}</button>
-                    <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(event) => void handleImportFiles(event.target.files ?? [])} />
-                    <button type="button" className="button button-primary" onClick={() => importWordFileRef.current?.click()} disabled={importing}>{importing ? "匯入中…" : "選擇 Word 檔（.docx，可多選）"}</button>
-                    <input ref={importWordFileRef} type="file" accept=".docx" multiple hidden onChange={(event) => void handleImportWordFiles(event.target.files ?? [])} />
-                  </div>
-                  {importResults.map((result, index) => (
-                    <div key={`${result.fileName}-${index}`}>
-                      <p><b>{result.fileName}：</b>{result.code ? `匯入成功：編號 ${result.code}（${result.version}）。` : `匯入 ${result.imported} 份${result.skipped.length > 0 ? `，跳過重複編號 ${result.skipped.length} 列` : ""}${result.errors.length > 0 ? `，${result.errors.length} 列未匯入` : "，無錯誤"}${result.warnings.length > 0 ? `，${result.warnings.length} 則提醒` : ""}。`}</p>
-                      {result.skipped.map((line, lineIndex) => <p key={`skip-${lineIndex}`}><small>跳過：{line}</small></p>)}
-                      {result.errors.map((line, lineIndex) => <p key={lineIndex}><small>• {line}</small></p>)}
-                      {result.warnings.map((line, lineIndex) => <p key={`warn-${lineIndex}`}><small>提醒：{line}</small></p>)}
-                    </div>
-                  ))}
-                </>
-              )}
-            </section>
+          {/* v1.89.30：文件計數器（篩選器下方、清單上方；隨篩選與選取即時更新）。 */}
+          {hasSearched && (
+            <p className="doc-counter-line" role="status">
+              顯示 {sortedRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1} – {Math.min(safePage * PAGE_SIZE, sortedRows.length)} 筆，共 {sortedRows.length} 筆 · 已選取 {selectedIds.size} 筆
+            </p>
+          )}
+          {/* v1.89.30：批次處理列（勾選後可批次定期審閱／批次刪除）。 */}
+          {hasSearched && (
+            <div className="doc-batch-bar">
+              <span>已選取 {selectedIds.size} 筆</span>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchReview}>批次定期審閱</button>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchDelete}>批次刪除</button>
+              {!canEdit && <small className="muted-text">批次處理限系統管理員／品管組執行幹事。</small>}
+            </div>
           )}
 
-          <ListPanel title="文件清單" count={hasSearched ? sortedRows.length : undefined} actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
+          <ListPanel title="文件清單" actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
             {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「搜尋」，即可載入並查看文件清單（每頁 50 筆）。</p>
               : loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
               : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
               : sortedRows.length === 0 ? <p className="muted-text">沒有符合篩選條件的文件。</p> : (
               <>
-              <table className="data-table doc-list-table">
+              <table className={`data-table doc-list-table${canEdit ? " has-select" : ""}`}>
                 <colgroup>
+                  {canEdit && <col style={{ width: 36 }} />}
                   <col style={{ width: 150 }} />
                   <col />
                   <col style={{ width: 88 }} />
@@ -1473,6 +1639,18 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                   <col style={{ width: 64 }} />
                 </colgroup>
                 <thead><tr>
+                  {canEdit && (
+                    <th className="doc-col-select">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        ref={(el) => { if (el) el.indeterminate = someFilteredSelected && !allFilteredSelected; }}
+                        onChange={toggleSelectAllFiltered}
+                        aria-label="全選篩選結果"
+                        title="全選篩選結果"
+                      />
+                    </th>
+                  )}
                   <SortTh label="編號" k="code" className="doc-col-code" />
                   <SortTh label="名稱" k="name" className="doc-col-name" />
                   <SortTh label="子類" k="subCategory" />
@@ -1489,6 +1667,16 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                 <tbody>
                   {pageRows.map((item) => (
                     <tr key={item.id} tabIndex={0} onClick={() => setSelectedId(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(item.id); } }}>
+                      {canEdit && (
+                        <td className="doc-col-select" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleSelectOne(item.id)}
+                            aria-label={`選取 ${item.code || item.name || "文件"}`}
+                          />
+                        </td>
+                      )}
                       <td className="doc-col-code"><b>{item.code || "—"}</b></td>
                       <td className="doc-col-name" title={item.name || ""}><span className="doc-cell-ellipsis">{item.name || "—"}</span></td>
                       <td title={item.subCategory || ""}><span className="doc-cell-ellipsis">{item.subCategory || "—"}</span></td>
@@ -1562,7 +1750,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                     )))}
                     <button type="button" className="button button-outline button-sm" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>下一頁</button>
                   </div>
-                  <span className="page-info">共 {sortedRows.length} 筆，第 {safePage}／{totalPages} 頁（每頁 {PAGE_SIZE} 筆）</span>
+                  <span className="page-info">第 {safePage}／{totalPages} 頁（每頁 {PAGE_SIZE} 筆）</span>
                 </div>
               )}
               </>
@@ -1744,6 +1932,141 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           )}
         </section>
       )}
+
+      {/* v1.89.30：設定視窗（管理員）：原清單頁展開的簽核模板與定期審閱設定整組移入此處。 */}
+      {settingsOpen && isAdmin && (
+        <Modal title="設定" note="簽核模板與定期審閱設定（管理員）：改模板只影響新案，已送審案件照原模板走完；定期審閱設定與批次定期審閱、修審排程提醒共用。" onClose={() => setSettingsOpen(false)} wide>
+        <>
+          <p className="settings-note">
+            T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設六關，不新增。
+            未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
+          </p>
+          <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
+          <div className="capa-form-grid two">
+            {DOCUMENT_CATEGORIES.map((category) => (
+              <label className="form-field" key={category}>{category}子類
+                <input
+                  className="text-input"
+                  value={subCategoryText[category] ?? ""}
+                  onChange={(event) => setSubCategoryText((current) => ({ ...current, [category]: event.target.value }))}
+                  placeholder={category === "護理技術" || category === "作業指導書" ? "無子類（留空）" : "例如 專科、技術、管路"}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="settings-note">
+            子類異動後，新增／編輯表單的子類下拉、批次匯入的子類驗證與模板對象下拉同步更新；
+            舊文件子類值若不在新清單內，編輯時仍顯示為「（舊值，不在現行清單）」保留、不靜默清空。
+          </p>
+          <div className="capa-form-grid two">
+            <label className="form-field">模板對象
+              <select className="text-input" value={templateKey} onChange={(event) => openTemplateFor(event.target.value)}>
+                {templateKeyOptions.map((key) => <option key={key} value={key}>{key === "預設" ? "預設（全部種類未設定時沿用）" : key}</option>)}
+              </select>
+            </label>
+            <label className="form-field">提醒天數（到期前幾天，以頓號分隔；可設定，預設 30）
+              <input className="text-input" value={remindDaysText} onChange={(event) => setRemindDaysText(event.target.value)} placeholder="例如 60、30、7" />
+            </label>
+            <label className="form-field">提醒次數（可設定，預設 1）
+              <input type="number" min={1} className="text-input" value={remindTimes} onChange={(event) => setRemindTimes(Number(event.target.value))} />
+            </label>
+            <label className="form-field">年度審閱間隔（月，可設定，預設 12）
+              <input type="number" min={1} className="text-input" value={annualReviewMonths} onChange={(event) => setAnnualReviewMonths(Number(event.target.value))} />
+            </label>
+            <label className="form-field">修訂間隔（月，可設定，預設 36）
+              <input type="number" min={1} className="text-input" value={revisionIntervalMonths} onChange={(event) => setRevisionIntervalMonths(Number(event.target.value))} />
+            </label>
+            <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定；手動發時顯示）
+              <input className="text-input" value={escalateRole} onChange={(event) => setEscalateRole(event.target.value)} placeholder="例如 組長／督導" />
+            </label>
+          </div>
+          <label className="form-field">
+            <input type="checkbox" checked={manualRemindEnabled} onChange={(event) => setManualRemindEnabled(event.target.checked)} /> 開放手動發催繳（正式文件內頁按鈕；本期只記軌跡，未實際發通知）
+          </label>
+          <h3>關卡（{templateKey}，共 {templateSteps.length} 關；順序即審核順序）</h3>
+          {templateSteps.map((step, index) => (
+            <div key={`${step.phase}-${step.role}-${index}`} className="capa-approval-row">
+              <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
+              <div><b>第 {index + 1} 關 · {step.phase} · {step.role}</b><small>{step.enabled ? "開啟" : "關閉（送審時不列入）"}</small></div>
+              <div className="approval-actions">
+                <label className="form-field"><input type="checkbox" checked={step.enabled} onChange={(event) => setTemplateSteps((current) => current.map((row, idx) => idx === index ? { ...row, enabled: event.target.checked } : row))} /> 開啟</label>
+                <button type="button" className="button button-outline button-sm" disabled={index === 0} onClick={() => moveTemplateStep(index, -1)}>上移</button>
+                <button type="button" className="button button-outline button-sm" disabled={index === templateSteps.length - 1} onClick={() => moveTemplateStep(index, 1)}>下移</button>
+              </div>
+            </div>
+          ))}
+          <div className="capa-action-bar">
+            <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設六關</button>
+            <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>
+          </div>
+        </>
+        </Modal>
+      )}
+
+      {/* v1.89.30：匯入寫入前比對確認（新增／覆蓋＋異動內容；取消則不寫入）。 */}
+      {importPlan && (
+        <Modal title="批次匯入確認" note="確認後才寫入；取消則不寫入。覆蓋前舊版會保留版本快照並寫入稽核軌跡。" onClose={() => setImportPlan(null)} wide>
+          <p>新增 {importPlan.items.filter((item) => item.row.action === "新增").length} 筆、覆蓋 {importPlan.items.filter((item) => item.row.action === "覆蓋").length} 筆。</p>
+          <table className="data-table">
+            <thead><tr><th>編號</th><th>名稱</th><th>動作</th><th>異動內容</th><th>來源</th></tr></thead>
+            <tbody>
+              {importPlan.items.map((item) => (
+                <tr key={`${item.row.code}-${item.fileName}`}>
+                  <td><b>{item.row.code}</b></td>
+                  <td>{item.row.name}</td>
+                  <td>{item.row.action}</td>
+                  <td>{item.oldDoc ? (item.changes.length > 0 ? item.changes.join("；") : "與舊檔內容相同") : item.row.action === "覆蓋" ? "同批重複編號，以本列為準" : "—"}</td>
+                  <td>{item.source}（{item.fileName}）</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {importPlan.errors.map((line, index) => <p key={`err-${index}`}><small>• {line}</small></p>)}
+          {importPlan.warnings.map((line, index) => <p key={`warn-${index}`}><small>提醒：{line}</small></p>)}
+          <div className="capa-action-bar">
+            <button type="button" className="button button-secondary" onClick={() => setImportPlan(null)}>取消</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmImportPlan()} disabled={importConfirming}>{importConfirming ? "寫入中…" : `確認寫入（新增 ${importPlan.items.filter((item) => item.row.action === "新增").length} 筆、覆蓋 ${importPlan.items.filter((item) => item.row.action === "覆蓋").length} 筆）`}</button>
+          </div>
+        </Modal>
+      )}
+
+      {/* v1.89.30：批次定期審閱（確認後各建一筆每年審閱案，審閱日期寫入文件）。 */}
+      {batchReviewOpen && (() => {
+        const { creatable, skipped } = planBatchReview(selectedDocs, reviewCases);
+        return (
+          <Modal title="批次定期審閱" note="確認後，所選文件各建立一筆定期審閱案；審閱日期寫入各文件的審閱日期欄。" onClose={() => setBatchReviewOpen(false)}>
+            <label className="form-field">本次定期審閱日期
+              <input type="date" className="text-input" value={batchReviewDate} onChange={(event) => setBatchReviewDate(event.target.value)} />
+            </label>
+            <p>可建立 {creatable.length} 筆{skipped.length > 0 ? `，略過 ${skipped.length} 筆` : ""}。</p>
+            {creatable.length > 0 && <p><small>{creatable.map((item) => item.code).join("、")}</small></p>}
+            {skipped.map((entry) => <p key={entry.doc.id}><small>略過：{entry.doc.code}（{entry.reason}）</small></p>)}
+            <div className="capa-action-bar">
+              <button type="button" className="button button-secondary" onClick={() => setBatchReviewOpen(false)}>取消</button>
+              <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || creatable.length === 0 || !batchReviewDate}>{batchBusy ? "建立中…" : `確認建立 ${creatable.length} 筆審閱案`}</button>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {/* v1.89.30：批次刪除（輸入「刪除」確認；刪除後無法復原，稽核寫入 auditLogs）。 */}
+      {batchDeleteOpen && (() => {
+        const { deletable, blocked } = planBatchDelete(selectedDocs);
+        return (
+          <Modal title="批次刪除" note="刪除後無法復原：所選文件將自清單移除，版本快照連動刪除。若只是日期缺漏，請改用「批次新增」以新檔蓋舊檔補齊，不要刪除後重建。" onClose={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>
+            <p>可刪除 {deletable.length} 筆{blocked.length > 0 ? `，略過 ${blocked.length} 筆` : ""}。</p>
+            {deletable.length > 0 && <p><small>{deletable.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
+            {blocked.map((entry) => <p key={entry.doc.id}><small>略過：{entry.doc.code}（{entry.reason}）</small></p>)}
+            <label className="form-field">請輸入「刪除」以確認
+              <input className="text-input" value={batchDeleteText} onChange={(event) => setBatchDeleteText(event.target.value)} placeholder="刪除" />
+            </label>
+            <div className="capa-action-bar">
+              <button type="button" className="button button-secondary" onClick={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>取消</button>
+              <button type="button" className="button button-primary" onClick={() => void confirmBatchDelete()} disabled={batchBusy || deletable.length === 0 || !isBatchDeleteConfirmed(batchDeleteText)}>{batchBusy ? "刪除中…" : `確認刪除 ${deletable.length} 筆`}</button>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* v1.89.27：備註改多筆文字（清單只顯示最後一筆；點鉛筆開 Modal 新增＋看歷史）。
           舊 workNotes 四欄（上傳 KM／網頁）保留不刪，內頁仍顯示上傳摘要。 */}

@@ -214,6 +214,17 @@ button:disabled {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+/* 示意圖 danger-line：白底紅字紅框（組織架構「刪除選取／刪除小組」用）。 */
+.button-danger-line {
+  color: #c22f2f;
+  background: #fff;
+  border-color: #eec5c5;
+  font-weight: 700;
+}
+.button-danger-line:hover:not(:disabled) {
+  border-color: #c22f2f;
+  background: #fff;
+}
 .button-ghost {
   color: #637277;
   background: transparent;

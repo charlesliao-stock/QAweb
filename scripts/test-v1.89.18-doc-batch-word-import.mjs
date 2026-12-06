@@ -6,7 +6,7 @@
  *    擬定單位／負責人／版次／日期／適用範圍／修訂摘要）。
  * 2. 表格鍵值對：鍵一行、值在下一行。
  * 3. 主題備援：第一個標題行 → 檔名（去副檔名）；版次未填預設 v1.0。
- * 4. 編號缺失失敗、編號重複失敗（既有＋本批內）、類別／子類／版次錯誤失敗。
+ * 4. 編號缺失失敗、編號重複改為覆蓋（既有＋本批內，v1.89.30 新檔蓋舊檔）、類別／子類／版次錯誤失敗。
  * 5. 通過的列轉 GuidelineDocImportRow 正確，且 buildImportedGuidelineDoc
  *    為正式文件、軌跡批次匯入。
  * 6. 靜態接線：文件頁有 Word 入口（與 Excel 入口並列）、.docx 限定、
@@ -308,18 +308,18 @@ check("編號缺失失敗：全文無編號，該檔不匯入", () => {
   assert(error.includes("編號未填"), `錯誤應提及編號未填，實際：${error}`);
 });
 
-check("編號重複跳過（既有）：編號已在系統，該檔跳過、不擋其他檔", () => {
+check("編號重複覆蓋（既有，v1.89.30 新檔蓋舊檔）：編號已在系統，該檔列為覆蓋、不擋其他檔", () => {
   const { row, error, skipped } = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0029\n\n主題：重複編號文件",
     "重複.docx",
     new Set(["護理-腫瘤-3-0029"]),
   );
-  assert(row === null, "編號重複應無匯入列");
+  assert(row !== null && row.action === "覆蓋", "編號重複應產出匯入列、action 為覆蓋");
   assert(!error, `重複編號不應是錯誤，實際：${error}`);
-  assert(skipped.includes("已存在") && skipped.includes("已跳過"), `跳過原因應提及編號已存在，實際：${skipped}`);
+  assert(!skipped, `重複編號不再跳過，skipped 應為空，實際：${skipped}`);
 });
 
-check("編號重複跳過（本批內）：同批第二檔用同一編號，該檔跳過", () => {
+check("編號重複覆蓋（本批內，v1.89.30）：同批第二檔用同一編號，該檔列為覆蓋", () => {
   const seen = new Set();
   const first = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0035\n\n主題：第一檔",
@@ -327,15 +327,17 @@ check("編號重複跳過（本批內）：同批第二檔用同一編號，該�
     seen,
   );
   assert(first.row !== null, "第一檔應通過");
+  assert(first.row.action === "新增", "第一檔應為新增");
   seen.add(first.row.code);
   const second = lib.parseGuidelineDocFromWordText(
     "編號：護理-腫瘤-3-0035\n\n主題：第二檔",
     "第二檔.docx",
     seen,
   );
-  assert(second.row === null, "同批重複編號應無匯入列");
+  assert(second.row !== null && second.row.action === "覆蓋", "同批重複編號應產出匯入列、action 為覆蓋");
+  assert(second.row.name === "第二檔", "同批重複編號應以後一檔內容為準");
   assert(!second.error, `重複編號不應是錯誤，實際：${second.error}`);
-  assert(second.skipped.includes("已存在") && second.skipped.includes("已跳過"), `跳過原因應提及編號已存在，實際：${second.skipped}`);
+  assert(!second.skipped, `重複編號不再跳過，skipped 應為空，實際：${second.skipped}`);
 });
 
 check("類別錯誤改警告並預設照護標準匯入（與 Excel 同一套寬鬆邏輯）", () => {

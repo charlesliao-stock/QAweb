@@ -164,7 +164,7 @@ check("未傳人員名單時不比對負責人、不警告", () => {
 
 /* ---------------- 4. 寬鬆匯入：只有編號未填擋列 ---------------- */
 
-check("寬鬆匯入：編號未填唯一擋列；重複編號跳過不擋其他列；類別／版次／狀態填錯改警告、仍匯入", () => {
+check("寬鬆匯入：編號未填唯一擋列；重複編號改為覆蓋不擋其他列（v1.89.30 新檔蓋舊檔）；類別／版次／狀態填錯改警告、仍匯入", () => {
   const rows = [
     H,
     row({ "類別": "照護標準", "編號": "", "名稱": "缺編號" }),
@@ -174,32 +174,37 @@ check("寬鬆匯入：編號未填唯一擋列；重複編號跳過不擋其他�
     row({ "類別": "照護標準", "編號": "C-013", "名稱": "版次錯誤", "版次": "第一版" }),
     row({ "類別": "照護標準", "編號": "C-014", "名稱": "狀態錯誤", "狀態": "已核准" }),
   ];
-  const { valid, errors, warnings, skipped } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
-  assert(valid.length === 4, `應通過 4 列（C-010 第一筆、類別／版次／狀態錯誤列），實為 ${valid.length} 列`);
+  const { valid, errors, warnings, skipped, overwrites } = lib.parseGuidelineDocImportRows(rows, new Set(), { knownOwnerNames: knownNames });
+  assert(valid.length === 4, `應通過 4 列（C-010 覆蓋後只算一筆、類別／版次／狀態錯誤列），實為 ${valid.length} 列`);
   assert(valid[0].code === "C-010", "通過的第一列應為 C-010");
+  assert(valid[0].action === "覆蓋" && valid[0].name === "重複二", "同批重複編號應以後一列為準、action 為覆蓋");
+  assert(overwrites.length === 1 && overwrites[0].includes("C-010"), `應列覆蓋 1 筆，實為 ${overwrites.join("｜")}`);
+  assert(skipped.length === 0, `重複編號不再跳過，skipped 應為空，實為 ${skipped.join("｜")}`);
   assert(valid.find((item) => item.code === "C-011")?.category === "照護標準", "類別不在五類應警告並預設照護標準匯入");
   assert(valid.find((item) => item.code === "C-013")?.version === "v1.0", "版次格式錯應警告並預設 v1.0 匯入");
   assert(valid.find((item) => item.code === "C-014")?.status === "正式", "狀態不在四項應警告並預設正式匯入");
   assert(errors.length === 1 && errors[0].includes("編號未填"), `應只擋編號未填 1 列，實為 ${errors.join("｜")}`);
-  assert(skipped.length === 1 && skipped[0].includes("C-010") && skipped[0].includes("已跳過"), `重複編號應跳過 1 列並列原因，實為 ${skipped.join("｜")}`);
   assert(warnings.some((w) => w.includes("C-011") && w.includes("不在五類")), "類別錯誤應列警告");
   assert(warnings.some((w) => w.includes("C-013") && w.includes("版次")), "版次錯誤應列警告");
   assert(warnings.some((w) => w.includes("C-014") && w.includes("狀態")), "狀態錯誤應列警告");
 });
 
-check("寬鬆匯入：與庫內已存在編號重複亦跳過（不覆寫），檔內重複註明第幾列", () => {
+check("寬鬆匯入：與庫內已存在編號重複改為覆蓋（v1.89.30），檔內重複以後一列為準", () => {
   const rows = [
     H,
     row({ "類別": "照護標準", "編號": "C-100", "名稱": "庫內重複" }),
     row({ "類別": "照護標準", "編號": "C-101", "名稱": "第一筆" }),
     row({ "類別": "照護標準", "編號": "C-101", "名稱": "檔內重複" }),
   ];
-  const { valid, errors, skipped } = lib.parseGuidelineDocImportRows(rows, new Set(["C-100"]), { knownOwnerNames: knownNames });
-  assert(valid.length === 1 && valid[0].code === "C-101", "應只通過 C-101 第一筆");
+  const { valid, errors, skipped, overwrites } = lib.parseGuidelineDocImportRows(rows, new Set(["C-100"]), { knownOwnerNames: knownNames });
+  assert(valid.length === 2, `應通過 2 列（C-100 覆蓋、C-101 覆蓋後只算一筆），實為 ${valid.length} 列`);
+  assert(valid.find((item) => item.code === "C-100")?.action === "覆蓋", "庫內重複編號應為覆蓋");
+  assert(valid.find((item) => item.code === "C-101")?.name === "檔內重複", "檔內重複編號應以後一列為準");
   assert(errors.length === 0, `應無擋列錯誤，實為 ${errors.join("｜")}`);
-  assert(skipped.length === 2, `應跳過 2 列，實為 ${skipped.join("｜")}`);
-  assert(skipped[0].includes("已存在") && skipped[0].includes("C-100"), "庫內重複應註明已存在");
-  assert(skipped[1].includes("第 3 列") && skipped[1].includes("第 4 列") && skipped[1].includes("重複"), `檔內重複應註明與第幾列重複，實為 ${skipped[1]}`);
+  assert(skipped.length === 0, `重複編號不再跳過，skipped 應為空，實為 ${skipped.join("｜")}`);
+  assert(overwrites.length === 2, `應列覆蓋 2 筆，實為 ${overwrites.join("｜")}`);
+  assert(overwrites[0].includes("已存在") && overwrites[0].includes("C-100"), "庫內重複應註明已存在、將覆蓋舊檔");
+  assert(overwrites[1].includes("第 3 列") && overwrites[1].includes("第 4 列") && overwrites[1].includes("重複"), `檔內重複應註明與第幾列重複，實為 ${overwrites[1]}`);
 });
 
 check("舊檔 legacy：下次審閱日／適用範圍欄仍讀入、子類不合改警告並清空匯入", () => {
@@ -304,8 +309,10 @@ check("文件頁匯入結果顯示 warnings（提醒）、載入 users 姓名比
   assert(page.includes('loadRefCollection("users")'), "人員名單應取自 users 集合");
   assert(page.includes("狀態：草稿／送審中／正式／廢止"), "匯入說明應提到狀態欄選項");
   assert(page.includes("測試期間寬鬆驗證"), "匯入說明應提到測試期間寬鬆驗證");
-  assert(page.includes("warnings: result.warnings"), "Excel 匯入結果應帶 warnings");
-  assert(page.includes("warnings, skipped: [], code: row.code"), "Word 匯入結果應帶 warnings");
+  // v1.89.30：Excel／Word 兩路共用寫入前比對＋確認後寫入，結果統一顯示新增／覆蓋／警告。
+  assert(page.includes("result.warnings.map"), "匯入結果應顯示 warnings（提醒）");
+  assert(page.includes("overwritten"), "匯入結果應顯示覆蓋筆數");
+  assert(page.includes("確認寫入"), "匯入應經寫入前比對確認後才寫入");
 });
 
 console.log(`\nPASS ${pass} checks`);

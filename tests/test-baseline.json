@@ -328,6 +328,14 @@
     "scripts/test-v1.89.29-indicator-filter-search.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.29-org-mockup-diff.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.30-doc-list-adjust.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

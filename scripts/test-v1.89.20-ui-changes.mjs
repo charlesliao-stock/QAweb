@@ -169,7 +169,7 @@ function makeDoc(over = {}) {
   assert("(5) 文件清單舊表頭已移除（主題／名稱、下次審閱日、更新時間、版次）", !docs.includes('SortTh label="主題／名稱"') && !docs.includes('SortTh label="下次審閱日"') && !docs.includes('SortTh label="更新時間"') && !docs.includes('SortTh label="版次"'));
   assert("(5) 文件清單用 reviewScheduleText／documentReviewStatusText", docs.includes("reviewScheduleText(item.lastRevisionDate)") && docs.includes("documentReviewStatusText(item, openCase?.approvalSteps)"));
   assert("(5) v1.89.27 文件清單備註改多筆（最後一筆＋新增備註 Modal）、操作用 RowActionMenu", docs.includes("docNoteSummary(item)") && docs.includes("新增備註") && docs.includes("<RowActionMenu"));
-  assert("(5) 文件批次匯入區不動", docs.includes("展開批次匯入（紙本／Word）"));
+  assert("(5) 文件批次匯入區改為標題列「批次新增」按鈕＋面板（v1.89.30，舊展開按鈕已移除）", docs.includes("批次新增") && docs.includes("doc-import-panel") && !docs.includes("展開批次匯入（紙本／Word）"));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -4,7 +4,7 @@
  *    取該時間前最新建立的版本快照；改版後仍讀舊題目，不退回最新版。
  * 1. 第 4 期定期修審：每年審閱到期日／3 年修訂到期日、到期狀態、系統自動派案
  *    （到期才派、已有進行中案件不重複派）、手動催繳只記軌跡。
- * 2. 第 5 期編號與匯入：編號沿用既有編號、重複編號整列擋下、版次預設 v1.0、
+ * 2. 第 5 期編號與匯入：編號沿用既有編號、重複編號改為覆蓋舊檔（v1.89.30 新檔蓋舊檔）、版次預設 v1.0、
  *    匯入成正式文件＋版本快照欄位齊全。
  * 3. 第 6 期閱讀簽收：適用範圍篩選、人×版本進度、同一版不可重複簽收、
  *    非正式文件不可簽收。
@@ -204,18 +204,23 @@ check("第 5 期：匯入範本表頭依序為類別／子類／編號／名稱�
     ["不是五類", "", "C-999", "類別錯誤", "", "", "", "", "", "", "", "", ""],
     ["護理技術", "", "C-100", "版次預設", "", "", "", "", "", "", "", "", ""],
   ];
-  const { valid, errors, warnings, skipped } = lib.parseGuidelineDocImportRows(rows, new Set());
-  if (valid.length !== 3) throw new Error(`應通過 3 列（重複編號跳過、類別錯誤改警告匯入），實為 ${valid.length} 列`);
+  // v1.89.30 新檔蓋舊檔：同批重複編號以後一列為準覆蓋前一列（仍只算一筆），不再跳過。
+  const { valid, errors, warnings, skipped, overwrites } = lib.parseGuidelineDocImportRows(rows, new Set());
+  if (valid.length !== 3) throw new Error(`應通過 3 列（重複編號覆蓋後只算一筆、類別錯誤改警告匯入），實為 ${valid.length} 列`);
   if (errors.length !== 1) throw new Error(`應只擋編號未填 1 列，實為 ${errors.length} 列：${errors.join("｜")}`);
-  if (skipped.length !== 1) throw new Error(`應跳過重複編號 1 列，實為 ${skipped.length} 列：${skipped.join("｜")}`);
+  if (skipped.length !== 0) throw new Error(`重複編號不再跳過，skipped 應為空，實為 ${skipped.join("｜")}`);
+  if (overwrites.length !== 1 || !overwrites[0].includes("護理-腫瘤-3-0029")) throw new Error(`應列覆蓋 1 筆，實為 ${overwrites.join("｜")}`);
+  const dup = valid.find((item) => item.code === "護理-腫瘤-3-0029");
+  if (!dup || dup.action !== "覆蓋" || dup.name !== "重複編號") throw new Error("同批重複編號應以後一列為準、action 為覆蓋");
   if (!warnings.some((w) => w.includes("C-999") && w.includes("不在五類"))) throw new Error("類別錯誤列應列警告");
-  if (valid[0].version !== "v2.0") throw new Error("版次有填應用填的版次");
+  if (dup.version !== "v1.0") throw new Error("覆蓋列版次未填應預設 v1.0");
   if (valid[2].version !== "v1.0") throw new Error("版次未填應預設 v1.0");
   if (valid[0].status !== "正式") throw new Error("狀態有填「正式」應用填的狀態");
   if (valid[2].status !== "正式") throw new Error("狀態未填應預設正式");
   const existing = lib.parseGuidelineDocImportRows(rows, new Set(["護理-腫瘤-3-0029"]));
-  if (existing.valid.length !== 2) throw new Error("既有編號兩列應跳過、其餘兩列（類別錯誤改警告、C-100）應通過");
-  if (existing.skipped.length !== 2) throw new Error("既有編號應跳過 2 列");
+  if (existing.valid.length !== 3) throw new Error("既有編號兩列應覆蓋（以後一列為準）、其餘兩列（類別錯誤改警告、C-100）應通過");
+  if (existing.overwrites.length !== 2) throw new Error(`既有編號應列覆蓋 2 筆，實為 ${existing.overwrites.join("｜")}`);
+  if (existing.skipped.length !== 0) throw new Error("重複編號不再跳過，skipped 應為空");
 });
 
 check("第 5 期：匯入成正式文件，版次於匯入時登錄、軌跡記批次匯入", () => {

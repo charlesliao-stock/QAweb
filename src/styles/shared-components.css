@@ -326,20 +326,95 @@
   z-index: 2;
   box-shadow: -1px 0 0 #edf0f1;
 }
+/* v1.89.30：勾選欄（可編輯者才顯示，36px 固定左側；編號／名稱欄跟著右移）。 */
+.doc-list-table.has-select .doc-col-select {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 36px;
+  min-width: 36px;
+  text-align: center;
+}
+.doc-list-table.has-select .doc-col-code {
+  left: 36px;
+}
+.doc-list-table.has-select .doc-col-name {
+  left: 186px;
+}
 .doc-list-table thead .doc-col-code,
 .doc-list-table thead .doc-col-name,
-.doc-list-table thead .doc-col-actions {
+.doc-list-table thead .doc-col-actions,
+.doc-list-table.has-select thead .doc-col-select {
   z-index: 4;
 }
 .doc-list-table tbody .doc-col-code,
 .doc-list-table tbody .doc-col-name,
-.doc-list-table tbody .doc-col-actions {
+.doc-list-table tbody .doc-col-actions,
+.doc-list-table.has-select tbody .doc-col-select {
   background: #fff;
 }
 .doc-list-table tbody tr:hover .doc-col-code,
 .doc-list-table tbody tr:hover .doc-col-name,
-.doc-list-table tbody tr:hover .doc-col-actions {
+.doc-list-table tbody tr:hover .doc-col-actions,
+.doc-list-table.has-select tbody tr:hover .doc-col-select {
   background: var(--row-hover, #fcfdfd);
+}
+/* v1.89.30：文件計數器（篩選器下方、清單上方）＋批次處理列。 */
+.doc-counter-line {
+  margin: 0 22px 10px;
+  color: #77878a;
+  font-size: var(--font-small);
+}
+.doc-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 22px 12px;
+  padding: 10px 14px;
+  border: 1px solid #edf0f1;
+  border-radius: 8px;
+  background: #f8fafa;
+}
+.doc-batch-bar > span {
+  font-weight: 600;
+  color: #253940;
+}
+/* v1.89.30：標題列多顆按鈕（新增文件／批次新增／設定）。 */
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+/* v1.89.30：批次新增面板三區塊（Excel／Word／紙本）。 */
+.doc-import-panel h3 {
+  margin-top: 0;
+}
+.doc-import-blocks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.doc-import-block {
+  border: 1px solid #edf0f1;
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #fcfdfd;
+}
+.doc-import-block h4 {
+  margin: 0 0 6px;
+}
+.doc-import-block p {
+  margin: 0 0 10px;
+  color: #77878a;
+  font-size: var(--font-small);
+}
+@media (max-width: 900px) {
+  .doc-import-blocks {
+    grid-template-columns: 1fr;
+  }
 }
 .doc-list-notes-text {
   margin-bottom: 0;
@@ -1022,8 +1097,8 @@ th[aria-sort="descending"] .th-sort .lucide {
 /* 組織架構左選組右詳情（v1.89.27 第三批）：左側品管組清單＋右側詳情一頁攤開。 */
 .org-layout {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 308px minmax(0, 1fr);
+  gap: 18px;
   align-items: start;
 }
 .org-side-list {
@@ -1069,7 +1144,7 @@ th[aria-sort="descending"] .th-sort .lucide {
 .org-detail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 .org-detail .panel {
@@ -1080,7 +1155,7 @@ th[aria-sort="descending"] .th-sort .lucide {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .org-layout {
     grid-template-columns: 1fr;
   }
@@ -1089,7 +1164,14 @@ th[aria-sort="descending"] .th-sort .lucide {
   }
 }
 
-/* 組織架構三方塊淡色區分（示意圖「品管組與人員」頁）：一、幹部淡藍／二、工作小組淡綠／三、所屬單位淡黃。 */
+/* 組織架構三方塊淡色區分（示意圖「品管組與人員」頁）：一、幹部淡藍／二、工作小組淡綠／三、所屬單位淡黃。
+   示意圖尺寸：圓角 12px、內距 16px 18px 18px。 */
+.org-detail .org-block-officers,
+.org-detail .org-block-workgroups,
+.org-detail .org-block-units {
+  border-radius: 12px;
+  padding: 16px 18px 18px;
+}
 .org-block-officers {
   background: #eef4fb;
   border-color: #c3d9ef;
@@ -1102,12 +1184,12 @@ th[aria-sort="descending"] .th-sort .lucide {
   background: #fdf6e1;
   border-color: #ecd9a4;
 }
-/* 工作小組方塊：一個小組一個白色子方塊。 */
+/* 工作小組方塊：一個小組一個半透明白子方塊（示意圖 rgba(255,255,255,.65)、圓角 10px、內距 13px 15px 15px）。 */
 .org-workgroup {
-  background: #fff;
+  background: rgba(255, 255, 255, 0.65);
   border: 1px solid #bfe0cc;
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 13px 15px 15px;
   margin-bottom: 12px;
 }
 .org-workgroup:last-child {
@@ -1160,6 +1242,8 @@ th[aria-sort="descending"] .th-sort .lucide {
 }
 .orgblock-head h3 {
   margin: 0;
+  font-size: 17px;
+  color: #16456e;
 }
 .orgblock-tools {
   display: flex;
@@ -1177,9 +1261,9 @@ th[aria-sort="descending"] .th-sort .lucide {
   color: var(--muted);
   font-size: var(--font-small);
 }
-/* 所屬單位搜尋輸入框（示意圖右上為輸入框，非按鈕）。 */
+/* 所屬單位搜尋輸入框（示意圖右上為輸入框，非按鈕；寬 170px）。 */
 .org-unit-search .text-input {
-  width: 200px;
+  width: 170px;
   margin-bottom: 0;
 }
 /* 所屬單位頁尾：單位來源說明＋已選取數。 */
@@ -1191,6 +1275,17 @@ th[aria-sort="descending"] .th-sort .lucide {
   margin-top: 12px;
   color: var(--muted);
   font-size: var(--font-small);
+}
+/* D8 搬移：單位格內不放編輯按鈕，改由頁尾下拉選取已加入單位再編輯。 */
+.org-unit-edit {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.org-unit-edit .text-input {
+  width: auto;
+  min-width: 170px;
+  margin-bottom: 0;
 }
 /* 單位矩陣：已加入的卡片以綠框標示。 */
 .org-unit-cell.on {
@@ -1268,7 +1363,63 @@ th[aria-sort="descending"] .th-sort .lucide {
   font-size: var(--font-small);
   overflow-wrap: anywhere;
 }
-.org-unit-cell-actions {
-  display: flex;
-  gap: 10px;
+
+/* 組織架構角色表（示意圖 .ptable）：白底圓角 10px、表頭底色 #f4f8fa、字體 14px、
+   儲存格內距 9px×12px、最小寬 560px。以下選擇器皆以 .org-detail 開頭，確保覆寫
+   後載入的 management.css 內共用 .permission-table 樣式，且不影響文件／指標清單。 */
+.org-detail .org-table-wrap {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.org-detail .org-role-table {
+  min-width: 560px;
+  font-size: 14px;
+}
+.org-detail .org-role-table th {
+  background: #f4f8fa;
+  padding: 9px 12px;
+  color: #43586b;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.org-detail .org-role-table td {
+  padding: 9px 12px;
+  font-size: 14px;
+}
+.org-detail .org-role-table th.org-select-col,
+.org-detail .org-role-table td.org-select-col {
+  width: 36px;
+  min-width: 36px;
+  padding-left: 12px;
+  padding-right: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+.org-detail .org-role-table input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--teal);
+  cursor: pointer;
+  vertical-align: middle;
+}
+/* D2：角色灰底膠囊（底色 #eef2f4、文字 #43586b、13px 粗體）。 */
+.org-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #eef2f4;
+  color: #43586b;
+}
+/* D3：職編粗體深藍。 */
+.org-staff-id {
+  font-weight: 700;
+  color: #16456e;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }

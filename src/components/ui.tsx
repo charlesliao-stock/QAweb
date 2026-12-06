@@ -286,16 +286,19 @@ export function ErrorState({
 export function PageHeading({
   page,
   action,
+  hideDescription = false,
 }: {
   page: PageId;
   action?: ReactNode;
+  /** v1.89.30：文件管理依示意圖移除標題下方說明（其餘頁不動）。 */
+  hideDescription?: boolean;
 }) {
   const copy = PAGE_COPY[page];
   return (
     <div className="page-heading">
       <div>
         <h1>{copy.title}</h1>
-        <p>{copy.description}</p>
+        {!hideDescription && copy.description && <p>{copy.description}</p>}
       </div>
       {action && <div className="heading-action">{action}</div>}
     </div>
@@ -510,6 +513,7 @@ export function FilterSearchField({
   onChange,
   onSearch,
   disabled,
+  afterSearch,
 }: {
   label: string;
   placeholder?: string;
@@ -517,6 +521,8 @@ export function FilterSearchField({
   onChange: (v: string) => void;
   onSearch: () => void;
   disabled?: boolean;
+  /** v1.89.30：搜尋按鈕右側的附加按鈕（文件管理放「清除篩選」）。 */
+  afterSearch?: ReactNode;
 }) {
   return (
     <div className="form-field filter-search-field">
@@ -540,6 +546,7 @@ export function FilterSearchField({
           <Search size={16} />
           搜尋
         </button>
+        {afterSearch}
       </div>
     </div>
   );

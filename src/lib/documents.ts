@@ -26,7 +26,7 @@
  *   指標改版的三元組凍結見 src/lib/indicators.ts 的 pickFrozenAuditForm
  *   與 src/features/ReviewExecutePage.tsx 的凍結讀取。
  */
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from "./db";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
 import { maskName } from "./mask";
@@ -822,14 +822,18 @@ export function buildGuidelineDocVersionSnapshot(
  * 寫入版本快照（核准列正式文件時呼叫；舊版保留、不覆寫）。
  * 規則層：firestore.rules 與 supabase/03-rls.sql 的 guidelineDocs
  * versions 子集合皆已放行（ganshi 類，比照 indicators versions）。
+ * snapshotVersion（v1.89.30）：覆蓋前舊版快照的獨立鍵（例 v1.0__覆蓋前-20261206-102530），
+ * 避免新內容快照覆蓋掉同版舊內容；未傳時用 item.version。
  */
 export async function saveGuidelineDocVersionSnapshot(
   item: GuidelineDoc,
   note: string,
   actor: { id: string; name: string },
+  snapshotVersion?: string,
 ): Promise<void> {
+  const versionKey = snapshotVersion || item.version;
   await setDoc(
-    doc(db(), DOCUMENTS_COLLECTION, item.id, "versions", item.version),
+    doc(db(), DOCUMENTS_COLLECTION, item.id, "versions", versionKey),
     {
       ...buildGuidelineDocVersionSnapshot(item, note),
       createdAt: new Date().toISOString(),
@@ -840,7 +844,7 @@ export async function saveGuidelineDocVersionSnapshot(
     actorName: actor.name,
     action: "寫入文件版本快照",
     targetType: "guidelineDocVersion",
-    targetId: `${item.id}/${item.version}`,
+    targetId: `${item.id}/${versionKey}`,
     detail: `${item.code}｜${item.name}｜${item.version}｜${note}`,
   });
 }
@@ -1490,7 +1494,8 @@ export async function saveReviewCase(
  * 第 5 期規則（T12 定案原文：編號沿用院內既有編號，紙本和 Word 批次匯入，
  * 各項資料及版本，於匯入時登錄）：
  * - 編號沿用院內既有編號：匯入帶入原編號，系統不自動產生新編號格式；
- *   編號唯一、永不重用，重複編號整列擋下（只擋錯的列，通過的照常匯入）。
+ *   編號唯一、永不重用（v1.89.30 改為新檔蓋舊檔：重複編號不再擋列／跳過，
+ *   以新檔內容覆蓋舊檔，見 parseGuidelineDocImportRows 與 writeImportedGuidelineDoc）。
  * - 紙本／Word 批次匯入：匯入檔為 Excel／CSV（Word 內容請先整理進範本表格），
  *   工作表「文件清單」，一列一份文件；匯入成第 1 版（版次欄位有填用填的，
  *   未填預設 v1.0），各項資料及版本於匯入時登錄，版本快照全文一併寫入。
@@ -1503,13 +1508,14 @@ export async function saveReviewCase(
  */
 /**
  * 測試期間寬鬆驗證開關（2026-12-05，使用者要求；2026-12-05 擴大為錯誤不阻擋、先匯入）：
- * - true（測試期間）：編號已存在的列跳過（逐列列原因，不擋其他列）；
+ * - true（測試期間）：編號已存在的列改為覆蓋舊檔（v1.89.30 新檔蓋舊檔，不再跳過；
+ *   寬鬆／嚴格兩種模式皆覆蓋，見 parseGuidelineDocImportRows）；
  *   類別、子類、版次、狀態等驗證錯誤改列警告、仍匯入（子類填錯／對不上時警告並以子類留空匯入；
  *   無子類類別填了子類時警告並清空匯入；版次格式錯警告並以 v1.0 匯入；
  *   狀態不在四項警告並以「正式」匯入；類別不在五類警告並以「照護標準」匯入）；
  *   名稱未填、負責人查無此人維持警告匯入；正式上線前須改回 false。
- * - false（正式）：名稱未填、負責人查無此人、編號重複、類別／子類／版次／狀態不合皆擋列，
- *   其餘缺值仍只警告（見 parseGuidelineDocImportRows）。
+ * - false（正式）：名稱未填、負責人查無此人、類別／子類／版次／狀態不合皆擋列，
+ *   其餘缺值仍只警告（見 parseGuidelineDocImportRows）；編號重複仍為覆蓋（不擋列）。
  * 唯一硬擋（兩種模式皆擋）：編號未填——無編號無法建檔與去重；
  * 寫入時單列失敗亦只記該列錯誤、續跑其他列（見 importGuidelineDocs）。
  */
@@ -1583,9 +1589,13 @@ export function documentImportTemplateRows(): string[][] {
   ];
 }
 
-/** 匯入列（範本一列解析後的結果；版次未填預設 v1.0、狀態未填預設「正式」）。 */
+/** 匯入列（範本一列解析後的結果；版次未填預設 v1.0、狀態未填預設「正式」）。
+ * action（v1.89.30 新檔蓋舊檔）：「新增」＝編號不存在；「覆蓋」＝編號已存在
+ * （庫內既有或同批較早列），寫入時以新檔內容覆蓋舊檔。 */
 export interface GuidelineDocImportRow {
   code: string;
+  /** 新增／覆蓋（見 parseGuidelineDocImportRows） */
+  action: "新增" | "覆蓋";
   name: string;
   category: string;
   subCategory: string;
@@ -1615,13 +1625,15 @@ function normalizeImportVersion(raw: string): { version: string; error: string }
  * 見 DOCUMENT_IMPORT_HEADER_ALIASES；主題／名稱皆認）；
  * 下次審閱日／適用範圍兩欄已不在新範本，但舊檔含這兩欄時仍照常讀入存檔
  * （legacy 欄位，不再顯示、不再必填）；子類已加回範本，子類合規檢查走主路徑驗證；
- * 唯一硬擋是編號未填（無編號無法建檔與去重）；測試期間寬鬆驗證
- * （DOCUMENT_IMPORT_LENIENT_TEST_MODE＝true）下，編號已存在的列跳過（列入 skipped、
- * 不擋其他列），類別／子類／版次／狀態驗證錯誤改列警告、仍匯入（子類填錯／對不上時
+ * 唯一硬擋是編號未填（無編號無法建檔與去重）；新檔蓋舊檔（v1.89.30）：
+ * 編號已存在（庫內既有或同批較早列）的列不再跳過／擋列，改列為「覆蓋」
+ * （row.action＝"覆蓋"，並列入 overwrites 供寫入前比對確認；同批同編號多列時
+ * 以最後一列為準，取代較早列）；寬鬆／嚴格兩種模式皆覆蓋；
+ * 類別／子類／版次／狀態驗證錯誤在寬鬆模式改列警告、仍匯入（子類填錯／對不上時
  * 警告並以子類留空匯入；版次格式錯警告並以 v1.0 匯入；狀態不在四項警告並以「正式」
- * 匯入；類別不在五類警告並以「照護標準」匯入）；
- * 嚴格模式（開關＝false）下，編號重複、類別／子類／版次／狀態不合仍擋列；
- * 回傳可匯入列、逐列錯誤、逐列警告與逐列跳過（重複編號列）。
+ * 匯入；類別不在五類警告並以「照護標準」匯入），嚴格模式仍擋列；
+ * 回傳可匯入列（含每列 action）、逐列錯誤、逐列警告與覆蓋清單。
+ * skipped 欄位保留（相容舊呼叫端）：重複編號不再列入 skipped，現行恆為空陣列。
  * 測試期間寬鬆驗證（開關＝true）：欄位缺值、負責人查無此人不擋該筆，改列警告
  * （註明缺了什麼、負責人找不到），讓使用者事後補；
  * 正式上線前把開關改回 false，即恢復嚴格驗證。
@@ -1633,13 +1645,15 @@ export function parseGuidelineDocImportRows(
   rows: string[][],
   existingCodes: Set<string>,
   options: { knownOwnerNames?: Set<string>; subCategories?: Record<string, string[]> } = {},
-): { valid: GuidelineDocImportRow[]; errors: string[]; warnings: string[]; skipped: string[] } {
+): { valid: GuidelineDocImportRow[]; errors: string[]; warnings: string[]; skipped: string[]; overwrites: string[] } {
   const valid: GuidelineDocImportRow[] = [];
   const errors: string[] = [];
   const warnings: string[] = [];
   const skipped: string[] = [];
+  const overwrites: string[] = [];
+  const validIndexByCode = new Map<string, number>();
   if (rows.length === 0) {
-    return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"], warnings, skipped };
+    return { valid, errors: ["匯入檔內無資料（請確認工作表「文件清單」有表頭與資料列）。"], warnings, skipped, overwrites };
   }
   const header = rows[0].map((cell) => cell.trim());
   const headerIndex = new Map<string, number>();
@@ -1649,9 +1663,9 @@ export function parseGuidelineDocImportRows(
   });
   const col = (name: string): number => headerIndex.get(name) ?? -1;
   const codeIdx = col("編號");
-  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"], warnings, skipped };
+  if (codeIdx < 0) return { valid, errors: ["缺少「編號」欄（請下載範本填寫）。"], warnings, skipped, overwrites };
   const nameIdx = col("名稱");
-  if (nameIdx < 0) return { valid, errors: ["缺少「名稱」欄（請下載範本填寫）。"], warnings, skipped };
+  if (nameIdx < 0) return { valid, errors: ["缺少「名稱」欄（請下載範本填寫）。"], warnings, skipped, overwrites };
   const cell = (row: string[], index: number): string =>
     index >= 0 && index < row.length ? row[index].trim() : "";
   const lenient = DOCUMENT_IMPORT_LENIENT_TEST_MODE;
@@ -1666,20 +1680,19 @@ export function parseGuidelineDocImportRows(
     const name = cell(row, nameIdx);
     const rowErrors: string[] = [];
     const rowWarnings: string[] = [];
+    // 新檔蓋舊檔（v1.89.30）：編號已存在（庫內既有或同批較早列）時不再跳過／擋列，
+    // 改列為「覆蓋」，寫入時以新檔內容覆蓋舊檔（含制定／修訂／審閱日期）；
+    // 寬鬆／嚴格兩種模式皆覆蓋。區分與庫內重複／與檔內第 N 列重複。
+    let action: "新增" | "覆蓋" = "新增";
     if (!code) rowErrors.push("編號未填");
     else if (seen.has(code)) {
-      // 重複編號：寬鬆模式跳過該列（不覆寫、不更新），不擋其他列；
-      // 嚴格模式擋列。區分與庫內重複／與檔內第 N 列重複。
+      action = "覆蓋";
       const firstLine = seenLine.get(code);
-      if (lenient) {
-        skipped.push(
-          firstLine !== undefined
-            ? `第 ${lineNo} 列（編號 ${code}）：編號與檔內第 ${firstLine} 列重複，已跳過（編號唯一、永不重用）。`
-            : `第 ${lineNo} 列（編號 ${code}）：編號已存在，已跳過（編號唯一、永不重用，不覆寫舊檔）。`,
-        );
-        continue;
-      }
-      rowErrors.push(`編號「${code}」已存在（編號唯一、永不重用）`);
+      overwrites.push(
+        firstLine !== undefined
+          ? `第 ${lineNo} 列（編號 ${code}）：編號與檔內第 ${firstLine} 列重複，將覆蓋同批該列內容（以最後一列為準）。`
+          : `第 ${lineNo} 列（編號 ${code}）：編號已存在，將覆蓋舊檔（含制定／修訂／審閱日期）。`,
+      );
     }
     if (!name) {
       if (lenient) rowWarnings.push("名稱未填");
@@ -1770,8 +1783,9 @@ export function parseGuidelineDocImportRows(
     }
     seen.add(code);
     seenLine.set(code, lineNo);
-    valid.push({
+    const outRow: GuidelineDocImportRow = {
       code,
+      action,
       name,
       category,
       subCategory,
@@ -1789,9 +1803,16 @@ export function parseGuidelineDocImportRows(
         .map((item) => item.trim())
         .filter(Boolean),
       revisionSummary: cell(row, col("修訂摘要")),
-    });
+    };
+    // 同批同編號多列時以最後一列為準，取代較早列（仍只算一筆）。
+    const prevIndex = validIndexByCode.get(code);
+    if (prevIndex !== undefined) valid[prevIndex] = outRow;
+    else {
+      validIndexByCode.set(code, valid.length);
+      valid.push(outRow);
+    }
   }
-  return { valid, errors, warnings, skipped };
+  return { valid, errors, warnings, skipped, overwrites };
 }
 
 /**
@@ -1844,12 +1865,13 @@ const WORD_DOC_MARKERS: Record<string, WordDocField> = {
 
 /**
  * Word 全文轉匯入列（純函式）：先依上表抽欄位，再走同一套
- * parseGuidelineDocImportRows 驗證（寬鬆模式：編號已存在跳過、類別／子類／版次／
- * 狀態驗證錯誤改警告仍匯入，唯一硬擋是編號未填；版次未填預設 v1.0、類別未填預設
- * 照護標準、狀態未填預設正式、適用範圍未填預設全院）。
+ * parseGuidelineDocImportRows 驗證（新檔蓋舊檔 v1.89.30：編號已存在改為覆蓋，
+ * row.action＝"覆蓋"；類別／子類／版次／狀態驗證錯誤改警告仍匯入，
+ * 唯一硬擋是編號未填；版次未填預設 v1.0、類別未填預設照護標準、
+ * 狀態未填預設正式、適用範圍未填預設全院）。
  * 主題備援：第一個非標記行（第一個標題行）→ 檔名（去副檔名）；
- * 編號無備援，找不到＝該檔失敗。回傳列、錯誤、警告與跳過原因（重複編號時 row 為 null、
- * skipped 有值；編號未填等硬擋時 error 有值）。
+ * 編號無備援，找不到＝該檔失敗。回傳列、錯誤、警告與跳過原因
+ * （編號未填等硬擋時 error 有值、row 為 null；skipped 保留，現行恆為空）。
  * subCategories 選項直通主解析（管理端子類對照；未傳用預設值）。
  */
 export function parseGuidelineDocFromWordText(
@@ -1999,29 +2021,174 @@ export function buildImportedGuidelineDoc(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* v1.89.30 新檔蓋舊檔：覆蓋比對、覆蓋建檔、覆蓋前快照鍵            */
+/* ------------------------------------------------------------------ */
+
+/** 覆蓋前舊版快照鍵（純函式）：版次＋「__覆蓋前-YYYYMMDD-HHmmss」，不含斜線、
+ * 每次覆蓋皆唯一，不覆蓋既有同版快照。atISO 為 ISO 時間字串。 */
+export function overwriteSnapshotKey(version: string, atISO: string): string {
+  const digits = atISO.replace(/\D/g, "");
+  const stamp = digits.length >= 14 ? `${digits.slice(0, 8)}-${digits.slice(8, 14)}` : digits;
+  return `${version || "v1.0"}__覆蓋前-${stamp}`;
+}
+
+const IMPORT_DATE_LABELS: ["制定日期" | "修訂日期" | "審閱日期", (doc: GuidelineDoc) => string, (row: GuidelineDocImportRow) => string][] = [
+  ["制定日期", (doc) => doc.announceDate, (row) => row.announceDate],
+  ["修訂日期", (doc) => doc.lastRevisionDate, (row) => row.lastRevisionDate],
+  ["審閱日期", (doc) => doc.lastReviewDate, (row) => row.lastReviewDate],
+];
+
+/**
+ * 匯入列與舊檔的異動比對（純函式）：日期三欄在前，其餘欄位在後；
+ * 相同不列、不同列「欄位 舊值 → 新值」（未填顯示「（未填）」）。
+ * 寫入前比對清單用（哪幾筆日期有變），覆蓋軌跡亦用同一份。
+ */
+export function diffImportRowChanges(oldDoc: GuidelineDoc, row: GuidelineDocImportRow): string[] {
+  const out: string[] = [];
+  const show = (value: string): string => (value ? value : "（未填）");
+  for (const [label, getOld, getNew] of IMPORT_DATE_LABELS) {
+    const before = getOld(oldDoc);
+    const after = getNew(row);
+    if (before !== after) out.push(`${label} ${show(before)} → ${show(after)}`);
+  }
+  const others: [string, string, string][] = [
+    ["名稱", oldDoc.name, row.name],
+    ["類別", oldDoc.category, row.category],
+    ["子類", oldDoc.subCategory, row.subCategory],
+    ["負責單位", oldDoc.ownerUnit, row.ownerUnit],
+    ["負責人", oldDoc.ownerName, row.ownerName],
+    ["版次", oldDoc.version, row.version],
+    ["狀態", oldDoc.status, row.status],
+  ];
+  for (const [label, before, after] of others) {
+    if (before !== after) out.push(`${label} ${show(before)} → ${show(after)}`);
+  }
+  return out;
+}
+
+/**
+ * 覆蓋建檔（純函式）：以匯入列覆蓋舊檔，同一筆 id 不換新；
+ * 匯入列沒有的欄位（負責審核組／小組、審核流程、備註、簽收、修訂案資訊）
+ * 沿用舊檔，不靜默清空；建立／建立人沿用舊檔；軌跡追加「批次匯入覆蓋」，
+ * 註明異動內容（無異動亦註明「與舊檔內容相同」）。
+ * 送審中不可覆蓋（有進行中的審查表案，覆蓋會使案內快照／diff 對不上）。
+ */
+export function buildOverwriteGuidelineDoc(
+  oldDoc: GuidelineDoc,
+  row: GuidelineDocImportRow,
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; doc?: GuidelineDoc } {
+  if (oldDoc.status === "送審中") {
+    return { ok: false, reason: `編號「${row.code}」送審中（有進行中的審查表案），不可覆蓋；請待結案後再匯入。` };
+  }
+  const changes = diffImportRowChanges(oldDoc, row);
+  const doc: GuidelineDoc = {
+    ...oldDoc,
+    code: row.code,
+    name: row.name,
+    category: (DOCUMENT_CATEGORIES as readonly string[]).includes(row.category)
+      ? (row.category as DocumentCategory)
+      : "照護標準",
+    subCategory: row.subCategory,
+    ownerUnit: row.ownerUnit,
+    ownerName: row.ownerName,
+    version: row.version,
+    announceDate: row.announceDate,
+    lastRevisionDate: row.lastRevisionDate,
+    lastReviewDate: row.lastReviewDate,
+    nextReviewDate: row.nextReviewDate,
+    status: row.status,
+    scope: row.scope === "指定單位" ? "指定單位" : "全院",
+    // 匯入列無適用單位清單：改為全院時清空舊的指定單位，維持指定單位時沿用舊清單。
+    scopeUnitCodes: row.scope === "指定單位" ? oldDoc.scopeUnitCodes : [],
+    attachments: row.attachments,
+    revisionSummary: row.revisionSummary,
+    history: [
+      ...oldDoc.history,
+      historyEntry(
+        actor,
+        "批次匯入覆蓋",
+        changes.length > 0
+          ? `新檔蓋舊檔：${changes.join("；")}`
+          : "新檔蓋舊檔：與舊檔內容相同",
+      ),
+    ],
+    updatedAt: new Date().toISOString(),
+    updatedBy: actor.id,
+  };
+  return { ok: true, reason: "", doc };
+}
+
+/**
+ * 單列匯入寫入（寫庫）：新增列建新檔；覆蓋列先保留舊版快照（獨立鍵，不覆蓋
+ * 既有同版快照），再以新檔內容覆蓋舊檔（同一筆 id），最後寫入新內容快照；
+ * 兩段寫入皆經 saveGuidelineDoc／saveGuidelineDocVersionSnapshot 寫 auditLogs，
+ * 文件主檔 history 亦追加「批次匯入覆蓋」，不靜默覆蓋。
+ * existingByCode 為編號→舊檔對照（頁面以已載入清單傳入；覆蓋列找不到舊檔時
+ * 退回新增，避免同編號重複建檔）。
+ * 送審中舊檔不可覆蓋（見 buildOverwriteGuidelineDoc），此時拋錯由呼叫端記列。
+ */
+export async function writeImportedGuidelineDoc(
+  row: GuidelineDocImportRow,
+  existingByCode: Map<string, GuidelineDoc>,
+  actor: { id: string; name: string },
+): Promise<{ action: "新增" | "覆蓋"; code: string; version: string; doc: GuidelineDoc }> {
+  const oldDoc = row.action === "覆蓋" ? existingByCode.get(row.code) : undefined;
+  if (row.action === "覆蓋" && oldDoc) {
+    const built = buildOverwriteGuidelineDoc(oldDoc, row, actor);
+    if (!built.ok || !built.doc) throw new Error(built.reason);
+    const changes = diffImportRowChanges(oldDoc, row);
+    await saveGuidelineDocVersionSnapshot(
+      oldDoc,
+      "批次匯入覆蓋前舊版",
+      actor,
+      overwriteSnapshotKey(oldDoc.version, new Date().toISOString()),
+    );
+    await saveGuidelineDoc(
+      built.doc,
+      actor,
+      "批次匯入覆蓋",
+      `編號 ${row.code} 以新檔覆蓋舊檔，版次 ${built.doc.version}${changes.length > 0 ? `（${changes.join("；")}）` : "（內容與舊檔相同）"}`,
+    );
+    await saveGuidelineDocVersionSnapshot(built.doc, "批次匯入覆蓋", actor);
+    return { action: "覆蓋", code: row.code, version: built.doc.version, doc: built.doc };
+  }
+  const doc = buildImportedGuidelineDoc(row, actor);
+  await saveGuidelineDoc(doc, actor, "批次匯入文件", `紙本／Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
+  await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
+  return { action: "新增", code: row.code, version: doc.version, doc };
+}
+
 /**
  * 批次匯入（寫庫）：通過的列逐筆寫入主檔＋版本快照全文（匯入時登錄）；
- * 重複編號的列跳過（列入 skipped，不覆寫）、其餘錯誤的列只擋該列、不擋整批；
- * 寫入時單列失敗只記該列錯誤、續跑其餘列；寫入成功的編號即時加入 existingCodes，
- * 同批多檔含相同編號時後面的檔亦判定重複跳過；
- * 回傳匯入筆數、逐列錯誤、逐列警告與逐列跳過
- * （警告：測試期間寬鬆驗證下通過但有缺值／驗證錯誤已預設值或清空子類的列）。
+ * 重複編號的列改為覆蓋舊檔（見 writeImportedGuidelineDoc，不再跳過）；
+ * 其餘錯誤的列只擋該列、不擋整批；寫入時單列失敗只記該列錯誤、續跑其餘列；
+ * 寫入成功的編號即時加入 existingCodes，同批多檔含相同編號時後面的檔亦判定覆蓋；
+ * existingByCode 未傳時先讀一次全量清單建立編號→舊檔對照（覆蓋需舊檔）。
+ * 回傳匯入筆數、覆蓋筆數、逐列錯誤、逐列警告、逐列覆蓋與逐列跳過
+ * （警告：測試期間寬鬆驗證下通過但有缺值／驗證錯誤已預設值或清空子類的列；
+ * skipped 保留相容，現行恆為空）。
  */
 export async function importGuidelineDocs(
   rows: string[][],
   existingCodes: Set<string>,
   actor: { id: string; name: string },
   options: { knownOwnerNames?: Set<string>; subCategories?: Record<string, string[]> } = {},
-): Promise<{ imported: number; errors: string[]; warnings: string[]; skipped: string[] }> {
-  const { valid, errors, warnings, skipped } = parseGuidelineDocImportRows(rows, existingCodes, options);
+  existingByCode?: Map<string, GuidelineDoc>,
+): Promise<{ imported: number; overwritten: number; errors: string[]; warnings: string[]; skipped: string[]; overwrites: string[] }> {
+  const { valid, errors, warnings, skipped, overwrites } = parseGuidelineDocImportRows(rows, existingCodes, options);
+  const byCode = existingByCode ?? new Map((await loadGuidelineDocs()).map((item) => [item.code, item]));
   let imported = 0;
+  let overwritten = 0;
   for (const row of valid) {
-    const doc = buildImportedGuidelineDoc(row, actor);
     try {
-      await saveGuidelineDoc(doc, actor, "批次匯入文件", `紙本／Word 匯入，版次 ${doc.version}（編號沿用院內既有編號）`);
-      await saveGuidelineDocVersionSnapshot(doc, "批次匯入", actor);
-      imported++;
+      const result = await writeImportedGuidelineDoc(row, byCode, actor);
+      if (result.action === "覆蓋") overwritten++;
+      else imported++;
       existingCodes.add(row.code);
+      // 同批後續列再遇同編號時，以剛寫入的內容為覆蓋對象。
+      byCode.set(row.code, result.doc);
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
       errors.push(
@@ -2029,7 +2196,123 @@ export async function importGuidelineDocs(
       );
     }
   }
-  return { imported, errors, warnings, skipped };
+  return { imported, overwritten, errors, warnings, skipped, overwrites };
+}
+
+/* ------------------------------------------------------------------ */
+/* v1.89.30 批次處理：批次定期審閱／批次刪除（清單勾選）             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 批次定期審閱規劃（純函式）：只有正式文件可建每年審閱案；
+ * 已有進行中的每年審閱案者不重複建；其餘列為不可建原因。
+ */
+export function planBatchReview(
+  docs: GuidelineDoc[],
+  openCases: DocumentReviewCase[],
+): { creatable: GuidelineDoc[]; skipped: { doc: GuidelineDoc; reason: string }[] } {
+  const creatable: GuidelineDoc[] = [];
+  const skipped: { doc: GuidelineDoc; reason: string }[] = [];
+  for (const doc of docs) {
+    if (doc.status !== "正式") {
+      skipped.push({ doc, reason: "非正式文件，不建立定期審閱案" });
+      continue;
+    }
+    if (openCases.some((item) => item.docId === doc.id && item.kind === "每年審閱" && item.status !== "已完成")) {
+      skipped.push({ doc, reason: "已有進行中的每年審閱案，不重複建立" });
+      continue;
+    }
+    creatable.push(doc);
+  }
+  return { creatable, skipped };
+}
+
+/**
+ * 批次定期審閱建案（純函式）：沿用系統自動派案的每年審閱案
+ * （派給文件負責人；審閱案軌跡另記「批次定期審閱」），
+ * 同時把本次定期審閱日期寫入文件的審閱日期欄並追加軌跡。
+ * reviewDate 為本次定期審閱日期（YYYY-MM-DD，頁面預設今天）。
+ */
+export function buildBatchReview(
+  doc: GuidelineDoc,
+  reviewDate: string,
+  actor: { id: string; name: string },
+  todayISO: string,
+): { reviewCase: DocumentReviewCase; doc: GuidelineDoc } {
+  const reviewCase = buildReviewCase(doc, "每年審閱", reviewDate, actor, todayISO);
+  reviewCase.history = [
+    ...reviewCase.history,
+    historyEntry(actor, "批次定期審閱", `本次定期審閱日期 ${reviewDate}，審閱日期已寫入文件`),
+  ];
+  const next: GuidelineDoc = {
+    ...doc,
+    lastReviewDate: reviewDate,
+    history: [
+      ...doc.history,
+      historyEntry(actor, "批次定期審閱", `審閱日期寫入 ${reviewDate}`),
+    ],
+    updatedAt: new Date().toISOString(),
+    updatedBy: actor.id,
+  };
+  return { reviewCase, doc: next };
+}
+
+/**
+ * 批次刪除規劃（純函式）：送審中有進行中的審查表案，不可刪除；
+ * 仍有生效中指標引用（relatedIndicatorIds 非空）者，不可刪除（同廢止前檢查）；
+ * 已廢止者可刪除（已是無效文件）；其餘可刪除。
+ */
+export function planBatchDelete(
+  docs: GuidelineDoc[],
+): { deletable: GuidelineDoc[]; blocked: { doc: GuidelineDoc; reason: string }[] } {
+  const deletable: GuidelineDoc[] = [];
+  const blocked: { doc: GuidelineDoc; reason: string }[] = [];
+  for (const doc of docs) {
+    if (doc.status === "送審中") {
+      blocked.push({ doc, reason: "送審中有進行中的審查表案，不可刪除" });
+      continue;
+    }
+    if (doc.relatedIndicatorIds.length > 0) {
+      blocked.push({ doc, reason: `仍有 ${doc.relatedIndicatorIds.length} 支生效中指標引用，不可刪除` });
+      continue;
+    }
+    deletable.push(doc);
+  }
+  return { deletable, blocked };
+}
+
+/** 批次刪除輸入確認（純函式）：輸入框須完整輸入「刪除」才放行（前後空白忽略）。 */
+export function isBatchDeleteConfirmed(input: string): boolean {
+  return input.trim() === "刪除";
+}
+
+/**
+ * 刪除一筆文件（寫庫）：先連動刪除版本快照（versions 子集合，否則成孤兒），
+ * 再刪主檔；主檔既已刪除、檔內軌跡隨之消失，故稽核寫入 auditLogs
+ * （append-only，管理員可查；含編號／名稱／版次／快照筆數）。
+ * 規則層：guidelineDocs 與 versions 子集合寫入皆限幹事／管理員（見 firestore.rules），
+ * Supabase RLS 同口徑（ganshi 可刪）。
+ */
+export async function deleteGuidelineDoc(
+  item: GuidelineDoc,
+  actor: { id: string; name: string },
+): Promise<{ versionsDeleted: number }> {
+  const versionSnap = await getDocs(collection(db(), DOCUMENTS_COLLECTION, item.id, "versions"));
+  let versionsDeleted = 0;
+  for (const versionDoc of versionSnap.docs) {
+    await deleteDoc(doc(db(), DOCUMENTS_COLLECTION, item.id, "versions", versionDoc.id));
+    versionsDeleted++;
+  }
+  await deleteDoc(doc(db(), DOCUMENTS_COLLECTION, item.id));
+  logAudit(db(), {
+    actor: actor.id,
+    actorName: actor.name,
+    action: "批次刪除文件",
+    targetType: "guidelineDoc",
+    targetId: item.id,
+    detail: `${item.code}｜${item.name}｜${item.version}｜已刪除（連動刪除版本快照 ${versionsDeleted} 筆，刪除後無法復原）`,
+  });
+  return { versionsDeleted };
 }
 
 

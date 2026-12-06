@@ -2,7 +2,7 @@
  * 文件批次匯入寬鬆化＋子類管理斷言測試（2026-12-05，純函式驗證＋靜態接線，無需 emulator）：
  * 實作 1（錯誤不阻擋、先匯入，沿用 DOCUMENT_IMPORT_LENIENT_TEST_MODE＝true）：
  * 1. 錯誤列不擋整批：混合檔中只有編號未填擋列，其餘列皆匯入。
- * 2. 重複編號列跳過、不擋其他列；全檔皆重複時 valid 為空、skipped 全列、errors 為空（不再 855 列全滅）。
+ * 2. 重複編號列改為覆蓋、不擋其他列（v1.89.30 新檔蓋舊檔）；全檔皆重複時 valid 全為覆蓋、errors 為空（不再 855 列全滅）。
  * 3. 護理技術子類填了值：警告並清空匯入（Excel 與 Word 兩路）。
  * 4. 類別／版次／狀態填錯：警告並以預設值匯入。
  * 實作 2（各文件類別的子類別可管理編輯，存 systemParams/documentApprovalSettings）：
@@ -93,25 +93,29 @@ check("錯誤列不擋整批：混合檔只有編號未填擋列，其餘列皆�
   assert(valid.find((item) => item.code === "L-005")?.subCategory === "", "子類不合列應清空子類");
 });
 
-check("重複編號列不擋其他列；全檔皆重複時 valid 為空、skipped 全列、errors 為空", () => {
+check("重複編號列不擋其他列；全檔皆重複時 valid 全為覆蓋、errors 為空（v1.89.30 新檔蓋舊檔）", () => {
   const rows = [
     H,
     row({ "類別": "照護標準", "編號": "L-010", "名稱": "新列" }),
     row({ "類別": "照護標準", "編號": "L-011", "名稱": "庫內重複" }),
     row({ "類別": "照護標準", "編號": "L-010", "名稱": "檔內重複" }),
   ];
-  const { valid, errors, skipped } = lib.parseGuidelineDocImportRows(rows, new Set(["L-011"]));
-  assert(valid.length === 1 && valid[0].code === "L-010", "應只通過 L-010 第一筆");
+  const { valid, errors, skipped, overwrites } = lib.parseGuidelineDocImportRows(rows, new Set(["L-011"]));
+  assert(valid.length === 2, `應通過 2 列（L-010 覆蓋後只算一筆、L-011 覆蓋），實為 ${valid.length} 列`);
+  assert(valid.find((item) => item.code === "L-010")?.name === "檔內重複", "檔內重複編號應以後一列為準");
+  assert(valid.every((item) => item.action === "覆蓋"), "兩列皆應為覆蓋");
   assert(errors.length === 0, `重複編號不應擋列，實為 ${errors.join("｜")}`);
-  assert(skipped.length === 2, `應跳過 2 列，實為 ${skipped.join("｜")}`);
+  assert(skipped.length === 0, `重複編號不再跳過，skipped 應為空，實為 ${skipped.join("｜")}`);
+  assert(overwrites.length === 2, `應列覆蓋 2 筆，實為 ${overwrites.join("｜")}`);
   // 855 列全滅情境：全檔編號皆已存在
   const allDup = [
     H,
     ...Array.from({ length: 5 }, (_, i) => row({ "類別": "照護標準", "編號": `DUP-${i}`, "名稱": `重複檔 ${i}` })),
   ];
   const all = lib.parseGuidelineDocImportRows(allDup, new Set(["DUP-0", "DUP-1", "DUP-2", "DUP-3", "DUP-4"]));
-  assert(all.valid.length === 0, "全檔重複時 valid 應為空");
-  assert(all.skipped.length === 5, `全檔重複時應跳過 5 列，實為 ${all.skipped.length} 列`);
+  assert(all.valid.length === 5 && all.valid.every((item) => item.action === "覆蓋"), "全檔重複時 valid 應為 5 筆覆蓋");
+  assert(all.skipped.length === 0, "全檔重複時 skipped 應為空");
+  assert(all.overwrites.length === 5, `全檔重複時應列覆蓋 5 筆，實為 ${all.overwrites.length} 筆`);
   assert(all.errors.length === 0, "全檔重複時不應有擋列錯誤（不再 855 列全滅）");
 });
 
@@ -140,15 +144,15 @@ check("護理技術子類填了值：警告並清空匯入（Word 路，與 Exce
   assert(result.warnings.some((w) => w.includes("無子類")), `應列警告，實為 ${result.warnings.join("｜")}`);
 });
 
-check("Word 重複編號：跳過（skipped 有值、row 為 null），不擋其他檔", () => {
+check("Word 重複編號：改為覆蓋（v1.89.30 新檔蓋舊檔），不擋其他檔", () => {
   const result = lib.parseGuidelineDocFromWordText(
     ["編號：L-023", "主題：Word 重複編號", "類別：照護標準", "子類：專科"].join("\n"),
     "dup.docx",
     new Set(["L-023"]),
   );
-  assert(result.row === null, "重複編號的 Word 檔不應產出匯入列");
+  assert(result.row !== null && result.row.action === "覆蓋", "重複編號的 Word 檔應產出匯入列、action 為覆蓋");
   assert(!result.error, `重複編號不應是錯誤，實為 ${result.error}`);
-  assert(result.skipped.includes("L-023") && result.skipped.includes("已跳過"), `應回傳跳過原因，實為 ${result.skipped}`);
+  assert(!result.skipped, `重複編號不再跳過，skipped 應為空，實為 ${result.skipped}`);
 });
 
 check("寬鬆開關仍為 true（不另開新開關、不改回嚴格）", () => {
@@ -228,7 +232,8 @@ check("未傳 subCategories 時匯入驗證用預設值（舊行為不斷）", (
 
 check("設定頁：管理員設定區有「子類設定」小節、與模板同一顆儲存按鈕", () => {
   assert(page.includes("子類設定"), "設定區應有「子類設定」小節");
-  assert(page.includes("展開簽核模板與定期審閱設定"), "子類設定應在現有「簽核模板與定期審閱設定」區內");
+  assert(page.includes("簽核模板與定期審閱設定（管理員）"), "子類設定應在「設定」視窗的簽核模板與定期審閱設定區內（v1.89.30 移入設定視窗）");
+  assert(!page.includes("展開簽核模板與定期審閱設定"), "清單頁不再有展開設定區的按鈕");
   assert(page.includes("subCategoryText"), "子類設定應有草稿 state");
   assert(page.includes("subCategories: subCategoriesFromText(subCategoryText)"), "儲存時應一併寫入子類設定");
   assert(page.includes("儲存模板與設定"), "子類設定與模板共用同一顆儲存按鈕");
@@ -252,14 +257,15 @@ check("寫入單列失敗續跑：importGuidelineDocs 逐列 try/catch、成功�
   const fn = source.slice(source.indexOf("export async function importGuidelineDocs"));
   assert(fn.includes("try {") && fn.includes("} catch (cause)"), "importGuidelineDocs 應逐列 try/catch");
   assert(fn.includes("寫入失敗") && fn.includes("其餘列已繼續匯入"), "寫入失敗應記錯誤並註明其餘列繼續匯入");
-  assert(page.includes("寫入失敗") && page.includes("其餘檔案已繼續匯入"), "Word 路寫入失敗亦應逐檔記錯誤續跑");
+  assert(page.includes("寫入失敗") && page.includes("其餘列已繼續匯入"), "Word 路寫入失敗亦應逐列記錯誤續跑（v1.89.30 兩路共用確認後寫入）");
 });
 
-check("匯入結果分開列：成功／警告／跳過／失敗", () => {
-  assert(page.includes("跳過重複編號"), "匯入結果應分開列跳過重複編號數");
-  assert(page.includes("跳過：{line}"), "匯入結果應逐列列出跳過原因");
-  assert(page.includes("skipped: result.skipped"), "Excel 路結果應含 skipped");
-  assert(page.includes("skipped: [skipped]"), "Word 路重複編號結果應含 skipped");
+check("匯入結果分開列：新增／覆蓋／警告／失敗（v1.89.30）", () => {
+  assert(page.includes("新增 ${result.imported} 筆、覆蓋"), "匯入結果應分開列新增／覆蓋筆數");
+  assert(page.includes("覆蓋：{line}"), "匯入結果應逐列列出覆蓋原因");
+  assert(page.includes("跳過：{line}"), "匯入結果仍保留跳過列顯示（相容欄位）");
+  assert(page.includes("overwrites:"), "匯入結果應含 overwrites（覆蓋清單）");
+  assert(page.includes("確認寫入"), "匯入應經寫入前比對確認後才寫入");
 });
 
 console.log(`\nPASS ${pass} checks`);

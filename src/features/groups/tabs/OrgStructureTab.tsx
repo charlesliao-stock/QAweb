@@ -183,7 +183,6 @@ function OrgRoleTable({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const addRoleId = useId();
   const rowKey = (row: OrgRoleTableRow) => `${row.staffId}|${row.role}`;
-  const allChecked = rows.length > 0 && rows.every((r) => checked.includes(rowKey(r)));
   // 新增排除：已持有「本次指定角色」者不列入挑選（同一人可兼多角，僅同角色不重複加入）。
   const excludeStaffIds = rows
     .filter((r) => r.role === addRole)
@@ -234,7 +233,7 @@ function OrgRoleTable({
             </button>
             <button
               type="button"
-              className="button button-outline button-sm"
+              className="button button-danger-line button-sm"
               disabled={checked.length === 0 || busy}
               onClick={deleteSelected}
             >
@@ -275,24 +274,12 @@ function OrgRoleTable({
       {rows.length === 0 ? (
         <p className="org-role-empty">尚無人員，點右上「新增人員」加入。</p>
       ) : (
-        <div className="table-scroll">
-          <table className="permission-table">
+        <div className="table-scroll org-table-wrap">
+          <table className="permission-table org-role-table">
             <thead>
               <tr>
-                <th style={{ width: 72 }}>
-                  <input
-                    type="checkbox"
-                    checked={allChecked}
-                    disabled={!editable || busy}
-                    onChange={(event) =>
-                      setChecked(
-                        event.target.checked ? rows.map(rowKey) : [],
-                      )
-                    }
-                    aria-label="全選"
-                  />
-                  選取
-                </th>
+                {/* 示意圖：選取欄 36px 置中，表頭只有「選取」文字，無全選 checkbox。 */}
+                <th className="org-select-col">選取</th>
                 <th>角色</th>
                 <th>單位</th>
                 <th>職編</th>
@@ -306,7 +293,7 @@ function OrgRoleTable({
                 const editing = editingKey === key;
                 return (
                   <tr key={key}>
-                    <td>
+                    <td className="org-select-col">
                       <input
                         type="checkbox"
                         checked={checked.includes(key)}
@@ -340,11 +327,13 @@ function OrgRoleTable({
                           ))}
                         </select>
                       ) : (
-                        orgRoleShortLabel(row.role)
+                        <span className="org-role-pill">
+                          {orgRoleShortLabel(row.role)}
+                        </span>
                       )}
                     </td>
                     <td>{row.unitName || row.unitCode || "—"}</td>
-                    <td>{row.staffId}</td>
+                    <td className="org-staff-id">{row.staffId}</td>
                     <td>{maskName(row.name)}</td>
                     {editable && (
                       <td>
@@ -401,7 +390,6 @@ function OrgUnitMatrix({
   onToggleUnit,
   onCreateUnit,
   onEditUnit,
-  onOpenUnitMembers,
   validateUnitRows,
   importUnitRows,
   loadMaster,
@@ -415,13 +403,14 @@ function OrgUnitMatrix({
   onToggleUnit: (groupId: string, code: string, member: boolean) => void;
   onCreateUnit: () => void;
   onEditUnit: (code: string) => void;
-  onOpenUnitMembers: (code: string) => void;
   validateUnitRows: (rows: string[][]) => Promise<PreviewRow[]>;
   importUnitRows: (rows: PreviewRow[]) => Promise<string | void>;
   loadMaster: () => Promise<void> | void;
   onAction: (message: string) => void;
 }) {
   const [search, setSearch] = useState("");
+  // D8 搬移：單位格內不再放「編輯」按鈕，改由頁尾下拉選取已加入單位再編輯。
+  const [editCode, setEditCode] = useState("");
 
   // 示意圖：矩陣列出單位主檔全部單位，勾選＝加入此組（同一單位可加入多個品管組）。
   const memberUnits = useMemo(
@@ -435,6 +424,8 @@ function OrgUnitMatrix({
     () => new Set(memberUnits.map((u) => u.code)),
     [memberUnits],
   );
+  // 已選單位離開本組時，頁尾編輯下拉的舊值自動失效。
+  const editCodeValid = editCode && memberCodes.has(editCode) ? editCode : "";
   const visibleUnits = useMemo(() => {
     const kw = search.trim().toLowerCase();
     const all = [...units].sort((a, b) =>
@@ -447,6 +438,15 @@ function OrgUnitMatrix({
         u.name.toLowerCase().includes(kw),
     );
   }, [units, search]);
+  // D9：刪除選取只刪「矩陣上勾選」的單位——以目前畫面可見且已勾選者為準，
+  // 不再傳全部已加入單位（搜尋過濾時，被隱藏的已加入單位會保留）。
+  const visibleMemberCodes = useMemo(
+    () =>
+      visibleUnits
+        .filter((u) => memberCodes.has(u.code))
+        .map((u) => u.code),
+    [visibleUnits, memberCodes],
+  );
 
   return (
     <div>
@@ -487,14 +487,9 @@ function OrgUnitMatrix({
               />
               <button
                 type="button"
-                className="button button-outline button-sm"
-                disabled={memberUnits.length === 0 || busy}
-                onClick={() =>
-                  onRemoveUnits(
-                    groupId,
-                    memberUnits.map((u) => u.code),
-                  )
-                }
+                className="button button-danger-line button-sm"
+                disabled={visibleMemberCodes.length === 0 || busy}
+                onClick={() => onRemoveUnits(groupId, visibleMemberCodes)}
               >
                 刪除選取
               </button>
@@ -529,26 +524,7 @@ function OrgUnitMatrix({
                     <span className="org-unit-cell-name">{u.name}</span>
                   </span>
                 </label>
-                {member && editable && (
-                  <span className="org-unit-cell-actions">
-                    <button
-                      type="button"
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() => onEditUnit(u.code)}
-                    >
-                      編輯
-                    </button>
-                    <button
-                      type="button"
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() => onOpenUnitMembers(u.code)}
-                    >
-                      成員管理
-                    </button>
-                  </span>
-                )}
+                {/* D8：示意圖單位格只有 checkbox＋名稱，不放「編輯」「成員管理」按鈕。 */}
               </div>
             );
           })}
@@ -559,6 +535,34 @@ function OrgUnitMatrix({
           單位來源：單位主檔中所列單位，可直接勾選加入，或匯入後選取；同一單位可加入多個品管組。
         </span>
         <span>已選取 {memberUnits.length} 個單位</span>
+        {editable && memberUnits.length > 0 && (
+          <span className="org-unit-edit">
+            <select
+              className="text-input"
+              value={editCodeValid}
+              disabled={busy}
+              onChange={(event) => setEditCode(event.target.value)}
+              aria-label="選擇要編輯的單位"
+            >
+              <option value="">編輯單位…</option>
+              {memberUnits.map((u) => (
+                <option key={u.code} value={u.code}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={!editCodeValid || busy}
+              onClick={() => {
+                if (editCodeValid) onEditUnit(editCodeValid);
+              }}
+            >
+              編輯
+            </button>
+          </span>
+        )}
       </div>
     </div>
   );
@@ -577,7 +581,6 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     loadMaster,
     loadUsers,
     onAction,
-    onOpenMemberPage,
     groupNameOf,
     usersLoadError,
     masterLoading,
@@ -1046,7 +1049,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                       </button>
                       <button
                         type="button"
-                        className="button button-outline button-sm"
+                        className="button button-danger-line button-sm"
                         disabled={api.selectedCount === 0 || busy}
                         onClick={api.onDeleteSelected}
                       >
@@ -1179,7 +1182,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                               </button>
                               <button
                                 type="button"
-                                className="button button-outline button-sm"
+                                className="button button-danger-line button-sm"
                                 disabled={api.selectedCount === 0 || busy}
                                 onClick={api.onDeleteSelected}
                               >
@@ -1187,7 +1190,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                               </button>
                               <button
                                 type="button"
-                                className="button button-outline button-sm"
+                                className="button button-danger-line button-sm"
                                 disabled={busy}
                                 onClick={() => void handleDeleteWorkGroup(wg)}
                               >
@@ -1220,9 +1223,6 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
               onToggleUnit={(gid, code, member) => void handleGroupUnitToggle(gid, code, member)}
               onCreateUnit={handleCreateUnitForGroup}
               onEditUnit={(code) => openUnitEdit(code)}
-              onOpenUnitMembers={(code) =>
-                onOpenMemberPage?.({ kind: "unit", id: code })
-              }
               validateUnitRows={validateUnitRows}
               importUnitRows={importUnitRows}
               loadMaster={loadMaster}
