@@ -1,7 +1,7 @@
 {
   "name": "nursing-quality-demo",
   "private": true,
-  "version": "1.89.40",
+  "version": "1.89.41",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "scripts": {

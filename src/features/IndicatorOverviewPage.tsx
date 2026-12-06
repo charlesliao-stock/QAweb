@@ -62,6 +62,7 @@ import {
   INDICATOR_SUBCATEGORIES,
   indicatorReviewStatusText,
   isIndicatorBatchDeleteConfirmed,
+  batchDeletePartialFailureMessage,
   normalizeIndicatorNotes,
   effectiveThreshold,
   indicatorCodeOf,
@@ -168,6 +169,8 @@ export function IndicatorOverviewPage({
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteText, setBatchDeleteText] = useState("");
   const [batchBusy, setBatchBusy] = useState(false);
+  // 批次刪除中途失敗的持久錯誤（Modal 內顯示，不只靠 2.6 秒 toast；開 Modal／成功時清空）。
+  const [batchDeleteError, setBatchDeleteError] = useState<string | null>(null);
   // 批次刪除預查：開 Modal 前逐筆查 reviewRecords，id → 是否有審查資料。
   const [batchReviewData, setBatchReviewData] = useState<Map<string, boolean>>(new Map());
   // 審查表 Modal（提出審閱／修訂／廢止三分流；負責組／小組由指標自動帶入）。
@@ -777,6 +780,7 @@ export function IndicatorOverviewPage({
   const openBatchDelete = async () => {
     if (selectedIndicators.length === 0 || batchBusy) return;
     setBatchDeleteText("");
+    setBatchDeleteError(null);
     const checks = new Map<string, boolean>();
     for (const row of selectedIndicators) {
       checks.set(row.id, await checkReviewData(row.id));
@@ -796,8 +800,11 @@ export function IndicatorOverviewPage({
       return;
     }
     setBatchBusy(true);
+    // deletedIds 須宣告在 try 外：逐筆 await 迴圈第 N 筆拋錯即中斷，
+    // 前面的已提交；catch 內要拿它回報已刪筆數、刷新清單、清空選取，
+    // 不可像舊版在 try 內宣告、catch 直接丟棄。
+    const deletedIds: string[] = [];
     try {
-      const deletedIds: string[] = [];
       for (const item of deletable) {
         await deleteIndicator(
           item,
@@ -811,12 +818,30 @@ export function IndicatorOverviewPage({
       );
       setSelectedIds(new Set());
       setBatchDeleteOpen(false);
+      setBatchDeleteError(null);
       setBatchDeleteText("");
       onAction(
         `批次刪除完成：刪除 ${deletedIds.length} 筆${blocked.length > 0 ? `，略過 ${blocked.length} 筆（送審中或已有審查資料）` : ""}（刪除後無法復原，稽核已寫入 auditLogs）`,
       );
     } catch (error) {
-      onAction(`批次刪除失敗：${toErrorMessage(error)}`);
+      const message = batchDeletePartialFailureMessage(
+        deletable,
+        deletedIds,
+        toErrorMessage(error),
+      );
+      // 中途失敗：已刪者已提交，自清單移除、清空其選取；Modal 保持開啟、
+      // 錯誤持久顯示於 Modal 內（不要只靠 2.6 秒 toast）；輸入框保留「刪除」，
+      // 使用者可直接重試刪除其餘未刪者。
+      setRows((current) =>
+        current.filter((row) => !deletedIds.includes(row.id)),
+      );
+      setSelectedIds((current) => {
+        const next = new Set(current);
+        for (const id of deletedIds) next.delete(id);
+        return next;
+      });
+      setBatchDeleteError(message);
+      onAction(message);
     } finally {
       setBatchBusy(false);
     }
@@ -1309,15 +1334,18 @@ export function IndicatorOverviewPage({
       {batchDeleteOpen && (() => {
         const { deletable, blocked } = planBatchDeleteIndicators(selectedIndicators, batchReviewData);
         return (
-          <Modal title="批次刪除" note="刪除後無法復原：所選指標將自清單移除，版本快照連動刪除。" onClose={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>
+          <Modal title="批次刪除" note="刪除後無法復原：所選指標將自清單移除，版本快照連動刪除。" onClose={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); setBatchDeleteError(null); }}>
             <p>可刪除 {deletable.length} 筆{blocked.length > 0 ? `，略過 ${blocked.length} 筆` : ""}。</p>
+            {batchDeleteError && (
+              <p className="settings-note" role="alert">{batchDeleteError}</p>
+            )}
             {deletable.length > 0 && <p><small>{deletable.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
             {blocked.map((entry) => <p key={entry.row.id}><small>略過：{entry.row.code}（{entry.reason}）</small></p>)}
             <label className="form-field">請輸入「刪除」以確認
               <input className="text-input" value={batchDeleteText} onChange={(event) => setBatchDeleteText(event.target.value)} placeholder="刪除" />
             </label>
             <div className="capa-action-bar">
-              <button type="button" className="button button-secondary" onClick={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>取消</button>
+              <button type="button" className="button button-secondary" onClick={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); setBatchDeleteError(null); }}>取消</button>
               <button type="button" className="button button-danger" onClick={() => void confirmBatchDelete()} disabled={batchBusy || deletable.length === 0 || !isIndicatorBatchDeleteConfirmed(batchDeleteText)}>{batchBusy ? "刪除中…" : `確認刪除 ${deletable.length} 筆`}</button>
             </div>
           </Modal>

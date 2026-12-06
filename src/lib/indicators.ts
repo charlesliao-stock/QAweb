@@ -1371,6 +1371,32 @@ export function isIndicatorBatchDeleteConfirmed(input: string): boolean {
 }
 
 /**
+ * 批次刪除中途失敗的回報訊息（純函式）：
+ * confirmBatchDelete 是逐筆 await 迴圈，第 N 筆拋錯即中斷，前面的已提交、
+ * 後面的未動；deletedIds 須寫進訊息，不可丟棄。失敗筆即 deletable 中
+ * deletedIds 之後的第一筆（deletable[deletedIds.length]）。
+ * 回傳格式：「批次刪除失敗：已刪除 N 筆：〈編號 名稱、…〉，第 M 筆（〈編號 名稱〉）失敗：〈錯〉，其餘未刪除。」
+ * （0 筆已刪時「已刪除 N 筆」改為「尚未刪除任何指標」；呼叫端須把此訊息
+ * 持久顯示於 Modal 內，不要只靠 2.6 秒 toast。）
+ */
+export function batchDeletePartialFailureMessage(
+  deletable: IndicatorBatchDeleteCandidate[],
+  deletedIds: readonly string[],
+  errorMessage: string,
+): string {
+  const deleted = deletable.filter((item) => deletedIds.includes(item.id));
+  const failed = deletable[deletedIds.length];
+  const failedText = failed
+    ? `第 ${deletedIds.length + 1} 筆（${failed.code} ${failed.name}）`
+    : "刪除";
+  const deletedText =
+    deleted.length > 0
+      ? `已刪除 ${deleted.length} 筆：${deleted.map((item) => `${item.code} ${item.name}`).join("、")}`
+      : "尚未刪除任何指標";
+  return `批次刪除失敗：${deletedText}，${failedText}失敗：${errorMessage}，其餘未刪除。`;
+}
+
+/**
  * 刪除一支指標（寫庫；批次與單筆共用）：先以 writeBatch（每批 ≤ 450 筆）
  * 刪 versions 子集合各文件、主檔放最後一批（中途失敗主檔仍在、可重試），
  * 再寫稽核 auditLogs。auditAction 由呼叫端傳：單筆「刪除指標」、
