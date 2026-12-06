@@ -9,6 +9,7 @@
  */
 
 import { hasSchedulePermissionMeta, isConvenerRoleMeta, isGroupScopedRoleMeta, isOfficerRoleMeta, isReviewerRoleMeta, isUnitLevelRoleMeta, legacyRoleCategory, legacyRoleScope, type RoleMetaMap } from "./orgMeta";
+import { displayRoleName } from "./orgLevels";
 
 export type { RoleCategory, RoleMeta, RoleMetaMap, RoleScope } from "./orgMeta";
 
@@ -239,6 +240,19 @@ export function resolveUngroupedMemberships(
 }
 
 /**
+ * 單位顯示標籤（v1.89.42）：「代號 名稱」；名稱與代號相同（例 9B 名稱即 9B）
+ * 或無名稱時只顯示代號一次（舊版顯示「9B 9B」）；查無單位時回傳代號本身。
+ */
+export function formatUnitLabel(
+  unit: { code: string; name: string } | undefined,
+  fallbackCode: string,
+): string {
+  if (!unit) return fallbackCode;
+  if (!unit.name || unit.name === unit.code) return unit.code;
+  return `${unit.code} ${unit.name}`;
+}
+
+/**
  * v1.88.6：人員編輯「品管組與角色」列表中，單位級角色列的群組欄顯示格式
  * 「品管組/單位(9B)」：前面是品管組名（未歸屬為「未歸屬品管組」），後面
  * 是所屬單位（單位代碼）。單位為空時顯示「—」。角色欄本身另顯示角色名
@@ -309,6 +323,8 @@ export interface GroupedRoleSegment {
  * 人員列表角色欄分段：每段＝一個群組（無角色的 membership 不列）。
  * v1.58.0：「其他角色」已刪除，roles 聯集一律由分工表衍生，
  * 不再有非群組角色段；無 membership 者角色欄為空。
+ * v1.89.42：roles 轉顯示名（品管組組長→品管組工作小組組長、
+ * 品管組審查員→品管組工作小組組員），僅顯示用，底層儲存名不變。
  */
 export function groupedRolesSegments(
   memberships: Membership[],
@@ -317,7 +333,7 @@ export function groupedRolesSegments(
   const segments: GroupedRoleSegment[] = [];
   for (const m of memberships) {
     if (m.roles.length === 0) continue;
-    segments.push({ label: groupNameOf(m.groupId), roles: [...m.roles] });
+    segments.push({ label: groupNameOf(m.groupId), roles: [...m.roles].map(displayRoleName) });
   }
   return segments;
 }

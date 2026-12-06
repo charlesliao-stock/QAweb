@@ -1,4 +1,5 @@
-import { sortByOrder, groupByLevel, type OrgLevel, sortedLevels, isSupervisorTitleName } from "../../../lib/orgLevels";
+import { sortByOrder, groupByLevel, type OrgLevel, sortedLevels, isSupervisorTitleName, displayRoleName } from "../../../lib/orgLevels";
+import { formatUnitLabel } from "../../../lib/roleIdentity";
 import { Pencil, Trash2, Plus } from "lucide-react";
 import type { TitleRow, RoleRow } from "../model/types";
 import { SortableTh, FormSelect } from "../../../components/ui";
@@ -16,7 +17,7 @@ import type { useGroupsImporters } from "./useGroupsImporters";
 
 export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions> & ReturnType<typeof useGroupsMemberActions> & ReturnType<typeof useGroupsImporters>) {
   const { onOpenMemberPage, memberPage, onAction, onBackToGroups } = props;
-  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupNameOf, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
+  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupQiLabels, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
 
   // ---- v1.55.0：職稱／角色按層級分組 ----
   // v1.88.8 補項：未點本表欄位時按層級內 order 排（上下順序即階層）；
@@ -261,7 +262,8 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             {rows.map((row, i) => (
               <tr key={row.id}>
                 <td>
-                  <b>{row.name}</b>
+                  {/* v1.89.42：角色顯示名（品管組組長→品管組工作小組組長、品管組審查員→品管組工作小組組員） */}
+                  <b>{displayRoleName(row.name)}</b>
                 </td>
                 <td>
                   {row.memberCount === null ? "—" : `${row.memberCount} 人`}
@@ -373,7 +375,8 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                   <option value="">全部單位（依各人所屬單位）</option>
                   {units.map((u) => (
                     <option key={u.code} value={u.code}>
-                      {u.code} {u.name}
+                      {/* v1.89.42：名稱與代號相同時只顯示一次（例 9B，舊版「9B 9B」）。 */}
+                      {unitLabelOf(u.code)}
                     </option>
                   ))}
                 </FormSelect>
@@ -453,7 +456,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
         ))}
         <div className="form-actions">
           <BatchImporter
-            sampleBaseName={`角色「${managingRole.name}」成員範例`}
+            sampleBaseName={`角色「${displayRoleName(managingRole.name)}」成員範例`}
             sampleRows={roleImportSample}
             header={roleImportHeader}
             validateRows={validateRoleMemberRows}
@@ -470,14 +473,16 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
           />
         </div>
         <MemberChecklist
-          title={`角色「${managingRole.name}」的成員`}
+          title={`角色「${displayRoleName(managingRole.name)}」的成員`}
           note="勾選＋全選可批次移除（同時從 memberships 移除該角色）"
           idLabel="職編"
           nameLabel="姓名"
-          // v1.88.19：B——「單位／品管組」合併欄拆成兩欄，欄位順序照
-          // 「品管組、角色、單位、職編、姓名」（勾選框仍在最左、批次移出保留）
+          // v1.89.42：欄位改為「品管組、工作小組、角色、單位、職編、姓名」
+          // （勾選框仍在最左、批次移出保留）；品管組／工作小組由 membership
+          // groupId 經 parentGroupId 推導（工作小組列顯示父層品管組名）。
           leadingColumns={[
             { key: "group", label: "品管組" },
+            { key: "subgroup", label: "工作小組" },
             { key: "role", label: "角色" },
             { key: "unit", label: "單位" },
           ]}
@@ -488,9 +493,14 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
               group: [...new Set(
                 u.memberships
                   .filter((membership) => membership.roles.includes(managingRole.name))
-                  .map((membership) => groupNameOf(membership.groupId)),
+                  .map((membership) => groupQiLabels(membership.groupId).qiGroup),
               )].join("、"),
-              role: managingRole.name,
+              subgroup: [...new Set(
+                u.memberships
+                  .filter((membership) => membership.roles.includes(managingRole.name))
+                  .map((membership) => groupQiLabels(membership.groupId).subgroup),
+              )].filter(Boolean).join("、"),
+              role: displayRoleName(managingRole.name),
               unit: unitLabelOf(u.unitCode),
             },
           }))}
@@ -529,7 +539,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                     })
                   }
                 >
-                  「{child.name}」成員管理
+                  「{displayRoleName(child.name)}」成員管理
                 </button>
               ))}
             </div>
@@ -541,7 +551,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             onClick={() => onBackToGroups?.()}
           >
             {parentRoleName
-              ? `返回「${parentRoleName}」成員管理`
+              ? `返回「${displayRoleName(parentRoleName)}」成員管理`
               : "返回人員管理"}
           </button>
         </div>
@@ -566,10 +576,12 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
     const supervisorUnitsLabel = (codes: string[] | undefined) =>
       (codes ?? []).length > 0
         ? (codes ?? [])
-            .map((code) => {
-              const unitRow = units.find((x) => x.code === code);
-              return unitRow ? `${code} ${unitRow.name}` : code;
-            })
+            .map((code) =>
+              formatUnitLabel(
+                units.find((x) => x.code === code),
+                code,
+              ),
+            )
             .join("、")
         : "—";
     return (

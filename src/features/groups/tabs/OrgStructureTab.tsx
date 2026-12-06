@@ -46,7 +46,6 @@ import {
   ORG_ROLE_OFFICER,
   ORG_ROLE_LEADER,
   ORG_ROLE_REVIEWER,
-  WORKGROUP_MEMBER_LABEL,
   DEFAULT_REPORT_CHAIN,
   REPORT_CHAIN_LEVELS,
   addRoleToMembership,
@@ -62,6 +61,7 @@ import {
   type OrgGroupInput,
   type OrgRoleRow,
 } from "../../../lib/orgStructure";
+import { displayRoleName } from "../../../lib/orgLevels";
 
 /** 幹部層級角色選項（新增／逐筆改角色用；顯示短名）。 */
 const OFFICER_ROLE_OPTIONS = [
@@ -906,7 +906,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
         addRoleToMembership(target.memberships, groupId, role),
       );
       await reloadAll();
-      onAction(`已將 ${maskName(target.name)}（${staffId}）設為「${groupNameOf(groupId)}」的${role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role}`);
+      onAction(`已將 ${maskName(target.name)}（${staffId}）設為「${groupNameOf(groupId)}」的${displayRoleName(role)}`);
     } catch (cause) {
       setError(`設定失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`);
     } finally {
@@ -919,7 +919,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     if (!target || !user) return;
     if (
       !window.confirm(
-        `確定移除 ${maskName(target.name)}（${staffId}）在「${groupNameOf(groupId)}」的「${role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role}」嗎？`,
+        `確定移除 ${maskName(target.name)}（${staffId}）在「${groupNameOf(groupId)}」的「${displayRoleName(role)}」嗎？`,
       )
     )
       return;
@@ -931,7 +931,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
         removeRoleFromMembership(target.memberships, groupId, role),
       );
       await reloadAll();
-      onAction(`已移除 ${maskName(target.name)}（${staffId}）的${role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role}`);
+      onAction(`已移除 ${maskName(target.name)}（${staffId}）的${displayRoleName(role)}`);
     } catch (cause) {
       setError(`移除失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`);
     } finally {

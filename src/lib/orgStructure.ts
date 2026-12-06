@@ -14,6 +14,7 @@ import {
   mergeMembership,
   type Membership,
 } from "./roleIdentity";
+import { displayRoleName } from "./orgLevels";
 
 /* ================= 角色名（沿用現有角色集合名稱） ================= */
 
@@ -25,11 +26,8 @@ export const ORG_ROLE_VICE_CONVENER = "品管組副召集人";
 export const ORG_ROLE_OFFICER = "品管組執行幹事";
 /** 品管組組長＝工作小組組長（多位平行，Q3 B）。注意與職稱「組長」、六關關卡名「組長」區分。 */
 export const ORG_ROLE_LEADER = "品管組組長";
-/** 品管組審查員＝工作小組組員（多位）。「組員」不是系統角色，底層沿用此角色名。 */
+/** 品管組審查員＝工作小組組員（多位）。「組員」不是系統角色，底層沿用此角色名；顯示名見 displayRoleName。 */
 export const ORG_ROLE_REVIEWER = "品管組審查員";
-
-/** 工作小組組員在 UI 的顯示名（底層角色名仍為品管組審查員）。 */
-export const WORKGROUP_MEMBER_LABEL = "組員／審查員";
 
 /**
  * 組織架構角色短名（2026-12-06：幹部／工作小組表用短名顯示）：
@@ -145,6 +143,36 @@ export function workGroupsOf<T extends OrgGroupInput>(groups: T[], parentGroupId
   return groups
     .filter((g) => g.parentGroupId === parentGroupId)
     .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+}
+
+export interface QiSubgroupLabels {
+  /** 所屬品管組名。 */
+  qiGroup: string;
+  /** 所屬工作小組名（membership 直接指向品管組時為空字串，畫面顯示「—」）。 */
+  subgroup: string;
+}
+
+/**
+ * 角色成員管理清單兩欄推導（v1.89.42）：
+ * - membership groupId 指向工作小組時：品管組＝父層品管組名、工作小組＝本身名；
+ * - 指向頂層品管組時：品管組＝本身名、工作小組＝空字串；
+ * - 查無此群組時：品管組＝groupId 本身、工作小組＝空字串（不炸版，畫面可見異常 id）。
+ * 特殊值（委員會 "ALL"、未歸屬 "__ungrouped__"）由呼叫端先以 groupNameOf 語義處理，不進本函式。
+ */
+export function resolveQiSubgroupLabels(
+  groups: OrgGroupInput[],
+  groupId: string,
+): QiSubgroupLabels {
+  const group = groups.find((g) => g.id === groupId);
+  if (!group) return { qiGroup: groupId, subgroup: "" };
+  if (isWorkGroup(group)) {
+    const parent = groups.find((g) => g.id === (group.parentGroupId ?? ""));
+    return {
+      qiGroup: parent?.name ?? (group.parentGroupId ?? ""),
+      subgroup: group.name,
+    };
+  }
+  return { qiGroup: group.name, subgroup: "" };
 }
 
 /* ================= 找人（memberships＋角色名） ================= */
@@ -304,7 +332,7 @@ export interface OrgRoleRow {
   title: string;
   /** 底層角色名（品管組召集人／副召集人／執行幹事／品管組組長／品管組審查員）。 */
   role: string;
-  /** 顯示用角色名（組員顯示為「組員／審查員」，其餘同角色名）。 */
+  /** 顯示用角色名（v1.89.42：組長→品管組工作小組組長、審查員→品管組工作小組組員；其餘同角色名）。 */
   roleLabel: string;
 }
 
@@ -344,7 +372,7 @@ export function buildOrgRoleRows(
             name: user.name,
             title: user.title ?? "",
             role,
-            roleLabel: role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role,
+            roleLabel: displayRoleName(role),
           });
         } else {
           // 品管組層級：只列召集人／副召集人／執行幹事三種角色

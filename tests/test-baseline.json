@@ -388,6 +388,10 @@
     "scripts/test-v1.89.41-batch-delete-repro-3-0001-8.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.42-role-display.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

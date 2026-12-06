@@ -6,7 +6,7 @@ import { toErrorMessage } from "../../../lib/errors";
 import type { UserRow, RoleRow, TitleRow, UnitRow } from "../model/types";
 import { type WriteBatch, writeBatch, doc, collection, serverTimestamp, getDoc, updateDoc, setDoc } from "../../../lib/db";
 import { templateDocId } from "../../../lib/permissions";
-import { nextOrderInLevel, nextInLevel } from "../../../lib/orgLevels";
+import { nextOrderInLevel, nextInLevel, displayRoleName } from "../../../lib/orgLevels";
 import { useState, useMemo } from "react";
 import { deriveRoleScope } from "../../../lib/roleDerivation";
 import { maskName } from "../../../lib/mask";
@@ -40,7 +40,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     const role = roleRows.find((r) => r.id === managingRoleId);
     if (!role || roleMemberChecked.length === 0) return;
     const ok = window.confirm(
-      `確定將 ${roleMemberChecked.length} 位人員移出角色「${role.name}」？`,
+      `確定將 ${roleMemberChecked.length} 位人員移出角色「${displayRoleName(role.name)}」？`,
     );
     if (!ok) return;
     setRoleBusy(true);
@@ -51,7 +51,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
       await commitInBatches(
         targets.map((u) => removeRoleFromUser(u, role.name)),
       );
-      onAction(`已將 ${targets.length} 位人員移出角色「${role.name}」`);
+      onAction(`已將 ${targets.length} 位人員移出角色「${displayRoleName(role.name)}」`);
       setRoleMemberChecked([]);
       await loadUsers();
       // v1.51.0：移出成員後同步審查員名單（不再具審查員身分者移除未分類文件）
@@ -124,7 +124,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     setRoleBusy(true);
     try {
       await commitInBatches(ops);
-      onAction(`已將 ${ops.length} 位人員加入角色「${role.name}」`);
+      onAction(`已將 ${ops.length} 位人員加入角色「${displayRoleName(role.name)}」`);
       // v1.88.6：未歸組者已暫存登記，明確告知而非靜默
       if (ungrouped.length > 0) {
         onAction(

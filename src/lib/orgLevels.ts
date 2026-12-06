@@ -164,6 +164,23 @@ export const ROLE_SEED_ORDER: Record<string, number> = {
   單位審查員: 3,
 };
 
+/**
+ * 顯示用角色全名（2026-12-06 定案，v1.89.42）：
+ * 品管組組長→品管組工作小組組長、品管組審查員（使用者稱「品管組組員」）
+ * →品管組工作小組組員。只改畫面顯示，儲存的角色名（roles 文件、
+ * memberships.roles）維持不變，不需資料遷移；比對／權限邏輯一律用
+ * 儲存名，不得用顯示名。未列入者原樣回傳。
+ */
+export const ROLE_DISPLAY_NAMES: Record<string, string> = {
+  品管組組長: "品管組工作小組組長",
+  品管組審查員: "品管組工作小組組員",
+};
+
+/** 角色顯示名（儲存名→顯示名，未列入者原樣回傳）。 */
+export function displayRoleName(name: string): string {
+  return ROLE_DISPLAY_NAMES[name] ?? name;
+}
+
 export function seedOrderForRole(name: string): number | undefined {
   return ROLE_SEED_ORDER[name];
 }

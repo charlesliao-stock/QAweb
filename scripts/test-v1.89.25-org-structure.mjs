@@ -148,7 +148,8 @@ check("6. 品管組層級列無工作小組欄、有品管組名", () => {
   assert(conv && conv.workGroupId === "" && conv.workGroupName === "", "召集人列工作小組須為空");
   assert(conv && conv.groupName === "病房組" && conv.role === "品管組召集人", "召集人列須標品管組與角色");
   const member = rows.find((r) => r.staffId === "1006");
-  assert(member && member.roleLabel === "組員／審查員", "組員顯示名須為組員／審查員");
+  // v1.89.42：組員顯示名改為品管組工作小組組員（2026-12-06 定案，舊「組員／審查員」退役）。
+  assert(member && member.roleLabel === "品管組工作小組組員", "組員顯示名須為品管組工作小組組員");
 });
 
 /* ---------- 7-8. 自動帶入 ---------- */

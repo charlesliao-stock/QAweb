@@ -4,7 +4,8 @@ import type { Tab, GroupRow, GroupForm, UnitRow, UnitForm, TitleRow, TitleForm, 
 import { useSortState } from "../../../components/ui";
 import { emptyGroupForm, emptyUnitForm, emptyTitleForm, emptyUserForm } from "../model/forms";
 import type { OrgLevel } from "../../../lib/orgLevels";
-import { COMMITTEE_GROUP_ID, UNGROUPED_GROUP_ID, type Membership, formatUnitMembershipLabel } from "../../../lib/roleIdentity";
+import { COMMITTEE_GROUP_ID, UNGROUPED_GROUP_ID, type Membership, formatUnitMembershipLabel, formatUnitLabel } from "../../../lib/roleIdentity";
+import { resolveQiSubgroupLabels } from "../../../lib/orgStructure";
 import { deriveRoleScope } from "../../../lib/roleDerivation";
 import type { GroupsPageProps } from "../model/pageProps";
 
@@ -154,10 +155,20 @@ export function useGroupsState(props: GroupsPageProps) {
     isUnitLevelMembershipRow(m)
       ? formatUnitMembershipLabel(groupNameOf(m.groupId), userForm.unitCode)
       : groupNameOf(m.groupId);
-  const unitLabelOf = (unitCode: string): string => {
-    const unit = units.find((item) => item.code === unitCode);
-    return unit ? `${unit.code}${unit.name ? ` ${unit.name}` : ""}` : unitCode;
+  /** v1.89.42：角色成員管理清單「品管組／工作小組」兩欄推導（membership groupId
+   * 指向工作小組時，品管組＝父層、 工作小組＝本身；指向品管組時工作小組為空）。
+   * 特殊值沿用 groupNameOf 語義（全院／未歸屬品管組）。 */
+  const groupQiLabels = (groupId: string): { qiGroup: string; subgroup: string } => {
+    if (groupId === COMMITTEE_GROUP_ID) return { qiGroup: "全院", subgroup: "" };
+    if (groupId === UNGROUPED_GROUP_ID)
+      return { qiGroup: "未歸屬品管組", subgroup: "" };
+    return resolveQiSubgroupLabels([...groups, ...workGroups], groupId);
   };
+  const unitLabelOf = (unitCode: string): string =>
+    formatUnitLabel(
+      units.find((item) => item.code === unitCode),
+      unitCode,
+    );
   const [userSaving, setUserSaving] = useState(false);
   // v1.51.0：一次性補建審查員名單（管理員手動觸發）
   const [backfilling, setBackfilling] = useState(false);
@@ -235,6 +246,7 @@ export function useGroupsState(props: GroupsPageProps) {
     appliedUserSearch,
     appliedUserUnitFilter,
     groupNameOf,
+    groupQiLabels,
     roleOptions,
     managingRoleId,
     editingRoleId,

@@ -1,4 +1,5 @@
 import { Modal, ErrorState, SectionTitle, FormSelect, MaskedNameInput } from "../../../../components/ui";
+import { displayRoleName } from "../../../../lib/orgLevels";
 import { ChevronDown, X, Plus, Pencil, Trash2 } from "lucide-react";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 
@@ -273,7 +274,8 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
                     )
                     .map((r) => (
                       <option key={r.id} value={r.name}>
-                        {r.name}
+                        {/* v1.89.42：選項顯示名，value 仍為儲存名 */}
+                        {displayRoleName(r.name)}
                       </option>
                     ))}
                 </FormSelect>
@@ -291,7 +293,7 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
               <span className="settings-note">已選：</span>
               {membershipAddRoles.map((r) => (
                 <span key={r} className="status-pill muted">
-                  {r}{" "}
+                  {displayRoleName(r)}{" "}
                   <button
                     type="button"
                     className="text-button"
@@ -364,7 +366,8 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
                             className="status-pill muted"
                             style={{ marginRight: 4 }}
                           >
-                            {r}
+                            {/* v1.89.42：角色顯示名 */}
+                            {displayRoleName(r)}
                           </span>
                         ))}
                       </td>
