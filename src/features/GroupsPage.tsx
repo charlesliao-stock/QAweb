@@ -5,9 +5,12 @@ import type { GroupsPageProps } from "./groups/model/pageProps";
 import { useGroupsCtx } from "./groups/hooks/useGroupsCtx";
 import { OrgStructureTab } from "./groups/tabs/OrgStructureTab";
 import { PeopleTab } from "./groups/tabs/PeopleTab";
+import { BasicsTab } from "./groups/tabs/BasicsTab";
 import { GroupFormTab } from "./groups/tabs/groups/GroupFormTab";
 import { UnitFormTab } from "./groups/tabs/units/UnitFormTab";
+import { TitleFormTab } from "./groups/tabs/titles/TitleFormTab";
 import { UserFormTab } from "./groups/tabs/users/UserFormTab";
+import { RoleEditDialog } from "./groups/tabs/roles/RoleEditDialog";
 export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
 
 // ================= 主頁 =================
@@ -17,9 +20,10 @@ export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
  * v1.27.2 的 usersInflight（只去重、不留快取）由它取代：進行中去重＋命中後
  * 跨頁共用；自己寫入後由 db.ts 統一出口自動失效，存檔後的 loadUsers 會重查。
  *
- * 示意圖「品管組與人員」頁（2026-12-06）：上方只有「品管組／人員」兩個子頁籤，
- * 品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽（一人多列）。
- * 角色／職稱管理不在此頁（入口待定案，程式與資料保留，成員管理獨立頁亦保留）。
+ * 示意圖「品管組與人員」頁（2026-12-06）：上方有「品管組／人員／職稱・角色・單位」
+ * 三個子頁籤，品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽
+ * （一人多列），職稱・角色・單位頁籤為三份基礎清單連同人數的維護入口。
+ * v1.89.31：找回 v1.89.29 被刪的職稱／角色／單位清單入口與呈報鏈設定入口。
  */
 
 export function GroupsPage(props: GroupsPageProps) {
@@ -126,13 +130,29 @@ export function GroupsPage(props: GroupsPageProps) {
         >
           人員
         </button>
+        <button
+          role="tab"
+          aria-selected={tab === "basics"}
+          className={tab === "basics" ? "active" : ""}
+          onClick={() => setTab("basics")}
+        >
+          職稱・角色・單位
+        </button>
       </div>
 
-      {tab === "groups" ? <OrgStructureTab ctx={ctx} /> : <PeopleTab ctx={ctx} />}
+      {tab === "groups" ? (
+        <OrgStructureTab ctx={ctx} />
+      ) : tab === "users" ? (
+        <PeopleTab ctx={ctx} />
+      ) : (
+        <BasicsTab ctx={ctx} />
+      )}
 
       <GroupFormTab ctx={ctx} />
       <UnitFormTab ctx={ctx} />
+      <TitleFormTab ctx={ctx} />
       <UserFormTab ctx={ctx} />
+      <RoleEditDialog ctx={ctx} />
     </>
   );
 }

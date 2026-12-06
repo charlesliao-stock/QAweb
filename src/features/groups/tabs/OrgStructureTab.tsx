@@ -20,7 +20,8 @@
  *   注意：users 寫入的 rules 仍限管理員（見 firestore.rules 說明），召集人改自己組時
  *   若寫入被 rules 擋下，會顯示錯誤並請聯絡系統管理員（推版前待確認事項）。
  * - 角色清單一人多列（Q11 B）。
- * - 呈報鏈通知與逾期提醒本次不做（TODO 見 orgStructure.ts）。
+ * - 呈報鏈設定入口在下方「四、呈報鏈」區塊（品管組層級）與各工作小組方塊內；
+ *   呈報鏈通知與逾期提醒本次不做（TODO 見 orgStructure.ts）。
  */
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Pencil, Plus } from "lucide-react";
@@ -46,12 +47,17 @@ import {
   ORG_ROLE_LEADER,
   ORG_ROLE_REVIEWER,
   WORKGROUP_MEMBER_LABEL,
+  DEFAULT_REPORT_CHAIN,
+  REPORT_CHAIN_LEVELS,
   addRoleToMembership,
   buildOrgRoleRows,
   canEditOrgGroup,
   checkConvenerReplacement,
+  normalizeReportChain,
   orgRoleShortLabel,
   removeRoleFromMembership,
+  resolveReportChain,
+  validateReportChain,
   workGroupsOf,
   type OrgGroupInput,
   type OrgRoleRow,
@@ -146,7 +152,7 @@ type OrgRoleTableToolbarApi = {
 
 type OrgRoleTableRow = Pick<
   OrgRoleRow,
-  "staffId" | "name" | "unitCode" | "unitName" | "role"
+  "staffId" | "name" | "unitCode" | "unitName" | "role" | "title"
 >;
 
 function OrgRoleTable({
@@ -281,6 +287,7 @@ function OrgRoleTable({
                 {/* 示意圖：選取欄 36px 置中，表頭只有「選取」文字，無全選 checkbox。 */}
                 <th className="org-select-col">選取</th>
                 <th>角色</th>
+                <th>職稱</th>
                 <th>單位</th>
                 <th>職編</th>
                 <th>人名</th>
@@ -332,6 +339,7 @@ function OrgRoleTable({
                         </span>
                       )}
                     </td>
+                    <td>{row.title || "—"}</td>
                     <td>{row.unitName || row.unitCode || "—"}</td>
                     <td className="org-staff-id">{row.staffId}</td>
                     <td>{maskName(row.name)}</td>
@@ -564,6 +572,194 @@ function OrgUnitMatrix({
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ================= 呈報鏈設定（Q13 B） ================= */
+
+/**
+ * 呈報鏈編輯器：顯示生效鏈（自訂鏈優先、未設用預設），可勾選層級＋上下移排序
+ * 後儲存；「恢復預設」即清除自訂鏈（存空陣列，生效鏈退回預設）。
+ * 寫回 groups 文件的 reportChain 欄位（rules 已允許管理員與召集人改自己組）。
+ */
+function ReportChainEditor({
+  targetLabel,
+  group,
+  workGroup,
+  editable,
+  busy,
+  onSave,
+}: {
+  targetLabel: string;
+  group: OrgGroupInput | undefined;
+  workGroup?: OrgGroupInput | undefined;
+  editable: boolean;
+  busy: boolean;
+  onSave: (groupId: string, chain: string[]) => Promise<void>;
+}) {
+  const target = workGroup ?? group;
+  const effective = resolveReportChain(group, workGroup);
+  const isCustom = Boolean(
+    target?.reportChain && target.reportChain.length > 0,
+  );
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  function openEditor() {
+    setDraft([...effective]);
+    setError("");
+    setEditing(true);
+  }
+
+  function moveLevel(level: string, delta: number) {
+    setDraft((prev) => {
+      const idx = prev.indexOf(level);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const next = [...prev];
+      next.splice(idx, 1);
+      next.splice(nextIdx, 0, level);
+      return next;
+    });
+  }
+
+  async function save(chain: string[]) {
+    if (!target) return;
+    if (chain.length > 0) {
+      const check = validateReportChain(normalizeReportChain(chain));
+      if (!check.ok) {
+        setError(check.reason);
+        return;
+      }
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(target.id, chain);
+      setEditing(false);
+    } catch {
+      setError("儲存失敗，請再試一次。");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel-inset">
+      <p className="settings-note">
+        {targetLabel}生效呈報鏈：
+        {effective.join(" → ")}
+        {isCustom ? "（自訂）" : "（預設）"}
+      </p>
+      {editable && !editing && (
+        <button
+          type="button"
+          className="button button-outline button-sm"
+          disabled={busy}
+          onClick={openEditor}
+        >
+          設定呈報鏈
+        </button>
+      )}
+      {editable && editing && (
+        <div>
+          <p className="settings-note">
+            勾選要納入的層級，順序即呈報順序（可用上移／下移調整）；至少保留一層。
+          </p>
+          <ul className="org-side-list">
+            {draft.map((level, i) => (
+              <li key={level}>
+                <span className="org-side-item">
+                  <span className="org-side-name">
+                    {i + 1}. {level}
+                  </span>
+                  <span className="orgblock-tools">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={saving || i === 0}
+                      onClick={() => moveLevel(level, -1)}
+                    >
+                      上移
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={saving || i === draft.length - 1}
+                      onClick={() => moveLevel(level, 1)}
+                    >
+                      下移
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={saving || draft.length <= 1}
+                      onClick={() =>
+                        setDraft((prev) => prev.filter((x) => x !== level))
+                      }
+                    >
+                      移除
+                    </button>
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="orgblock-tools">
+            {REPORT_CHAIN_LEVELS.filter((l) => !draft.includes(l)).map(
+              (level) => (
+                <button
+                  key={level}
+                  type="button"
+                  className="button button-outline button-sm"
+                  disabled={saving}
+                  onClick={() => setDraft((prev) => [...prev, level])}
+                >
+                  ＋加入「{level}」
+                </button>
+              ),
+            )}
+          </div>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button button-primary button-sm"
+              disabled={saving || draft.length === 0}
+              onClick={() => void save(draft)}
+            >
+              {saving ? "儲存中…" : "儲存呈報鏈"}
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={saving || !isCustom}
+              onClick={() => void save([])}
+              title="清除自訂鏈，改回預設呈報鏈"
+            >
+              恢復預設
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={saving}
+              onClick={() => setEditing(false)}
+            >
+              取消
+            </button>
+          </div>
+          <p className="settings-note">
+            預設呈報鏈：{[...DEFAULT_REPORT_CHAIN].join(" → ")}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -828,6 +1024,30 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
       onAction(`已移除 ${items.length} 筆在「${groupNameOf(groupId)}」的組織角色`);
     } catch (cause) {
       setError(`移除失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 呈報鏈設定（Q13 B）：寫回 groups 文件的 reportChain 欄位（空陣列＝恢復預設）。 */
+  async function handleSaveReportChain(groupId: string, chain: string[]) {
+    if (!user) return;
+    setBusy(true);
+    setError("");
+    try {
+      await updateDoc(doc(getFirebaseDb(), "groups", groupId), {
+        reportChain: chain,
+        ...auditFields(user.staffId, false),
+      });
+      await loadMaster();
+      onAction(
+        chain.length === 0
+          ? `「${groupNameOf(groupId)}」的呈報鏈已恢復預設（${[...DEFAULT_REPORT_CHAIN].join(" → ")}）`
+          : `「${groupNameOf(groupId)}」的呈報鏈已儲存為：${normalizeReportChain(chain).join(" → ")}`,
+      );
+    } catch (cause) {
+      setError(`呈報鏈儲存失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`);
+      throw cause;
     } finally {
       setBusy(false);
     }
@@ -1206,6 +1426,14 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                     onRemoveOne={(staffId, role) => void handleRemoveRole(wg.id, role, staffId)}
                     onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(wg.id, items)}
                   />
+                  <ReportChainEditor
+                    targetLabel={`工作小組「${wg.name}」`}
+                    group={selectedGroup ?? undefined}
+                    workGroup={wg}
+                    editable={canEditSelected}
+                    busy={busy}
+                    onSave={handleSaveReportChain}
+                  />
                 </div>
               ))
             )}
@@ -1228,6 +1456,24 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
               loadMaster={loadMaster}
               onAction={onAction}
             />
+          </section>
+        )}
+
+        {selectedGroup && (
+          <section className="panel org-block-report-chain">
+            <div className="orgblock-head">
+              <h3>四、呈報鏈</h3>
+            </div>
+            <ReportChainEditor
+              targetLabel={`品管組「${selectedGroup.name}」`}
+              group={selectedGroup}
+              editable={canEditSelected}
+              busy={busy}
+              onSave={handleSaveReportChain}
+            />
+            <p className="settings-note">
+              呈報鏈決定審查案件往上呈報的順序；工作小組自訂鏈優先，其次品管組自訂鏈，未設用預設。通知與逾期提醒尚未接上（待後續排程）。
+            </p>
           </section>
         )}
       </div>

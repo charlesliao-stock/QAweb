@@ -274,6 +274,8 @@ export interface OrgRoleRow {
   unitName: string;
   staffId: string;
   name: string;
+  /** 職稱（取自人員 title，職稱主檔名稱；無則空字串）。 */
+  title: string;
   /** 底層角色名（品管組召集人／副召集人／執行幹事／品管組組長／品管組審查員）。 */
   role: string;
   /** 顯示用角色名（組員顯示為「組員／審查員」，其餘同角色名）。 */
@@ -314,6 +316,7 @@ export function buildOrgRoleRows(
             unitName: unit?.name ?? user.unitCode,
             staffId: user.staffId,
             name: user.name,
+            title: user.title ?? "",
             role,
             roleLabel: role === ORG_ROLE_REVIEWER ? WORKGROUP_MEMBER_LABEL : role,
           });
@@ -334,6 +337,7 @@ export function buildOrgRoleRows(
             unitName: unit?.name ?? user.unitCode,
             staffId: user.staffId,
             name: user.name,
+            title: user.title ?? "",
             role,
             roleLabel: role,
           });

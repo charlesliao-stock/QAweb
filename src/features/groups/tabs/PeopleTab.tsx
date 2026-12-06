@@ -1,20 +1,49 @@
 /**
  * 人員頁籤（示意圖「品管組與人員」頁，2026-12-06）：
- * 示意圖中此頁籤僅提示「人員頁籤（全員清單與角色總覽，一人多列）」，
- * 實作即該提示所指內容：全員清單與角色總覽，一人兼多組／多角時一人多列；
- * 點姓名可編輯人員資料；組織角色請在「品管組」頁籤的組織架構中設定。
+ * 全員清單與角色總覽，一人兼多組／多角時一人多列；點姓名可編輯人員資料；
+ * 組織角色請在「品管組」頁籤的組織架構中設定。
+ * 六向篩選（品管組／工作小組／單位／角色／職稱／關鍵字）：改動只改草稿，
+ * 按「搜尋」才套用（沿用文件管理查詢後顯示的做法）；計數隨篩選結果更新。
  * 人員建立／停用／啟用保留（舊人員清單的管理功能併入此表）。
  */
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
-import { SectionTitle } from "../../../components/ui";
+import {
+  FilterPanel,
+  FormSelect,
+  FilterSearchField,
+  SectionTitle,
+} from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
 import {
   buildOrgRoleRows,
+  orgRoleShortLabel,
+  workGroupsOf,
   type OrgGroupInput,
   type OrgRoleRow,
 } from "../../../lib/orgStructure";
 import type { GroupsCtx } from "../hooks/useGroupsCtx";
+
+/** 組織角色篩選選項（短名；「無角色」篩尚無任何組織角色者）。 */
+const ROLE_FILTER_OPTIONS = ["召集人", "副召集人", "執行幹事", "組長", "組員"] as const;
+
+interface PeopleFilter {
+  groupId: string;
+  workGroupId: string;
+  unitCode: string;
+  role: string;
+  title: string;
+  keyword: string;
+}
+
+const EMPTY_FILTER: PeopleFilter = {
+  groupId: "",
+  workGroupId: "",
+  unitCode: "",
+  role: "",
+  title: "",
+  keyword: "",
+};
 
 export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
   const {
@@ -22,13 +51,16 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
     workGroups,
     users,
     units,
+    titles,
     isAdmin,
     loadUsers,
     openUserCreate,
     openUserEdit,
     handleToggleStatus,
   } = ctx;
-  const [search, setSearch] = useState("");
+  // 草稿篩選（改動不立即套用）與已套用篩選（按「搜尋」才更新）。
+  const [draft, setDraft] = useState<PeopleFilter>(EMPTY_FILTER);
+  const [applied, setApplied] = useState<PeopleFilter>(EMPTY_FILTER);
 
   // 人員清單是總覽的來源；管理員掛載時已預載，非管理員在此補載。
   useEffect(() => {
@@ -43,6 +75,17 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
   const userById = useMemo(
     () => new Map(users.map((u) => [u.staffId, u])),
     [users],
+  );
+
+  // 工作小組選項隨品管組連動：選了品管組只列其小組，未選則列全部小組。
+  const draftWorkGroupOptions = useMemo(
+    () =>
+      draft.groupId
+        ? workGroupsOf(workGroups, draft.groupId)
+        : [...workGroups].sort((a, b) =>
+            a.name.localeCompare(b.name, "zh-Hant"),
+          ),
+    [draft.groupId, workGroups],
   );
 
   // 全員清單與角色總覽（一人多列）：有組織角色者逐角色列出；尚無任何
@@ -61,6 +104,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
         unitName: units.find((x) => x.code === u.unitCode)?.name ?? u.unitCode,
         staffId: u.staffId,
         name: u.name,
+        title: u.title ?? "",
         role: "",
         roleLabel: "—",
       }));
@@ -68,18 +112,44 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
   }, [users, orgGroups, units]);
 
   const visibleRows = useMemo(() => {
-    const kw = search.trim().toLowerCase();
-    if (!kw) return rows;
-    return rows.filter(
-      (r) =>
-        r.name.toLowerCase().includes(kw) ||
-        r.staffId.toLowerCase().includes(kw) ||
-        r.roleLabel.toLowerCase().includes(kw) ||
-        r.workGroupName.toLowerCase().includes(kw) ||
-        r.unitName.toLowerCase().includes(kw) ||
-        r.groupName.toLowerCase().includes(kw),
-    );
-  }, [rows, search]);
+    const kw = applied.keyword.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (applied.groupId && r.groupId !== applied.groupId) return false;
+      if (applied.workGroupId && r.workGroupId !== applied.workGroupId)
+        return false;
+      if (applied.unitCode && r.unitCode !== applied.unitCode) return false;
+      if (applied.role === "none") {
+        if (r.role) return false;
+      } else if (
+        applied.role &&
+        orgRoleShortLabel(r.role) !== applied.role
+      ) {
+        return false;
+      }
+      if (applied.title && r.title !== applied.title) return false;
+      if (
+        kw &&
+        !(
+          r.name.toLowerCase().includes(kw) ||
+          r.staffId.toLowerCase().includes(kw)
+        )
+      )
+        return false;
+      return true;
+    });
+  }, [rows, applied]);
+
+  const hasDraftFilter = Object.values(draft).some((v) => v !== "");
+  const hasAppliedFilter = Object.values(applied).some((v) => v !== "");
+
+  function applySearch() {
+    setApplied(draft);
+  }
+
+  function clearFilter() {
+    setDraft(EMPTY_FILTER);
+    setApplied(EMPTY_FILTER);
+  }
 
   return (
     <section className="panel data-panel list-panel">
@@ -99,28 +169,130 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
           ) : undefined
         }
       />
-      <div className="form-field" style={{ maxWidth: 420 }}>
-        <label className="field-label">搜尋成員</label>
-        <input
-          className="text-input"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="輸入姓名、職編、角色、工作小組或單位搜尋"
-          aria-label="搜尋成員"
+      <FilterPanel
+        actions={
+          (hasDraftFilter || hasAppliedFilter) && (
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              onClick={clearFilter}
+            >
+              清除篩選
+            </button>
+          )
+        }
+      >
+        <FormSelect
+          label="品管組"
+          value={draft.groupId}
+          aria-label="依品管組篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({
+              ...prev,
+              groupId: event.target.value,
+              workGroupId: "",
+            }))
+          }
+        >
+          <option value="">全部品管組</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
+          label="工作小組"
+          value={draft.workGroupId}
+          aria-label="依工作小組篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, workGroupId: event.target.value }))
+          }
+        >
+          <option value="">全部工作小組</option>
+          {draftWorkGroupOptions.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
+          label="單位"
+          value={draft.unitCode}
+          aria-label="依單位篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, unitCode: event.target.value }))
+          }
+        >
+          <option value="">全部單位</option>
+          {units.map((unit) => (
+            <option key={unit.code} value={unit.code}>
+              {unit.name}（{unit.code}）
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
+          label="角色"
+          value={draft.role}
+          aria-label="依角色篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, role: event.target.value }))
+          }
+        >
+          <option value="">全部角色</option>
+          {ROLE_FILTER_OPTIONS.map((role) => (
+            <option key={role} value={role}>
+              {role}
+            </option>
+          ))}
+          <option value="none">無角色</option>
+        </FormSelect>
+        <FormSelect
+          label="職稱"
+          value={draft.title}
+          aria-label="依職稱篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, title: event.target.value }))
+          }
+        >
+          <option value="">全部職稱</option>
+          {titles.map((t) => (
+            <option key={t.id} value={t.name}>
+              {t.name}
+            </option>
+          ))}
+        </FormSelect>
+        <FilterSearchField
+          label="人員關鍵字"
+          placeholder="搜尋姓名、職編"
+          value={draft.keyword}
+          onChange={(value) =>
+            setDraft((prev) => ({ ...prev, keyword: value }))
+          }
+          onSearch={applySearch}
         />
-      </div>
+      </FilterPanel>
+      <p className="settings-note" aria-live="polite">
+        {hasAppliedFilter
+          ? `篩選結果共 ${visibleRows.length} 筆（全員共 ${rows.length} 列）`
+          : `共 ${rows.length} 列`}
+      </p>
       {visibleRows.length === 0 ? (
-        <p className="org-role-empty">尚無人員。</p>
+        <p className="org-role-empty">
+          {rows.length === 0 ? "尚無人員。" : "沒有符合篩選條件的人員。"}
+        </p>
       ) : (
         <div className="table-scroll">
           <table className="permission-table">
             <thead>
               <tr>
-                <th>姓名</th>
                 <th>職編</th>
+                <th>人名</th>
+                <th>職稱</th>
                 <th>單位</th>
-                <th>角色</th>
+                <th>品管組</th>
                 <th>工作小組</th>
+                <th>角色</th>
                 <th>狀態</th>
                 {isAdmin && <th>操作</th>}
               </tr>
@@ -133,6 +305,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                   <tr
                     key={`${row.staffId}-${row.groupId}-${row.workGroupId}-${row.role}`}
                   >
+                    <td>{row.staffId}</td>
                     <td>
                       <button
                         type="button"
@@ -142,10 +315,11 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                         {maskName(row.name)}
                       </button>
                     </td>
-                    <td>{row.staffId}</td>
+                    <td>{row.title || "—"}</td>
                     <td>{row.unitName || "—"}</td>
-                    <td>{row.roleLabel}</td>
+                    <td>{row.groupName || "—"}</td>
                     <td>{row.workGroupName || "—"}</td>
+                    <td>{row.roleLabel}</td>
                     <td>
                       <span
                         className={`status-pill ${status === "停用" ? "danger" : "success"}`}

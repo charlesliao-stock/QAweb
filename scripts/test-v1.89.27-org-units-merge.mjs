@@ -2,12 +2,14 @@
  * 品管組與人員組織架構改版斷言測試（示意圖「品管組與人員」頁，靜態接線，無需 emulator）：
  * 1. 單位管理併入組織架構「三、所屬單位」：不再有獨立「單位」頁籤／入口，
  *    也不做舊資料遷移建議；舊單位資料保留（只改 groupId／groupIds，不刪主檔）。
- * 2. 上方只有「品管組／人員」兩個子頁籤（角色／職稱／組織架構頁籤移除）；
- *    品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽（一人多列）。
+ * 2. 上方三個子頁籤（品管組／人員／職稱・角色・單位；v1.89.31 找回職稱／角色／單位
+ *    基礎清單入口，舊「角色／職稱／組織架構」獨立頁籤仍不恢復）；品管組頁籤即組織架構
+ *    （左選組右詳情），人員頁籤為全員清單與角色總覽（一人多列）。
  * 3. 左側品管組清單：標題「品管組清單」，名稱下顯示「工作小組N個，成員N人」，
  *    下方註「共 N 個品管組」。
  * 4. 右側組織架構：表頭「組織架構」＋組名徽章＋「編輯品管組」按鈕，無說明文字；
- *    不再有「呈報鏈設定」「成員與角色表」區塊（後者移至人員頁籤）。
+ *    呈報鏈設定區塊在 v1.89.31 找回（下方「四、呈報鏈」＋各工作小組方塊內），
+ *    成員與角色表仍在人員頁籤。
  * 5. 一、幹部（淡藍 #eef4fb／#c3d9ef）：角色表比照角色設定 UI，欄位選取、角色、
  *    單位、職編、人名、操作（編輯／刪除）；右上「＋新增人員（指定角色）」「刪除選取」；
  *    新增時指定角色（召集人／副召集人／執行幹事），召集人一位、取代須提示。
@@ -107,16 +109,17 @@ check("1b. 單位表單改由組織架構頁開啟（不再只限單位頁籤）
   assert(tab.includes("openUnitEdit"), "單位矩陣須能開單位編輯");
 });
 
-/* ---------- 2. 兩個子頁籤 ---------- */
-check("2. 上方只有「品管組／人員」兩個子頁籤", () => {
+/* ---------- 2. 三個子頁籤 ---------- */
+check("2. 上方三個子頁籤：品管組／人員／職稱・角色・單位", () => {
   assert(
-    types.includes('export type Tab = "groups" | "users"'),
-    "Tab 型別應只有 groups／users",
+    types.includes('export type Tab = "groups" | "users" | "basics"'),
+    "Tab 型別應為 groups／users／basics",
   );
   assert(groupsPage.includes('tab === "groups"'), "GroupsPage 應有品管組頁籤");
   assert(groupsPage.includes('tab === "users"'), "GroupsPage 應有人員頁籤");
-  assert(!groupsPage.includes('tab === "roles"'), "角色頁籤應已移除");
-  assert(!groupsPage.includes('tab === "titles"'), "職稱頁籤應已移除");
+  assert(groupsPage.includes('tab === "basics"'), "GroupsPage 應有職稱・角色・單位頁籤");
+  assert(!groupsPage.includes('tab === "roles"'), "角色不應再是獨立頁籤");
+  assert(!groupsPage.includes('tab === "titles"'), "職稱不應再是獨立頁籤");
   assert(!groupsPage.includes('tab === "org"'), "組織架構不應再是獨立頁籤");
   assert(
     !existsSync(resolve(ROOT, "src/features/groups/tabs/GroupsTabSwitch.tsx")),
@@ -129,6 +132,10 @@ check("2. 上方只有「品管組／人員」兩個子頁籤", () => {
   assert(
     groupsPage.includes("<PeopleTab ctx={ctx} />"),
     "人員頁籤應掛全員清單與角色總覽",
+  );
+  assert(
+    groupsPage.includes("<BasicsTab ctx={ctx} />"),
+    "職稱・角色・單位頁籤應掛三份基礎清單",
   );
   assert(groupsPage.includes("重新整理"), "頁首應有「重新整理」按鈕（示意圖）");
 });
@@ -151,15 +158,16 @@ check("3. 左側品管組清單：標題、計數、總數註", () => {
 });
 
 /* ---------- 4. 右側表頭與說明文字刪除 ---------- */
-check("4. 右側組織架構表頭：徽章＋編輯品管組，無說明文字、無呈報鏈／角色表區塊", () => {
+check("4. 右側組織架構表頭：徽章＋編輯品管組，無說明文字；呈報鏈區塊已找回", () => {
   assert(tab.includes("org-detail-head"), "右側應有組織架構表頭列");
   assert(tab.includes("gname-chip"), "表頭應有組名徽章");
   assert(tab.includes("編輯品管組"), "表頭應有「編輯品管組」按鈕");
   assert(tab.includes("openGroupEdit(selectedGroup.id)"), "編輯品管組應開品管組編輯表單");
   assert(!tab.includes("底層沿用人員 memberships"), "組織架構說明文字應已刪除");
   assert(!tab.includes("派案連動"), "派案連動說明段落應已刪除");
-  assert(!tab.includes("呈報鏈設定"), "右側不應再有「呈報鏈設定」區塊");
-  assert(!tab.includes("handleSaveReportChain"), "呈報鏈儲存處理應已移除");
+  assert(tab.includes("四、呈報鏈"), "右側應有「四、呈報鏈」區塊（v1.89.31 找回）");
+  assert(tab.includes("handleSaveReportChain"), "呈報鏈應有儲存處理（寫回 reportChain）");
+  assert(tab.includes("ReportChainEditor"), "呈報鏈應有編輯器（品管組層級與工作小組層級）");
   assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁籤");
   assert(!tab.includes("rosterSearch"), "組織架構頁不應再有角色表搜尋");
 });

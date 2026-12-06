@@ -18,8 +18,8 @@
  * 7. 匯入範本加子類／制定／修訂／審閱四欄（舊欄名作別名）；錯值清空＋警告，不擋列。
  * 8. 組織架構左選組右詳情（靜態斷言）：左側清單＋新增品管組、幹部角色表、
  *    工作小組方塊、所屬單位矩陣；成員與角色表移至人員頁籤（可搜尋、點人編輯）；
- *    兩個子頁籤（品管組／人員，示意圖 2026-12-06），呈報鏈設定區塊移除（資料與
- *    lib 邏輯保留，設定入口待定案）。
+ *    三個子頁籤（品管組／人員／職稱・角色・單位；v1.89.31 找回基礎清單入口），
+ *    呈報鏈設定區塊亦於 v1.89.31 找回（四、呈報鏈）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -513,9 +513,10 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   assert(tab.includes('className="org-workgroup"'), "工作小組應為一個小組一個方塊");
   assert(tab.includes("所屬單位"), "右側應有所屬單位");
   assert(tab.includes("org-unit-matrix"), "所屬單位應為矩陣呈現");
-  // 示意圖：成員與角色表移至人員頁籤，呈報鏈設定區塊移除
+  // 示意圖：成員與角色表移至人員頁籤；呈報鏈設定區塊在 v1.89.31 找回（四、呈報鏈）
   assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁籤");
-  assert(!tab.includes("呈報鏈設定"), "呈報鏈設定區塊應已移除");
+  assert(tab.includes("四、呈報鏈"), "呈報鏈設定區塊應已找回（四、呈報鏈）");
+  assert(tab.includes("ReportChainEditor"), "呈報鏈應有編輯器");
   assert(tab.includes("gname-chip"), "右側表頭應有組名徽章");
   assert(tab.includes("編輯品管組"), "右側表頭應有「編輯品管組」按鈕");
   // 2026-12-06：組織架構說明文字與派案連動說明已刪除
@@ -531,16 +532,18 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   assert(people.includes("openUserEdit"), "人員頁籤點人應可編輯該人");
 });
 
-check("兩個子頁籤：品管組／人員（示意圖 2026-12-06；角色／職稱頁籤移除）", () => {
+check("三個子頁籤：品管組／人員／職稱・角色・單位（v1.89.31 找回基礎清單入口）", () => {
   const page = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
   assert(page.includes('tab === "groups"'), "應保留「品管組」頁籤");
   assert(page.includes('tab === "users"'), "應保留「人員」頁籤");
-  assert(!page.includes('tab === "roles"'), "角色頁籤應已移除");
-  assert(!page.includes('tab === "titles"'), "職稱頁籤應已移除");
+  assert(page.includes('tab === "basics"'), "應有「職稱・角色・單位」頁籤");
+  assert(!page.includes('tab === "roles"'), "角色不應再是獨立頁籤");
+  assert(!page.includes('tab === "titles"'), "職稱不應再是獨立頁籤");
   assert(!page.includes('tab === "org"'), "組織架構不應再是獨立頁籤");
   assert(!page.includes('tab === "units"'), "單位頁籤應已移除");
   assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁籤應掛組織架構");
   assert(page.includes("<PeopleTab ctx={ctx} />"), "人員頁籤應掛全員清單與角色總覽");
+  assert(page.includes("<BasicsTab ctx={ctx} />"), "職稱・角色・單位頁籤應掛三份基礎清單");
 });
 
 /* ---------------- 13. 規則層與雙寫層 ---------------- */
