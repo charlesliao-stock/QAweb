@@ -199,7 +199,7 @@ function subCategoriesFromText(text: Record<string, string>): Record<string, str
   return out;
 }
 
-export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: string) => void; onGoToReview?: () => void }) {
+export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: string) => void; onGoToReview?: (caseId?: string) => void }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
   const roles = user?.roles ?? [];
@@ -737,7 +737,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       setApprovalCases((current) => [result.reviewCase!, ...current]);
       setDocs((current) => [result.doc!, ...current.filter((row) => row.id !== result.doc!.id)]);
       setReviewFormTarget(null);
-      onAction(`已提出${kind}審查表（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+      onAction(`已提出${kind}審查表，已為你展開該案的六關審查表，請依序填寫（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+      // 提出後直接導向待我審核並自動展開新建案件的 wizard（不再只留吐司提示）。
+      onGoToReview?.(result.reviewCase.id);
     } catch (cause) {
       setError(toErrorMessage(cause, "審查表送出失敗，請確認文件管理權限與資料庫連線。"));
     } finally {
@@ -750,16 +752,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     // v1.89.27：修訂草稿重提改開審查表（填修訂內容與理由），送出後建案、進七階，
     // 不直接送審；初版草稿沿用舊送審路徑。
     if (selected.revisionOfVersion) { openReviewForm(selected, "修訂"); return; }
-    // 第 3 期：修訂案送審附舊版快照全文與新舊 diff（審查人看得到 diff 才准生效）。
-    // 舊版全文以核准時寫入的版本快照為準；快照不存在時把缺口寫進 diff，不靜默送審。
-    let docToSubmit = selected;
-    if (selected.revisionOfVersion) {
-      const oldSnapshot = await loadGuidelineDocVersionSnapshot(selected.id, selected.revisionOfVersion);
-      const diff = oldSnapshot
-        ? diffGuidelineDoc(oldSnapshot, selected)
-        : [`舊版 ${selected.revisionOfVersion} 的快照不存在，無法比對新舊內容（請確認該版核准時是否已寫入快照）。`];
-      docToSubmit = { ...selected, revisionDiff: diff.length > 0 ? diff : ["本次修訂無欄位變動（僅重新送審）。"] };
-    }
+    // 初版草稿沿用舊送審路徑（修訂草稿已在上方轉開審查表；下方不再重算修訂 diff）。
+    const docToSubmit = selected;
     const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, docToSubmit.category, docToSubmit.subCategory);
     const result = submitForReview(docToSubmit, stepsForDoc, { id: actorId, name: actorName });
     if (!result.ok || !result.doc) { setError(result.reason); return; }
@@ -2149,7 +2143,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             <button
               type="button"
               className="button button-primary"
-              onClick={() => { setPendingCasePrompt(null); onGoToReview?.(); }}
+              onClick={() => { setPendingCasePrompt(null); onGoToReview?.(pendingCasePrompt.openCase.id); }}
             >
               前往待我審核
             </button>

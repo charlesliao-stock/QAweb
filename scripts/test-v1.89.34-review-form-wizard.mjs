@@ -12,6 +12,9 @@
  * 7. 舊案相容：無新欄位時預設空值，決定流程不變。
  * 8. 表尾回歸：全站不得出現「護理標準組制定」行。
  * 9. 接線（靜態）：待我審核頁含 wizard（進度條／關卡導覽／上一關／下一關／民眾簽名／簽核方式）。
+ * 10. 提出後自動展開 wizard（修復「提出修訂沒跳填審查表」）：文件／指標送出成功後
+ *     導向待我審核並自動展開新建案件的 wizard；找不到案時提示、不靜默失敗；
+ *     核准閘門仍不檢查 wizard 進度（未擅自改硬擋，待使用者定案）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
@@ -540,6 +543,55 @@ check("接線：wizard 讀案內 reviewFormFields 快照（三組開關）", () 
   assert(myReview.includes("formFields.showSubmitterAnswers"), "第 1 關作答內容應受 showSubmitterAnswers 控制");
   assert(myReview.includes("formFields.stepSignatures["), "各關簽章欄應受 stepSignatures 控制");
   assert(!myReview.includes("resolveReviewFormFields"), "待我審核頁不得再用舊 wizard resolveReviewFormFields");
+});
+
+/* ---------------- 10. 提出後自動展開 wizard（修復提出修訂不跳表） ---------------- */
+
+check("提出後導向：文件／指標送出成功後呼叫 onGoToReview（新建案件 id）", () => {
+  const docs = readFileSync(join(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
+  const overview = readFileSync(join(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
+  for (const [name, text] of [["文件管理頁", docs], ["指標總覽頁", overview]]) {
+    assert(text.includes("onGoToReview?: (caseId?: string) => void"), `${name} 應宣告 onGoToReview(caseId?)`);
+    assert(text.includes("onGoToReview?.(result.reviewCase.id)"), `${name} 送出成功後應以新建案件 id 呼叫 onGoToReview`);
+  }
+  // 送出成功才導向：失敗分支（setError 後 return）不得出現在導向呼叫之前。
+  assert(docs.indexOf("onGoToReview?.(result.reviewCase.id)") > docs.indexOf("setReviewFormTarget(null)"), "文件頁應先關 modal 再導向");
+  assert(overview.indexOf("onGoToReview?.(result.reviewCase.id)") > overview.indexOf("setReviewFormTarget(null)"), "指標頁應先關 modal 再導向");
+});
+
+check("提出後導向：App 把 goToReview 傳給文件／指標頁，待我審核頁接 initialOpenCaseId", () => {
+  const app = readFileSync(join(ROOT, "src/app/App.tsx"), "utf8");
+  assert(app.includes("onGoToReview={goToReview}"), "App 應把 goToReview 傳給提出端");
+  assert(app.includes("initialOpenCaseId={reviewLaunch?.caseId}"), "App 應把新建案件 id 帶進待我審核頁");
+  assert(app.includes("my-review-${reviewLaunch.nonce}"), "帶案號切頁應換 key 強制重新掛載（initial 才重新生效）");
+  assert(app.includes("setReviewLaunch(null)"), "一般導覽切頁應清除 reviewLaunch，避免殘留上次案件");
+});
+
+check("自動展開：待我審核頁載入後展開指定案件 wizard（一次、置頂提示、找不到案有提示）", () => {
+  const myReview = readFileSync(join(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
+  assert(myReview.includes("initialOpenCaseId?: string"), "待我審核頁應接受 initialOpenCaseId");
+  assert(myReview.includes("launchConsumedRef"), "自動展開應只消費一次（使用者收合後不重複展開）");
+  assert(myReview.includes("if (!hasLoaded || launchConsumedRef.current || !initialOpenCaseId) return;"), "應等案件載完才找案，避免載入前誤判找不到");
+  assert(myReview.includes("expandWizard(target)"), "找到新建案件應展開其 wizard");
+  assert(myReview.includes("setHighlightedCaseId(target.id)"), "新建案件應醒目提示");
+  assert(myReview.includes("review-launch-notice"), "應顯示已展開／找不到案的提示");
+  assert(myReview.includes("請重新整理頁面再試一次"), "找不到新建案件時應提示重新整理、不靜默失敗");
+  assert(myReview.includes('data-case-id={item.id}'), "案件卡片應帶 data-case-id 供捲動定位");
+  assert(myReview.includes("scrollIntoView"), "自動展開後應捲動到該案件");
+  assert(myReview.includes("已為你展開剛提出的審查表案"), "展開成功應提示使用者依序填寫六關");
+});
+
+check("核准閘門未擅改：canDecideCaseStep／decideCaseStep 仍不檢查 wizard 進度（待使用者定案）", () => {
+  const reviewCases = readFileSync(join(ROOT, "src/lib/reviewCases.ts"), "utf8");
+  assert(!reviewCases.includes("computeWizardProgress"), "reviewCases 不得引用 computeWizardProgress（未改硬擋）");
+  assert(!reviewCases.includes("publishable"), "reviewCases 不得引用 publishable（未改硬擋）");
+});
+
+check("submitDoc 死碼已刪：修訂草稿只走 openReviewForm，不再重算修訂 diff", () => {
+  const docs = readFileSync(join(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
+  assert(docs.includes('if (selected.revisionOfVersion) { openReviewForm(selected, "修訂"); return; }'), "修訂草稿仍應轉開審查表");
+  assert(!docs.includes("僅重新送審"), "submitDoc 內 unreachable 的修訂 diff 死碼應已刪除");
+  assert((docs.match(/if \(selected\.revisionOfVersion\)/g) ?? []).length === 1, "submitDoc 內 revisionOfVersion 判斷應只剩提前返回的一處");
 });
 
 console.log(`\nPASS ${pass} checks`);

@@ -143,6 +143,10 @@
 .capa-withdrawn-note{margin-top:10px;background:#f3f4f5;color:#5c6a70}
 
 /* ---- 審核表逐關 wizard（v1.89.34，僅待我審核頁；示意圖 shen-he-biao-shi-yi-tu） ---- */
+/* 提出審查表後自動展開的新建案件：置頂提示＋外框醒目；找不到案時同區顯示重整提示。 */
+.my-review-page .review-launch-notice{display:flex;align-items:center;gap:9px;margin-bottom:12px;padding:11px 13px;border:1px solid #bfe3de;border-radius:10px;background:#e8f5f3;color:#0b5f58}
+.my-review-page .review-launch-notice button{margin-left:auto;border:0;background:none;color:inherit;cursor:pointer}
+.my-review-page .review-case-highlight{outline:2px solid #0f766e;outline-offset:2px}
 .my-review-page .review-wizard{margin-top:12px}
 .my-review-page .review-wizard-progress{padding:12px 14px;border:1px solid #dfe7e9;border-radius:10px;background:#fff}
 .my-review-page .review-wizard-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;font-size:13px;font-weight:700}

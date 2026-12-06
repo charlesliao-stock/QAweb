@@ -145,7 +145,7 @@ function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () =
   );
 }
 
-export function MyReviewPage({ onAction }: { onAction: (message: string) => void }) {
+export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (message: string) => void; initialOpenCaseId?: string }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
   const roles = user?.roles ?? [];
@@ -180,17 +180,49 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
   const [publicSigDraft, setPublicSigDraft] = useState<PublicSignatureState | null>(null);
   const [sigDrawn, setSigDrawn] = useState(false);
   const [signerName, setSignerName] = useState("");
+  // 提出審查表後帶案號切頁進來時，自動展開該案 wizard（只消費一次，之後
+  // 使用者可自行收合，不會重複展開）；找不到案時顯示提示、不靜默失敗。
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [launchNotice, setLaunchNotice] = useState("");
+  const [highlightedCaseId, setHighlightedCaseId] = useState("");
+  const launchConsumedRef = useRef(false);
 
-  const openCaseWizard = (item: ReviewCase) => {
-    const next = expandedId === item.id ? "" : item.id;
-    setExpandedId(next);
-    if (!next) return;
+  const expandWizard = (item: ReviewCase) => {
+    setExpandedId(item.id);
     setWizardStep(0);
     setChecklistDraft([...item.formChecklist]);
     setPublicSigDraft(item.publicSignature ? { ...item.publicSignature } : null);
     setSigDrawn(false);
     setSignerName("");
   };
+
+  const openCaseWizard = (item: ReviewCase) => {
+    if (expandedId === item.id) {
+      setExpandedId("");
+      return;
+    }
+    expandWizard(item);
+  };
+
+  useEffect(() => {
+    if (!hasLoaded || launchConsumedRef.current || !initialOpenCaseId) return;
+    launchConsumedRef.current = true;
+    const target = cases.find((item) => item.id === initialOpenCaseId);
+    if (!target) {
+      setLaunchNotice("已提出審查表，但在此頁尚未找到該案件，請重新整理頁面再試一次。");
+      return;
+    }
+    setHighlightedCaseId(target.id);
+    setLaunchNotice(`已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`);
+    expandWizard(target);
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-case-id="${CSS.escape(target.id)}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+    // 只在載入完成後消費一次 initialOpenCaseId。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasLoaded, cases, initialOpenCaseId]);
 
   const reload = async () => {
     setLoading(true);
@@ -235,6 +267,7 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
       setError(toErrorMessage(cause, "無法載入待審案件；請確認登入狀態與資料權限。"));
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   };
 
@@ -1330,7 +1363,7 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
     const currentStep = index >= 0 ? item.approvalSteps[index] : null;
     const expanded = expandedId === item.id;
     return (
-      <div key={item.id} className="panel">
+      <div key={item.id} data-case-id={item.id} className={`panel${highlightedCaseId === item.id ? " review-case-highlight" : ""}`}>
         <div className="capa-approval-row">
           <span className={`approval-dot${item.status === "核准生效" ? " approved" : item.status === "退回" ? " rejected" : ""}`}>
             {item.kind === "審閱" ? "閱" : item.kind === "修訂" ? "修" : "廢"}
@@ -1363,6 +1396,7 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
         輪到你這一關的審查表案（審閱／修訂／廢止）：待指派的案由負責小組組長收案指派審查員，指派後進七階；
         審查員關只認被指派者一人，未指派無人可審。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止）。
       </p>
+      {launchNotice && <div className="review-launch-notice" role="status">{launchNotice}<button type="button" aria-label="關閉提示" onClick={() => setLaunchNotice("")}><X size={16} /></button></div>}
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
       {loading ? (
         <p className="muted-text" role="status">正在載入待審案件…</p>

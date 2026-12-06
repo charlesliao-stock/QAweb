@@ -734,6 +734,9 @@ function Shell() {
   const [indicatorCreate, setIndicatorCreate] = useState<{ nonce: number } | null>(null);
   const [indicatorBatch, setIndicatorBatch] = useState<{ nonce: number } | null>(null);
   const [scheduleLaunch, setScheduleLaunch] = useState<{ indicatorId: string; year: number; nonce: number } | null>(null);
+  // 提出審查表後導向待我審核並自動展開新建案件的 wizard（文件／指標共用；
+  // 直接由導覽進待我審核時為 null，行為與現行完全相同）。
+  const [reviewLaunch, setReviewLaunch] = useState<{ caseId: string; nonce: number } | null>(null);
   const [auditLaunch, setAuditLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [resultsLaunch, setResultsLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [capaFilterLaunch, setCapaFilterLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
@@ -742,9 +745,16 @@ function Shell() {
     setIndicatorCreate(null);
     setIndicatorBatch(null);
     setScheduleLaunch(null);
+    setReviewLaunch(null);
     setAuditLaunch(null);
     setResultsLaunch(null);
     setCapaFilterLaunch(null);
+  }, []);
+  // 提出審查表成功後導向待我審核：帶新建案件 id 讓該頁自動展開 wizard；
+  // 不帶 id（例如已有案件提示）只切頁，由該頁照現行方式顯示。
+  const goToReview = useCallback((caseId?: string) => {
+    setReviewLaunch(caseId ? { caseId, nonce: Date.now() } : null);
+    setPage("my-review");
   }, []);
   // 一般導覽切頁：先清掉指標管理帶入參數，避免下次直接進頁時殘留上次的指標。
   const goPage = useCallback((target: PageId) => {
@@ -1037,6 +1047,7 @@ function Shell() {
                 {page === "overview" && (
                   <IndicatorOverviewPage
                     onAction={notify}
+                    onGoToReview={goToReview}
                     onOpenAction={openOverviewAction}
                     onCreateIndicator={openIndicatorCreate}
                     onBatchCreateIndicator={openIndicatorBatch}
@@ -1061,8 +1072,14 @@ function Shell() {
                     onBackToOverview={backToOverview}
                   />
                 )}
-                {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={() => setPage("my-review")} />}
-                {page === "my-review" && <MyReviewPage onAction={notify} />}
+                {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={goToReview} />}
+                {page === "my-review" && (
+                  <MyReviewPage
+                    key={reviewLaunch ? `my-review-${reviewLaunch.nonce}` : "my-review"}
+                    onAction={notify}
+                    initialOpenCaseId={reviewLaunch?.caseId}
+                  />
+                )}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}

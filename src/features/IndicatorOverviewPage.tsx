@@ -106,11 +106,14 @@ const PAGE_SIZE = 50;
 
 export function IndicatorOverviewPage({
   onAction,
+  onGoToReview,
   onOpenAction,
   onCreateIndicator,
   onBatchCreateIndicator,
 }: {
   onAction: (message: string) => void;
+  /** 提出審查表成功後導向待我審核並自動展開新建案件的 wizard（與文件管理頁同）。 */
+  onGoToReview?: (caseId?: string) => void;
   onOpenAction: (action: OverviewAction, row: OverviewRow, year: number) => void;
   /** 指標管理頁首新增指標／批次新增（指標編輯頁無側邊欄入口後的新增進入點）。 */
   onCreateIndicator?: () => void;
@@ -570,7 +573,9 @@ export function IndicatorOverviewPage({
         current.map((r) => (r.id === row.id ? { ...r, status: "送審" } : r)),
       );
       setReviewFormTarget(null);
-      onAction(`已提出${kind}審查表（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+      onAction(`已提出${kind}審查表，已為你展開該案的六關審查表，請依序填寫（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+      // 提出後直接導向待我審核並自動展開新建案件的 wizard（不再只留吐司提示）。
+      onGoToReview?.(result.reviewCase.id);
     } catch (cause) {
       setError(toErrorMessage(cause, "審查表送出失敗，請確認指標管理權限與資料庫連線。"));
     } finally {
