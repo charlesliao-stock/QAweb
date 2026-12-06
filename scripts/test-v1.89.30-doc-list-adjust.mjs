@@ -3,7 +3,8 @@
  * 1. 覆蓋比對分類：批次匯入（Excel 與 Word 兩路）以編號為準，同編號列為覆蓋
  *    （不再跳過／擋列，寬鬆／嚴格兩種模式皆覆蓋）；同批同編號多列以後一列為準。
  * 2. 覆蓋保留快照／稽核：覆蓋建檔保留同一筆 id、追加「批次匯入覆蓋」軌跡；
- *    寫入時先存覆蓋前舊版快照（獨立鍵）再寫新檔＋新快照；送審中不可覆蓋。
+ *    寫入時先存覆蓋前舊版快照（獨立鍵）再寫新檔＋新快照；送審中不可覆蓋；
+ *    日期解析為空不蓋掉舊值（保留舊值，比對／軌跡列出保留原因）。
  * 3. 批次刪除確認流程：輸入「刪除」才放行；送審中／仍有指標引用者不可刪；
  *    刪除連動刪版本快照、寫 auditLogs。
  * 4. 設定入口權限：設定按鈕與設定視窗只給管理員；清單頁不再展開設定區。
@@ -174,6 +175,44 @@ check("覆蓋建檔：送審中不可覆蓋", () => {
   const rowData = { ...lib.parseGuidelineDocImportRows([H, row({ "編號": "E-002", "名稱": "x" })], new Set()).valid[0] };
   const built = lib.buildOverwriteGuidelineDoc(oldDoc, rowData, actor);
   assert(!built.ok && built.reason.includes("送審中"), `送審中應拒絕覆蓋，實為 ${built.reason}`);
+});
+
+check("覆蓋建檔：解析為空的日期不蓋掉舊值（保留舊值）、比對列出無法解析", () => {
+  const oldDoc = makeDoc({ code: "E-003", name: "測試文件", announceDate: "2024-01-15", lastRevisionDate: "2024-06-01", lastReviewDate: "2025-01-01", version: "v1.0", status: "正式" });
+  const rowData = lib.parseGuidelineDocImportRows([H, row({ "編號": "E-003", "名稱": "測試文件", "類別": "照護標準", "負責單位": "9B", "負責人": "王小明", "制定日期": "2015/06/31", "修訂日期": "", "審閱日期": "abc", "狀態": "正式", "版次": "v1.0" })], new Set(["E-003"])).valid[0];
+  assert(rowData.action === "覆蓋", "既有編號應為覆蓋");
+  assert(rowData.announceDate === "" && rowData.lastRevisionDate === "" && rowData.lastReviewDate === "", "無法解析／未填的日期解析結果應為空");
+  const changes = lib.diffImportRowChanges(oldDoc, rowData);
+  assert(changes.some((line) => line === "制定日期「2015/06/31」無法解析，保留舊值 2024-01-15"), `比對應列無法解析的制定日期與保留的舊值，實為 ${changes.join("｜")}`);
+  assert(changes.some((line) => line === "修訂日期未填，保留舊值 2024-06-01"), `比對應列未填的修訂日期與保留的舊值，實為 ${changes.join("｜")}`);
+  assert(changes.some((line) => line === "審閱日期「abc」無法解析，保留舊值 2025-01-01"), `比對應列無法解析的審閱日期與保留的舊值，實為 ${changes.join("｜")}`);
+  const built = lib.buildOverwriteGuidelineDoc(oldDoc, rowData, actor);
+  assert(built.ok && built.doc, `覆蓋應成功，實為 ${built.reason}`);
+  assert(built.doc.announceDate === "2024-01-15" && built.doc.lastRevisionDate === "2024-06-01" && built.doc.lastReviewDate === "2025-01-01", `空字串不應蓋掉舊日期，實為 ${[built.doc.announceDate, built.doc.lastRevisionDate, built.doc.lastReviewDate].join("／")}`);
+  const last = built.doc.history[built.doc.history.length - 1];
+  assert((last.note ?? "").includes("無法解析，保留舊值"), `軌跡應註明日期無法解析、保留舊值，實為 ${last.note ?? ""}`);
+  assert(!(last.note ?? "").includes("與舊檔內容相同"), `有日期被保留時軌跡不應寫「與舊檔內容相同」，實為 ${last.note ?? ""}`);
+});
+
+check("覆蓋比對：三日期全空且舊檔有值時不顯示與舊檔內容相同", () => {
+  const oldDoc = makeDoc({ code: "E-004", name: "測試文件", announceDate: "2024-01-15", lastRevisionDate: "2024-06-01", lastReviewDate: "2025-01-01", version: "v1.0", status: "正式" });
+  const rowData = lib.parseGuidelineDocImportRows([H, row({ "編號": "E-004", "名稱": "測試文件", "類別": "照護標準", "負責單位": "9B", "負責人": "王小明", "制定日期": "", "修訂日期": "", "審閱日期": "", "狀態": "正式", "版次": "v1.0" })], new Set(["E-004"])).valid[0];
+  const changes = lib.diffImportRowChanges(oldDoc, rowData);
+  assert(changes.length === 3 && changes.every((line) => line.includes("未填，保留舊值")), `三日期全空時比對應列三則保留舊值，實為 ${changes.join("｜")}`);
+  const built = lib.buildOverwriteGuidelineDoc(oldDoc, rowData, actor);
+  assert(built.ok && built.doc, `覆蓋應成功，實為 ${built.reason}`);
+  assert(built.doc.announceDate === "2024-01-15" && built.doc.lastRevisionDate === "2024-06-01" && built.doc.lastReviewDate === "2025-01-01", "三日期全空時舊日期應全數保留");
+  const last = built.doc.history[built.doc.history.length - 1];
+  assert(!(last.note ?? "").includes("與舊檔內容相同"), `三日期全空且舊檔有值時軌跡不應寫「與舊檔內容相同」，實為 ${last.note ?? ""}`);
+});
+
+check("覆蓋建檔：舊值為空、匯入值無法解析時留空並列出原值", () => {
+  const oldDoc = makeDoc({ code: "E-005", name: "測試文件", version: "v1.0", status: "正式" });
+  const rowData = lib.parseGuidelineDocImportRows([H, row({ "編號": "E-005", "名稱": "測試文件", "類別": "照護標準", "負責單位": "9B", "負責人": "王小明", "制定日期": "2015/06/31", "修訂日期": "", "審閱日期": "", "狀態": "正式", "版次": "v1.0" })], new Set(["E-005"])).valid[0];
+  const changes = lib.diffImportRowChanges(oldDoc, rowData);
+  assert(changes.length === 1 && changes[0] === "制定日期「2015/06/31」無法解析，已留空", `舊值為空時比對應列無法解析、已留空，實為 ${changes.join("｜")}`);
+  const built = lib.buildOverwriteGuidelineDoc(oldDoc, rowData, actor);
+  assert(built.ok && built.doc && built.doc.announceDate === "", "舊值為空時無法解析的日期應留空");
 });
 
 check("覆蓋前快照鍵：版次＋覆蓋前＋時間戳、無斜線、每次唯一", () => {

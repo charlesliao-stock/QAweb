@@ -919,6 +919,8 @@ export function toISODate(value: string): string {
  * 民國年（113/01/15、113-1-15、113.01.15、113年1月15日、民國113年1月15日）、
  * 中文年月日（2024年1月15日）、Excel 日期序號（29580–73415，＝1981-01-01～2100-12-31，
  * 與 import.ts parseReviewDate 同範圍同換算，UTC 計避免時區推日前一天）、全形數字／標點。
+ * 只有年月（YYYY/MM、YYYY-MM，月 1–2 位）視為當月 1 日（與 parseReviewDate 一致；
+ * 3.xlsx 實檔 1,082 格是此寫法，見 doc_reimport_dates_issue.md §8）。
  * 其餘（空值、無效日期如 2024-02-30、超出範圍的序號）回空字串，呼叫端列警告。
  * 注意：toISODate 本身不改——其他用途（到期日運算、工作備註等）仍走嚴格路徑，
  * 只有匯入解析改用本函式。
@@ -961,6 +963,10 @@ export function parseImportDate(value: string): string {
   // YYYYMMDD：20240115
   m = /^(\d{4})(\d{2})(\d{2})$/.exec(datePart);
   if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
+  // 只有年月：YYYY/MM、YYYY-MM、YYYY.M（月 1–2 位），視為當月 1 日
+  // （與 parseReviewDate 一致；月超出 1–12 時 strict 回空字串）。
+  m = /^(\d{4})[-/.](\d{1,2})$/.exec(datePart);
+  if (m) return strict(Number(m[1]), Number(m[2]), 1);
   // Excel 日期序號：4–5 位數字，範圍同 parseReviewDate（29580–73415）
   m = /^\d{4,5}$/.exec(datePart);
   if (m) {
@@ -1606,6 +1612,11 @@ export interface GuidelineDocImportRow {
   lastRevisionDate: string;
   lastReviewDate: string;
   nextReviewDate: string;
+  /** 日期四欄解析前的原始格值（供覆蓋比對註明無法解析的原值；未填為 ""，舊列無此欄位時為 undefined）。 */
+  announceRaw?: string;
+  lastRevisionRaw?: string;
+  lastReviewRaw?: string;
+  nextReviewRaw?: string;
   status: DocumentStatus;
   scope: string;
   attachments: string[];
@@ -1763,6 +1774,7 @@ export function parseGuidelineDocImportRows(
     const lastReviewRaw = cell(row, col("審閱日期"));
     const lastReviewDate = parseImportDate(lastReviewRaw);
     if (!lastReviewDate) rowWarnings.push(dateWarning("審閱日期", lastReviewRaw));
+    const nextReviewRaw = cell(row, col("下次審閱日")); // legacy 欄
     const statusRaw = cell(row, col("狀態"));
     let status: DocumentStatus = "正式";
     if (!statusRaw) {
@@ -1795,7 +1807,11 @@ export function parseGuidelineDocImportRows(
       announceDate,
       lastRevisionDate,
       lastReviewDate,
-      nextReviewDate: parseImportDate(cell(row, col("下次審閱日"))),
+      nextReviewDate: parseImportDate(nextReviewRaw),
+      announceRaw,
+      lastRevisionRaw,
+      lastReviewRaw,
+      nextReviewRaw,
       status,
       scope: cell(row, col("適用範圍")) || "全院",
       attachments: cell(row, col("附件"))
@@ -2033,24 +2049,41 @@ export function overwriteSnapshotKey(version: string, atISO: string): string {
   return `${version || "v1.0"}__覆蓋前-${stamp}`;
 }
 
-const IMPORT_DATE_LABELS: ["制定日期" | "修訂日期" | "審閱日期", (doc: GuidelineDoc) => string, (row: GuidelineDocImportRow) => string][] = [
-  ["制定日期", (doc) => doc.announceDate, (row) => row.announceDate],
-  ["修訂日期", (doc) => doc.lastRevisionDate, (row) => row.lastRevisionDate],
-  ["審閱日期", (doc) => doc.lastReviewDate, (row) => row.lastReviewDate],
+const IMPORT_DATE_LABELS: [
+  "制定日期" | "修訂日期" | "審閱日期",
+  (doc: GuidelineDoc) => string,
+  (row: GuidelineDocImportRow) => string,
+  (row: GuidelineDocImportRow) => string,
+][] = [
+  ["制定日期", (doc) => doc.announceDate, (row) => row.announceDate, (row) => row.announceRaw ?? ""],
+  ["修訂日期", (doc) => doc.lastRevisionDate, (row) => row.lastRevisionDate, (row) => row.lastRevisionRaw ?? ""],
+  ["審閱日期", (doc) => doc.lastReviewDate, (row) => row.lastReviewDate, (row) => row.lastReviewRaw ?? ""],
 ];
 
 /**
  * 匯入列與舊檔的異動比對（純函式）：日期三欄在前，其餘欄位在後；
  * 相同不列、不同列「欄位 舊值 → 新值」（未填顯示「（未填）」）。
+ * 日期解析為空時不視為「改為未填」（覆蓋保留舊值，見 buildOverwriteGuidelineDoc），
+ * 改列保留原因，否則使用者無從察覺日期沒進去：
+ * 匯入值無法解析 →「「原值」無法解析，保留舊值 YYYY-MM-DD」（舊值為空則「已留空」）；
+ * 該格未填 →「未填，保留舊值 YYYY-MM-DD」。
+ * 有任一保留原因時異動即非空，軌跡不再寫「與舊檔內容相同」。
  * 寫入前比對清單用（哪幾筆日期有變），覆蓋軌跡亦用同一份。
  */
 export function diffImportRowChanges(oldDoc: GuidelineDoc, row: GuidelineDocImportRow): string[] {
   const out: string[] = [];
   const show = (value: string): string => (value ? value : "（未填）");
-  for (const [label, getOld, getNew] of IMPORT_DATE_LABELS) {
+  for (const [label, getOld, getNew, getRaw] of IMPORT_DATE_LABELS) {
     const before = getOld(oldDoc);
     const after = getNew(row);
-    if (before !== after) out.push(`${label} ${show(before)} → ${show(after)}`);
+    if (after) {
+      if (before !== after) out.push(`${label} ${show(before)} → ${show(after)}`);
+    } else if (getRaw(row)) {
+      const raw = getRaw(row);
+      out.push(before ? `${label}「${raw}」無法解析，保留舊值 ${before}` : `${label}「${raw}」無法解析，已留空`);
+    } else if (before) {
+      out.push(`${label}未填，保留舊值 ${before}`);
+    }
   }
   const others: [string, string, string][] = [
     ["名稱", oldDoc.name, row.name],
@@ -2072,6 +2105,9 @@ export function diffImportRowChanges(oldDoc: GuidelineDoc, row: GuidelineDocImpo
  * 匯入列沒有的欄位（負責審核組／小組、審核流程、備註、簽收、修訂案資訊）
  * 沿用舊檔，不靜默清空；建立／建立人沿用舊檔；軌跡追加「批次匯入覆蓋」，
  * 註明異動內容（無異動亦註明「與舊檔內容相同」）。
+ * 日期四欄解析為空時不以空字串蓋掉舊值（保留舊值；比對見 diffImportRowChanges）：
+ * 匯入檔某格未填或寫法無法解析，不代表舊日期應清空——否則重匯一次就把舊的好
+ * 日期洗掉，且新舊皆空時比對還顯示「與舊檔內容相同」。
  * 送審中不可覆蓋（有進行中的審查表案，覆蓋會使案內快照／diff 對不上）。
  */
 export function buildOverwriteGuidelineDoc(
@@ -2094,10 +2130,11 @@ export function buildOverwriteGuidelineDoc(
     ownerUnit: row.ownerUnit,
     ownerName: row.ownerName,
     version: row.version,
-    announceDate: row.announceDate,
-    lastRevisionDate: row.lastRevisionDate,
-    lastReviewDate: row.lastReviewDate,
-    nextReviewDate: row.nextReviewDate,
+    // 日期解析為空時保留舊值，不以空字串蓋掉（見上方註解；下次審閱日同理）。
+    announceDate: row.announceDate || oldDoc.announceDate,
+    lastRevisionDate: row.lastRevisionDate || oldDoc.lastRevisionDate,
+    lastReviewDate: row.lastReviewDate || oldDoc.lastReviewDate,
+    nextReviewDate: row.nextReviewDate || oldDoc.nextReviewDate,
     status: row.status,
     scope: row.scope === "指定單位" ? "指定單位" : "全院",
     // 匯入列無適用單位清單：改為全院時清空舊的指定單位，維持指定單位時沿用舊清單。
