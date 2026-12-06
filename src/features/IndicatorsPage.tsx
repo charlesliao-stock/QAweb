@@ -3019,7 +3019,7 @@ interface BatchRow {
   /** 閾值（必填、>0 正整數、≤100；""＝未填） */
   threshold: number | "";
   owners: string[];
-  /** 子類／制定／修訂／審閱日期（v1.89.27；基本資料匯入時帶入，選填）。 */
+  /** 子類／制定／修訂／審閱日期（v1.89.27；基本資料匯入時帶入，選填；批次表格亦可手動填寫）。 */
   subCategory: string;
   createdDate: string;
   lastRevisionDate: string;
@@ -3059,6 +3059,10 @@ function batchRowHasContent(row: BatchRow): boolean {
       row.name.trim() ||
       row.threshold !== "" ||
       row.owners.length > 0 ||
+      row.subCategory ||
+      row.createdDate ||
+      row.lastRevisionDate ||
+      row.lastReviewDate ||
       row.audit.questions.length > 0 ||
       tenStepsHasContent(row.tenSteps),
   );
@@ -4675,6 +4679,9 @@ function BatchAddDialog({
                 <th>指標名稱 *</th>
                 <th>閾值% *</th>
                 <th>負責人 *</th>
+                <th>制定日期</th>
+                <th>修訂日期</th>
+                <th>審閱日期</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -4781,6 +4788,44 @@ function BatchAddDialog({
                         <div className="field-error">{r.errors.owners}</div>
                       )}
                     </td>
+                    <td>
+                      <input
+                        className="text-input"
+                        type="date"
+                        style={{ width: 132 }}
+                        value={r.createdDate}
+                        aria-label={`第${ri + 1}列制定日期`}
+                        onChange={(e) =>
+                          updateRow(r.key, { createdDate: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="text-input"
+                        type="date"
+                        style={{ width: 132 }}
+                        value={r.lastRevisionDate}
+                        aria-label={`第${ri + 1}列修訂日期`}
+                        onChange={(e) =>
+                          updateRow(r.key, {
+                            lastRevisionDate: e.target.value,
+                          })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="text-input"
+                        type="date"
+                        style={{ width: 132 }}
+                        value={r.lastReviewDate}
+                        aria-label={`第${ri + 1}列審閱日期`}
+                        onChange={(e) =>
+                          updateRow(r.key, { lastReviewDate: e.target.value })
+                        }
+                      />
+                    </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <button
                         className="text-button"
@@ -4804,7 +4849,7 @@ function BatchAddDialog({
                   </tr>
                   {r.showAudit && (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={10}>
                         <AuditFormEditor
                           value={r.audit}
                           onChange={(patch) =>
