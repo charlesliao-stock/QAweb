@@ -863,10 +863,11 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
           <MemberChecklist
             title={`單位 ${managingUnitCode} 的成員`}
             note="加入／移除人員（改 person.unitCode）"
+            columns={[{ key: "title", label: "職稱" }]}
             items={unitMembers.map((u) => ({
               id: u.staffId,
               label: maskName(u.name),
-              sub: u.title || undefined,
+              fields: { title: u.title || "" },
             }))}
             checked={unitMemberChecked}
             onToggle={(id, next) =>

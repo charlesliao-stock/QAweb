@@ -419,6 +419,16 @@
 .doc-list-notes-text {
   margin-bottom: 0;
 }
+/* v1.89.34：文件管理主畫面邊界往左收（示意圖 #panel-docs，比照指標管理）——
+ * 主清單面板右緣內收 34px；手機版歸 0。只動文件清單面板，不動其他頁面。 */
+.doc-list-panel {
+  margin-right: 34px;
+}
+@media (max-width: 760px) {
+  .doc-list-panel {
+    margin-right: 0;
+  }
+}
 /* 備註格：最後一筆文字＋旁邊鉛筆按鈕同一列（文字過長省略）。 */
 .doc-list-notes-cell {
   display: flex;
@@ -953,15 +963,18 @@ th[aria-sort="descending"] .th-sort .lucide {
   padding: 0;
   cursor: default;
 }
+/* v1.89.34：操作選單不透明（示意圖 #actionMenu）——純白底、陰影加深，不得透出底下文字；
+ * 文件／指標共用同一元件，改一處兩邊同效。 */
 .row-action-menu {
   position: fixed;
   z-index: 60;
-  min-width: 160px;
+  min-width: 172px;
   padding: 4px;
-  background: var(--surface);
+  background: #ffffff;
+  opacity: 1;
   border: 1px solid var(--line);
   border-radius: var(--radius-card, 10px);
-  box-shadow: 0 8px 24px rgba(30, 54, 60, 0.16);
+  box-shadow: 0 14px 36px rgba(10, 40, 66, 0.28);
 }
 .row-action-menu-item {
   display: block;
@@ -1140,6 +1153,15 @@ th[aria-sort="descending"] .th-sort .lucide {
 .org-side-counts {
   font-size: var(--font-small);
   color: var(--muted);
+}
+/* 職稱・角色・單位左右版（v1.89.34）：左方塊沿用 .org-layout／.org-side-item；
+ * 單位清單類別篩選列與分組標題。 */
+.master-unit-filter {
+  padding: 0 22px 4px;
+}
+.master-group-head {
+  margin: 14px 22px 6px;
+  font-size: var(--font-body);
 }
 .org-detail {
   display: flex;

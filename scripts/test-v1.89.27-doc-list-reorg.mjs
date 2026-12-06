@@ -246,7 +246,7 @@ check("七篩選接線：子類連動、狀態三種、草稿套用、搜尋按�
   // 只看正式文件勾選保留在篩選列末
   assert(page.includes("只看正式文件"), "「只看正式文件」勾選應保留在篩選列末");
   // 修審排程格套顏色 class（不用 inline style）
-  assert(page.includes("reviewScheduleClass(item.lastRevisionDate)"), "修審排程格應套 reviewScheduleClass");
+  assert(page.includes("reviewScheduleClass(item.lastRevisionDate, item.announceDate)"), "修審排程格應套 reviewScheduleClass（無修訂日以制定日期 fallback，v1.89.34）");
   assert(!page.includes("reviewScheduleText(item.lastRevisionDate) || \"—\""), "修審排程格不應再是純文字＋— 的舊寫法");
 });
 

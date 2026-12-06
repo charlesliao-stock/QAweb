@@ -35,6 +35,8 @@ export interface GroupRow {
 export interface UnitRow {
   code: string;
   name: string;
+  /** 單位類別（自由文字；空＝未分類。2026-12-06：單位可收攏進類別，管理者於單位表單設定／編輯）。 */
+  category: string;
   /** 主要所屬品管組（示意圖：同一單位可加入多個品管組；groupId 為 groupIds[0]，
    * 其餘需跨組歸屬者仍以此欄位回推，見 useGroupsLoaders）。 */
   groupId: string;
@@ -99,6 +101,8 @@ export interface GroupForm {
 export interface UnitForm {
   code: string;
   name: string;
+  /** 單位類別（自由文字；空＝未分類）。 */
+  category: string;
   groupId: string;
   mergedFromUnitCodes: string[];
 }

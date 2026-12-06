@@ -1,0 +1,165 @@
+/**
+ * 操作選單＋文件主畫面邊界＋職稱・角色・單位左右版（v1.89.34，靜態接線，無需 emulator）：
+ * 1. 文件／指標操作選單四項改標籤：編輯基本資料／提出審閱／發起修訂／發起廢止（廢止 danger）。
+ * 2. 文件頁補 reviewGuard（比照指標頁）：審查中案件存在時審閱／修訂／廢止入口停用並顯示
+ *    「請先到「待我審核」追蹤」；編輯基本資料不經守衛、直接改。
+ * 3. 操作選單不透明：純白底＋深陰影（示意圖 #actionMenu）；文件清單面板右緣內收 34px，≤760px 歸 0。
+ * 4. 職稱・角色・單位改左右版：左邊三方塊、右邊對應清單（重用現行渲染／表單）。
+ * 5. 刪除不擋刪：職稱／單位刪除確認框寫明影響人數，刪後人員職稱／單位變空白；合併歷史來源防呆保留。
+ * 6. 單位類別：units 加 category 欄位（表單／載入／儲存／匯入／rules 註解皆含）。
+ * 7. 單位↔人員互連：單位成員頁含職編／人名／職稱三欄；人員清單單位欄可點進單位成員頁；
+ *    人員清單列同時顯示職稱與單位。
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { ROOT } from "./lib/paths.mjs";
+
+let pass = 0;
+function check(name, fn) {
+  fn();
+  pass++;
+  console.log(`ok - ${name}`);
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+const has = (text, sub, msg) => assert(text.includes(sub), msg ?? `缺少：${sub}`);
+const lacks = (text, sub, msg) => assert(!text.includes(sub), msg ?? `不應出現：${sub}`);
+
+const docs = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
+const inds = readFileSync(resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
+const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
+const css = readFileSync(resolve(ROOT, "src/styles/shared-components.css"), "utf8");
+const basics = readFileSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx"), "utf8");
+const orgActions = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsOrgActions.ts"), "utf8");
+const memberActions = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsMemberActions.ts"), "utf8");
+const types = readFileSync(resolve(ROOT, "src/features/groups/model/types.ts"), "utf8");
+const forms = readFileSync(resolve(ROOT, "src/features/groups/model/forms.ts"), "utf8");
+const loaders = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsLoaders.ts"), "utf8");
+const unitForm = readFileSync(resolve(ROOT, "src/features/groups/tabs/units/UnitFormTab.tsx"), "utf8");
+const orgImport = readFileSync(resolve(ROOT, "src/lib/orgImport.ts"), "utf8");
+const importers = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsImporters.ts"), "utf8");
+const panels = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsPanels.tsx"), "utf8");
+const people = readFileSync(resolve(ROOT, "src/features/groups/tabs/PeopleTab.tsx"), "utf8");
+const rules = readFileSync(resolve(ROOT, "firestore.rules"), "utf8");
+const rulesTest = readFileSync(resolve(ROOT, "tests/rules.test.mjs"), "utf8");
+
+/* ---------- 1. 操作選單四項標籤 ---------- */
+check("1. 文件選單四項標籤", () => {
+  for (const label of ["編輯基本資料", "提出審閱", "發起修訂", "發起廢止"]) {
+    has(docs, `label: "${label}"`, `文件選單缺少 ${label}`);
+  }
+  has(docs, `label: "發起廢止",\n                                danger: true,`, "廢止須為 danger");
+});
+check("1. 指標選單四項標籤", () => {
+  for (const label of ["編輯基本資料", "提出審閱", "發起修訂", "發起廢止"]) {
+    has(inds, `label: "${label}"`, `指標選單缺少 ${label}`);
+  }
+});
+
+/* ---------- 2. 文件頁 reviewGuard ---------- */
+check("2. 文件頁 reviewGuard 擋進行中案件", () => {
+  has(docs, "const reviewGuard = (item: GuidelineDoc, kind: ReviewCaseKind)", "文件頁缺少 reviewGuard");
+  has(docs, "此文件已有進行中的審查表案，請先到「待我審核」追蹤。", "進行中案件原因文案缺失");
+  has(docs, `disabled: reviewGuard(item, "審閱") !== ""`, "審閱未接 reviewGuard");
+  has(docs, `disabled: reviewGuard(item, "修訂") !== ""`, "修訂未接 reviewGuard");
+  has(docs, `disabled: reviewGuard(item, "廢止") !== ""`, "廢止未接 reviewGuard");
+  has(docs, 'title: reviewGuard(item, "廢止")', "廢止未顯示停用原因");
+  has(docs, "此文件已廢止。", "已廢止原因文案缺失");
+  // 編輯基本資料不經守衛：其 disabled 只看狀態，不含 reviewGuard
+  const editBlock = docs.slice(docs.indexOf('label: "編輯基本資料"'), docs.indexOf('label: "提出審閱"'));
+  lacks(editBlock, "reviewGuard", "編輯基本資料不應經 reviewGuard");
+});
+
+/* ---------- 3. 選單不透明＋文件清單邊界 ---------- */
+check("3. 操作選單純白底＋深陰影", () => {
+  const menuBlock = css.slice(css.indexOf(".row-action-menu {"), css.indexOf(".row-action-menu-item {"));
+  has(menuBlock, "background: #ffffff;", "選單須為純白底");
+  has(menuBlock, "opacity: 1;", "選單須明確不透明");
+  has(menuBlock, "box-shadow: 0 14px 36px rgba(10, 40, 66, 0.28);", "選單陰影須加深（示意圖值）");
+  has(menuBlock, "min-width: 172px;", "選單寬度須為 172px（示意圖值）");
+});
+check("3. 文件清單面板右緣內收 34px，手機歸 0", () => {
+  has(css, ".doc-list-panel {", "缺少 .doc-list-panel");
+  has(css, "margin-right: 34px;", "文件清單右緣須內收 34px");
+  has(css, "@media (max-width: 760px) {", "缺少手機版邊界歸 0");
+  has(docs, 'className="doc-list-panel"', "文件清單 ListPanel 未帶邊界 class");
+  lacks(inds, "doc-list-panel", "指標頁不應被文件邊界影響");
+});
+check("3. ListPanel 接受 className（共用元件最小擴充）", () => {
+  has(ui, "className?: string;", "ListPanel 缺少 className 參數");
+});
+
+/* ---------- 4. 左右版骨架 ---------- */
+check("4. 左右版：左三方塊＋右明細", () => {
+  has(basics, 'className="org-layout"', "須重用組織架構 .org-layout 左右版");
+  has(basics, "org-side-item", "左邊方塊須沿用 .org-side-item");
+  has(basics, 'useState<MasterCat>("titles")', "預設須為職稱");
+  for (const cat of ["titles", "roles", "units"]) {
+    has(basics, `"${cat}"`, `左邊方塊缺少 ${cat}`);
+  }
+  has(basics, "共 {masterCounts[cat]} 項", "方塊須顯示項數");
+  has(basics, "renderTitleTable", "職稱須重用現行層級分組表");
+  has(basics, "renderRoleTable", "角色須重用現行層級分組表");
+  has(basics, "openTitleCreate", "職稱新增入口須保留");
+  has(basics, "openUnitCreate", "單位新增入口須保留");
+  has(basics, "尚無職稱", "空狀態文案不應被重構誤刪");
+});
+
+/* ---------- 5. 刪除不擋刪＋同步清空 ---------- */
+check("5. 職稱／單位刪除不擋刪、確認寫影響、刪後變空白", () => {
+  lacks(orgActions, "尚有人員使用，無法刪除", "職稱刪除不應再擋刪");
+  lacks(orgActions, "尚有人員歸屬，無法刪除", "單位刪除不應再擋刪");
+  has(orgActions, "將有 ${affected.length} 位人員的職稱變成空白", "職稱刪除確認須寫影響人數");
+  has(orgActions, "將有 ${affected.length} 位人員的單位變成空白", "單位刪除確認須寫影響人數");
+  has(orgActions, "title: \"\",", "職稱刪除須清空人員 title");
+  has(orgActions, "titleId: \"\",", "職稱刪除須清空人員 titleId");
+  has(orgActions, "unitCode: \"\",", "單位刪除須清空人員 unitCode");
+  has(orgActions, "合併歷史來源，請先調整沿革設定，不能刪除", "合併歷史來源防呆須保留");
+});
+check("5. 角色刪除維持不擋刪＋逐人移除", () => {
+  has(memberActions, "removeRoleFromUser", "角色刪除須逐人移除角色");
+});
+
+/* ---------- 6. 單位類別 ---------- */
+check("6. 單位類別欄位貫穿型別／表單／載入／儲存", () => {
+  assert((types.match(/category: string;/g) ?? []).length >= 2, "UnitRow 與 UnitForm 皆須有 category");
+  has(forms, 'category: ""', "emptyUnitForm 須含 category");
+  has(loaders, 'category: typeof data.category === "string" ? data.category : ""', "載入須映射 category（舊文件補空）");
+  has(orgActions, "category: unitForm.category.trim(),", "儲存須寫入 category");
+  has(unitForm, "unitForm.category", "單位表單須有類別欄位");
+  has(unitForm, "unit-category-list", "類別欄須附既有類別 datalist");
+});
+check("6. 單位清單按類別分組／篩選", () => {
+  has(basics, "unitCatFilter", "須有類別篩選狀態");
+  has(basics, "類別篩選", "須有類別篩選下拉");
+  has(basics, "unitGroups", "須按類別分組");
+  has(basics, "master-group-head", "須有分組標題");
+  has(basics, "<th>類別</th>", "單位表須有類別欄");
+  has(basics, "未分類", "無類別須歸未分類組");
+});
+check("6. 單位匯入可選類別欄（舊版三欄檔仍可匯入）", () => {
+  has(orgImport, '類別: "category"', "匯入標題對應須含類別");
+  has(orgImport, 'category: get("category")', "解析須帶 category");
+  has(orgImport, 'UNIT_TEMPLATE_HEADERS = ["單位代號", "單位名稱", "所屬群組", "類別"]', "範本標題須含類別");
+  has(importers, "patch.category = v.category", "匯入更新須寫 category");
+  has(importers, "category: v.category ?? \"\",", "匯入新增須寫 category");
+});
+check("6. rules 載明單位類別欄位", () => {
+  has(rules, "category（單位類別", "firestore.rules units 段須載明 category");
+  has(rulesTest, "units 類別欄位", "rules 回歸測試須有 units 類別案");
+});
+
+/* ---------- 7. 單位↔人員互連 ---------- */
+check("7. 單位成員頁含職編／人名／職稱三欄", () => {
+  has(panels, 'columns={[{ key: "title", label: "職稱" }]}', "單位成員頁須有獨立職稱欄");
+});
+check("7. 人員清單單位欄可點進單位成員頁、列含職稱與單位", () => {
+  has(people, "<th>職稱</th>", "人員清單須有職稱欄");
+  has(people, "<th>單位</th>", "人員清單須有單位欄");
+  has(people, "kind: \"unit\",", "人員清單單位欄須連進單位成員頁");
+  has(people, "id: row.unitCode", "跳轉須帶單位代碼");
+});
+
+console.log(`\n${pass} 項斷言通過`);

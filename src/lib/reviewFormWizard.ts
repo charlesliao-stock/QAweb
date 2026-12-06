@@ -1,0 +1,580 @@
+/**
+ * 審核表逐關進行 wizard（v1.89.34，示意圖 shen-he-biao-shi-yi-tu）：
+ * 純函式層，不碰 DB／rules／設定模型。
+ *
+ * 六關固定順序：申請單位填寫 → 確認事項 → 民眾簽名 → 專業審查 → 行政審查 → 公告。
+ * 進度一律在前端依案內快照（approvalSteps＋申請欄位＋確認事項狀態＋民眾簽名）計算；
+ * 不適用的關卡／欄位排除在分母之外（`pct: null`），已在審查中的舊案件不受影響
+ * （舊案無新欄位時以預設空值計，決定流程不變）。
+ *
+ * 內容跟著類別走：每類別自己的大綱／編排／確認項目；共通項目為字型、參考資料、
+ * 內容、圖／照片／影片／音樂來源（衛教教材的內容多民眾效度）；專業／行政分段
+ * 取自案內 approvalSteps 快照，不寫死 Word 流程（二位專家＋護理標準組審查人員）。
+ * 欄位顯示以子類設定勾選為準：讀案內 reviewFormFields 快照（建案時以
+ * documents.ts resolveReviewFormFields 解析並寫入，設定變更不影響已建案件），
+ * 由 `resolveWizardCheckItems(template, reviewCase.reviewFormFields)` 轉接；
+ * 快照為空／舊案時全部顯示。欄位設定模型唯一來源是 documents.ts，本檔不另訂。
+ */
+import type { DocumentApprovalStep, ReviewFormFieldSettings } from "./documents";
+import type { ReviewCase } from "./reviewCases";
+
+/** 六關 id（示意圖順序）。 */
+export type WizardStepId =
+  | "apply"
+  | "confirm"
+  | "public"
+  | "professional"
+  | "admin"
+  | "publish";
+
+export const WIZARD_STEP_LABELS: { id: WizardStepId; label: string }[] = [
+  { id: "apply", label: "申請單位填寫" },
+  { id: "confirm", label: "確認事項" },
+  { id: "public", label: "民眾簽名" },
+  { id: "professional", label: "專業審查" },
+  { id: "admin", label: "行政審查" },
+  { id: "publish", label: "公告" },
+];
+
+/** 確認項目群組（與 documents.ts REVIEW_CONFIRM_ITEMS 對應）。 */
+export type ReviewFormCheckGroup =
+  | "大綱"
+  | "編排"
+  | "日期"
+  | "字型"
+  | "參考資料"
+  | "內容"
+  | "衛教表面效度"
+  | "圖／照片／影片／音樂來源";
+
+export interface ReviewFormCheckItem {
+  id: string;
+  group: ReviewFormCheckGroup;
+  /** specific＝類別專屬（大綱／編排／日期），common＝共通項目。 */
+  kind: "specific" | "common";
+  text: string;
+  /**
+   * 僅適用於列出的子類（例：專科大綱只適用子類「專科」）。
+   * 未列時一律適用；子類為空或無法對應時亦視為適用（不擅自排除，改由人工標不適用）。
+   */
+  appliesToSubCategories?: string[];
+}
+
+export interface ReviewFormTemplate {
+  category: string;
+  items: ReviewFormCheckItem[];
+  /** 僅衛教教材有民眾簽名關。 */
+  publicSignature: boolean;
+  /** 公告方式（依送審項目）。 */
+  publishChannel: string;
+  publishNote?: string;
+}
+
+const FONT_ITEM: ReviewFormCheckItem = {
+  id: "font",
+  group: "字型",
+  kind: "common",
+  text: "字型正確：中文字型一律為「標楷體」，英文及數字字型一律為「Times New Roman」。",
+};
+const REFERENCES_ITEM: ReviewFormCheckItem = {
+  id: "references",
+  group: "參考資料",
+  kind: "common",
+  text: "參考資料書寫正確：若為文獻須依 APA 第七版格式書寫（中文不須英譯，不須 doi）。",
+};
+const CONTENT_ITEM: ReviewFormCheckItem = {
+  id: "content",
+  group: "內容",
+  kind: "common",
+  text: "內容正確、簡潔、流暢。",
+};
+const FORMAT_SIZE_ITEM: ReviewFormCheckItem = {
+  id: "format-size",
+  group: "編排",
+  kind: "specific",
+  text: "字型大小：標題 18 號、文件名稱 16 號、內文 14 號。表格內文 12 號，可緊縮文字。",
+};
+const FORMAT_MARGIN_ITEM: ReviewFormCheckItem = {
+  id: "format-margin",
+  group: "編排",
+  kind: "specific",
+  text: "版面邊界：依 ISO 標準文件範本規範。",
+};
+const DATE_STD_ITEM: ReviewFormCheckItem = {
+  id: "date-rule",
+  group: "日期",
+  kind: "specific",
+  text: "修訂時，修訂與審閱日期相同；審閱時，審閱日期更新。",
+};
+const MEDIA_COPYRIGHT_ITEM: ReviewFormCheckItem = {
+  id: "media-copyright",
+  group: "圖／照片／影片／音樂來源",
+  kind: "common",
+  text: "有繪圖／拍照者，須附著作權轉讓同意書。",
+};
+const MEDIA_PORTRAIT_ITEM: ReviewFormCheckItem = {
+  id: "media-portrait",
+  group: "圖／照片／影片／音樂來源",
+  kind: "common",
+  text: "拍照內有拍攝模特，須附肖像授權同意書（照片、影片中可直接或間接識別特定人物時）。",
+};
+
+const KM_CHANNEL = "護理標準組公告知識管理系統（KM）";
+
+/**
+ * 各類別審核表模板（示意圖 CATS 大綱／編排／確認事項）。
+ * 注意：示意圖另有「作業標準」一類，程式 DOCUMENT_CATEGORIES 目前無此類別
+ * （repo 內亦無「作業標準」字串），此處仍備妥模板——資料若出現該類別即自動套用，
+ * 不另行新增類別（類別增減由推版前確認事項決定）。
+ */
+export const REVIEW_FORM_TEMPLATES: Record<string, ReviewFormTemplate> = {
+  照護標準: {
+    category: "照護標準",
+    items: [
+      {
+        id: "outline-specialty",
+        group: "大綱",
+        kind: "specific",
+        text: "專科照護標準：定義、病因、臨床表徵／併發症、診斷／檢查、治療、整體性護理目標、護理評估、護理照護原則（護理健康問題、護理原則）、參考資料。",
+        appliesToSubCategories: ["專科"],
+      },
+      {
+        id: "outline-tubing",
+        group: "大綱",
+        kind: "specific",
+        text: "管路照護標準：目的、設備與用物、程序、護理照護原則、圖片說明、參考資料。",
+        appliesToSubCategories: ["管路"],
+      },
+      FORMAT_SIZE_ITEM,
+      FORMAT_MARGIN_ITEM,
+      DATE_STD_ITEM,
+      FONT_ITEM,
+      REFERENCES_ITEM,
+      CONTENT_ITEM,
+    ],
+    publicSignature: false,
+    publishChannel: KM_CHANNEL,
+  },
+  護理技術: {
+    category: "護理技術",
+    items: [
+      {
+        id: "outline-technical",
+        group: "大綱",
+        kind: "specific",
+        text: "技術標準：目的、設備與用物、程序、圖片說明、參考資料。",
+      },
+      {
+        id: "outline-instrument",
+        group: "大綱",
+        kind: "specific",
+        text: "儀器類：目的、設備與用物、操作程序、操作注意事項、日常清潔維護、參考資料。",
+      },
+      FORMAT_SIZE_ITEM,
+      FORMAT_MARGIN_ITEM,
+      DATE_STD_ITEM,
+      MEDIA_COPYRIGHT_ITEM,
+      MEDIA_PORTRAIT_ITEM,
+      FONT_ITEM,
+      REFERENCES_ITEM,
+      CONTENT_ITEM,
+    ],
+    publicSignature: false,
+    publishChannel: KM_CHANNEL,
+  },
+  作業指導書: {
+    category: "作業指導書",
+    items: [
+      {
+        id: "outline-guide",
+        group: "大綱",
+        kind: "specific",
+        text: "作業指導書：參考文件管制中心作業規範。",
+      },
+      {
+        id: "outline-procedure",
+        group: "大綱",
+        kind: "specific",
+        text: "共同類、程序書降階：目的、適用範圍、名詞定義、流程圖、內容、圖片、參考資料。",
+      },
+      FORMAT_SIZE_ITEM,
+      FORMAT_MARGIN_ITEM,
+      DATE_STD_ITEM,
+      FONT_ITEM,
+      REFERENCES_ITEM,
+      CONTENT_ITEM,
+    ],
+    publicSignature: false,
+    publishChannel: "公告 KM，並登錄文件管制中心",
+    publishNote: "與照護標準不同：多一道文件管制中心登錄。",
+  },
+  作業標準: {
+    category: "作業標準",
+    items: [
+      {
+        id: "outline-qc",
+        group: "大綱",
+        kind: "specific",
+        text: "品管類：目的、適用範圍、作業內容、附件、參考資料。",
+      },
+      FORMAT_SIZE_ITEM,
+      FORMAT_MARGIN_ITEM,
+      DATE_STD_ITEM,
+      FONT_ITEM,
+      REFERENCES_ITEM,
+      CONTENT_ITEM,
+    ],
+    publicSignature: false,
+    publishChannel: KM_CHANNEL,
+  },
+  護理指標: {
+    category: "護理指標",
+    items: [
+      {
+        id: "outline-tensteps",
+        group: "大綱",
+        kind: "specific",
+        text: "護理指標：Ten steps（負責單位、照護範圍、照護面、標準依據、閾值、資料收集、評值、採取行動、評估活動之有效性、溝通）及審核表（含指標項目、審核結果及細項指標審核指引）。",
+      },
+      {
+        id: "format-indicator-size",
+        group: "編排",
+        kind: "specific",
+        text: "字型大小：標題 16 號、內文 12 號。Ten steps 內文段落間距採固定行高 20 點；審核指引至少 11 號，可緊縮文字。",
+      },
+      {
+        id: "format-indicator-margin",
+        group: "編排",
+        kind: "specific",
+        text: "版面邊界：Ten steps 為上下 1.5cm、左右 2cm；審核表不拘、可採直式或橫式。",
+      },
+      {
+        id: "date-indicator-row",
+        group: "日期",
+        kind: "specific",
+        text: "制定／審閱／修訂日期標示成同一列，保留最新的日期：西元年（4 位數）／月（2 位數）。",
+      },
+      {
+        id: "date-indicator-revise",
+        group: "日期",
+        kind: "specific",
+        text: "修訂時，修訂與審閱日期相同，標為：制定：2020/08；修訂、審閱：2022/12。",
+      },
+      {
+        id: "date-indicator-review",
+        group: "日期",
+        kind: "specific",
+        text: "審閱時，修訂與審閱分別標為：制定：2020/08；修訂：2021/12；審閱：2022/10。",
+      },
+      FONT_ITEM,
+      REFERENCES_ITEM,
+      CONTENT_ITEM,
+    ],
+    publicSignature: false,
+    publishChannel: "公告 KM，並登錄品管審查排程",
+    publishNote: "與照護標準不同：公告後排入定期審查排程。",
+  },
+  衛教教材: {
+    category: "衛教教材",
+    items: [
+      {
+        id: "outline-edu",
+        group: "大綱",
+        kind: "specific",
+        text: "衛教教材：參見「健康識能友善教材審查指引」。",
+      },
+      {
+        id: "format-edu",
+        group: "編排",
+        kind: "specific",
+        text: "衛教教材：健康識能友善教材審核指引－版面編排與設計。",
+      },
+      {
+        id: "font",
+        group: "字型",
+        kind: "common",
+        text: "字型與字級依健康識能友善教材審核指引規定，內容易讀、段落分明。",
+      },
+      {
+        id: "public-validity",
+        group: "衛教表面效度",
+        kind: "common",
+        text: "民眾閱讀後對教材內容、字義能了解，並於下方民眾簽名欄簽名。",
+      },
+      {
+        id: "media-source",
+        group: "圖／照片／影片／音樂來源",
+        kind: "common",
+        text: "圖／照片／影片／音樂來源已註明。",
+      },
+      MEDIA_COPYRIGHT_ITEM,
+      MEDIA_PORTRAIT_ITEM,
+      {
+        id: "references",
+        group: "參考資料",
+        kind: "common",
+        text: "參考資料書寫正確：若為文獻須依 APA 第七版格式書寫（中文不須英譯，不須 doi）。",
+      },
+      {
+        id: "content",
+        group: "內容",
+        kind: "common",
+        text: "內容正確、簡潔、流暢，用語適合民眾閱讀。",
+      },
+    ],
+    publicSignature: true,
+    publishChannel: "公告 KM，並上架民眾衛教專區",
+    publishNote: "與照護標準不同：另上架供民眾取閱。",
+  },
+};
+
+/** 通用模板（未知類別 fallback：共通項目＋通用大綱，不寫死任一類別內容）。 */
+export const GENERIC_REVIEW_FORM_TEMPLATE: ReviewFormTemplate = {
+  category: "",
+  items: [
+    {
+      id: "outline-generic",
+      group: "大綱",
+      kind: "specific",
+      text: "大綱正確（依該類別規範）。",
+    },
+    FORMAT_SIZE_ITEM,
+    FORMAT_MARGIN_ITEM,
+    DATE_STD_ITEM,
+    FONT_ITEM,
+    REFERENCES_ITEM,
+    CONTENT_ITEM,
+  ],
+  publicSignature: false,
+  publishChannel: KM_CHANNEL,
+};
+
+/** 依類別取模板；未知類別用通用模板（不擋流程、不寫死）。 */
+export function resolveReviewFormTemplate(category: string): ReviewFormTemplate {
+  return REVIEW_FORM_TEMPLATES[category.trim()] ?? GENERIC_REVIEW_FORM_TEMPLATE;
+}
+
+/**
+ * 案內快照轉接為 wizard 確認項目（唯一欄位設定模型見 documents.ts）：
+ * - 設定為 null／undefined（舊案無快照）→ 全部項目顯示。
+ * - confirmItems 以群組為 key（與 REVIEW_CONFIRM_ITEMS 同名）；群組值為 false 即濾掉該群組
+ *   全部項目，未列／未知 key 不影響顯示（與 documents.visibleConfirmItems 同一規則）。
+ * - 快照建案時已套用「衛教表面效度只限衛教教材」強制規則，此處不再重算。
+ */
+export function resolveWizardCheckItems(
+  template: ReviewFormTemplate,
+  settings?: ReviewFormFieldSettings | null,
+): ReviewFormCheckItem[] {
+  if (!settings) return [...template.items];
+  return template.items.filter((item) => settings.confirmItems?.[item.group] !== false);
+}
+
+/** 審核表確認事項逐項狀態（存於 ReviewCase.formChecklist）。 */
+export interface ReviewFormChecklistState {
+  id: string;
+  checked: boolean;
+  notApplicable: boolean;
+}
+
+/** 民眾簽名狀態（存於 ReviewCase.publicSignature；僅衛教教材適用）。 */
+export interface PublicSignatureState {
+  readerName: string;
+  readDate: string;
+  contentUnderstood: boolean;
+  wordingUnderstood: boolean;
+  signerName: string;
+  method: "打字" | "手寫";
+  signedAt: string;
+}
+
+/** 簽核方式：指定人員登入後確認；無法指定者（舊案專家關無指派）以簽名／打字簽核。 */
+export function reviewAuthMode(step: DocumentApprovalStep): "login" | "sign" {
+  return step.role === "專家" && !step.assigneeId ? "sign" : "login";
+}
+
+export interface WizardStepProgress {
+  id: WizardStepId;
+  label: string;
+  /** null＝本案不適用，不列入總進度分母。 */
+  pct: number | null;
+  done: number;
+  total: number;
+  detail: string;
+}
+
+export interface WizardProgress {
+  steps: WizardStepProgress[];
+  /** 總進度：適用關（排除 null 與公告關）平均，四捨五入；無適用關為 0。 */
+  overall: number;
+  /** 全部適用關皆 100%（公告條件達成，待核准生效）。 */
+  publishable: boolean;
+  /** 案件已核准生效（視為已公告）。 */
+  published: boolean;
+}
+
+function isFilled(value: string): boolean {
+  return value.trim() !== "";
+}
+
+/** 某確認項目是否預設不適用（子類對不上的大綱變體；子類為空或無法對應時視為適用）。 */
+export function isCheckItemDefaultNotApplicable(
+  item: ReviewFormCheckItem,
+  subCategory: string,
+): boolean {
+  if (!item.appliesToSubCategories) return false;
+  const sub = subCategory.trim();
+  if (!sub) return false;
+  return !item.appliesToSubCategories.includes(sub);
+}
+
+function applyStepProgress(reviewCase: ReviewCase): WizardStepProgress {
+  // 必填：編號、主題、影響範圍；理由依 kind（修訂→修訂內容、廢止→廢止理由；
+  // 審閱說明可空，不計分母）。
+  const required: { label: string; value: string }[] = [
+    { label: "編號", value: reviewCase.targetCode },
+    { label: "主題", value: reviewCase.targetName },
+    { label: "影響範圍", value: reviewCase.impactScope },
+  ];
+  if (reviewCase.kind === "修訂") {
+    required.push({ label: "修訂內容與理由", value: reviewCase.revisionContent });
+  } else if (reviewCase.kind === "廢止") {
+    required.push({ label: "廢止理由", value: reviewCase.abolishReason });
+  }
+  const done = required.filter((field) => isFilled(field.value)).length;
+  const pct = Math.round((done / required.length) * 100);
+  return {
+    id: "apply",
+    label: "申請單位填寫",
+    pct,
+    done,
+    total: required.length,
+    detail: `${done} / ${required.length} 項必填已填`,
+  };
+}
+
+function confirmStepProgress(
+  fields: ReviewFormCheckItem[],
+  checklist: ReviewFormChecklistState[],
+  subCategory: string,
+): WizardStepProgress {
+  const stateById = new Map(checklist.map((row) => [row.id, row]));
+  let total = 0;
+  let done = 0;
+  let naCount = 0;
+  for (const item of fields) {
+    const state = stateById.get(item.id);
+    const notApplicable =
+      state?.notApplicable ?? isCheckItemDefaultNotApplicable(item, subCategory);
+    if (notApplicable) {
+      naCount++;
+      continue;
+    }
+    total++;
+    if (state?.checked) done++;
+  }
+  const pct = total === 0 ? 100 : Math.round((done / total) * 100);
+  return {
+    id: "confirm",
+    label: "確認事項",
+    pct,
+    done,
+    total,
+    detail:
+      `${done} / ${total} 項已勾選` + (naCount > 0 ? `（${naCount} 項不適用不計入）` : ""),
+  };
+}
+
+function publicStepProgress(
+  template: ReviewFormTemplate,
+  signature: PublicSignatureState | null | undefined,
+): WizardStepProgress {
+  if (!template.publicSignature) {
+    return {
+      id: "public",
+      label: "民眾簽名",
+      pct: null,
+      done: 0,
+      total: 0,
+      detail: "不適用・不計入進度",
+    };
+  }
+  // 3 項：內容能了解、字義能了解、簽名（打字或手寫擇一）。
+  const parts = [
+    signature?.contentUnderstood === true,
+    signature?.wordingUnderstood === true,
+    isFilled(signature?.signerName ?? "") && isFilled(signature?.signedAt ?? ""),
+  ];
+  const done = parts.filter(Boolean).length;
+  return {
+    id: "public",
+    label: "民眾簽名",
+    pct: Math.round((done / parts.length) * 100),
+    done,
+    total: parts.length,
+    detail: `${done} / ${parts.length} 項完成`,
+  };
+}
+
+function phaseStepProgress(
+  id: WizardStepId,
+  label: string,
+  steps: DocumentApprovalStep[],
+  phase: "專業審查" | "行政審查",
+): WizardStepProgress {
+  const rows = steps.filter((step) => step.phase === phase);
+  if (rows.length === 0) {
+    return { id, label, pct: null, done: 0, total: 0, detail: "不適用・不計入進度" };
+  }
+  const done = rows.filter((step) => step.decision === "核准").length;
+  return {
+    id,
+    label,
+    pct: Math.round((done / rows.length) * 100),
+    done,
+    total: rows.length,
+    detail: `${done} / ${rows.length} 關已通過`,
+  };
+}
+
+/**
+ * 六關進度（純函式）：`fields` 為 `resolveWizardCheckItems` 轉接後的顯示欄位；
+ * `checklist`／`publicSignature` 取自案內快照（舊案無欄位時傳空值即可）。
+ * 公告關不計入總進度分母（pct 為 null，狀態另以 publishable／published 呈現）。
+ */
+export function computeWizardProgress(args: {
+  reviewCase: ReviewCase;
+  template: ReviewFormTemplate;
+  fields: ReviewFormCheckItem[];
+  checklist: ReviewFormChecklistState[];
+  publicSignature?: PublicSignatureState | null;
+  subCategory: string;
+}): WizardProgress {
+  const { reviewCase, template, fields, checklist, publicSignature, subCategory } = args;
+  const apply = applyStepProgress(reviewCase);
+  const confirm = confirmStepProgress(fields, checklist, subCategory);
+  const pub = publicStepProgress(template, publicSignature);
+  const professional = phaseStepProgress(
+    "professional",
+    "專業審查",
+    reviewCase.approvalSteps,
+    "專業審查",
+  );
+  const admin = phaseStepProgress("admin", "行政審查", reviewCase.approvalSteps, "行政審查");
+  const publish: WizardStepProgress = {
+    id: "publish",
+    label: "公告",
+    pct: null,
+    done: 0,
+    total: 0,
+    detail: "全部適用關完成後公告",
+  };
+  const steps = [apply, confirm, pub, professional, admin, publish];
+  const applicable = steps.filter((step) => step.id !== "publish" && step.pct !== null);
+  const overall =
+    applicable.length === 0
+      ? 0
+      : Math.round(applicable.reduce((sum, step) => sum + (step.pct ?? 0), 0) / applicable.length);
+  const publishable =
+    applicable.length > 0 && applicable.every((step) => step.pct === 100);
+  return { steps, overall, publishable, published: reviewCase.status === "核准生效" };
+}

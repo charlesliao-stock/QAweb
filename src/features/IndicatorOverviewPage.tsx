@@ -15,7 +15,7 @@
  * 年份僅為排程／審查／結果的年度上下文，不隱藏指標列（見 lib/indicatorOverview）。
  */
 import { useEffect, useMemo, useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Settings } from "lucide-react";
 import {
   EmptyState,
   FilterPanel,
@@ -45,6 +45,7 @@ import {
 import {
   loadApprovalSettings,
   resolveApprovalTemplateSteps,
+  resolveReviewFormFields,
   reviewScheduleClass,
   reviewScheduleText,
   type DocumentApprovalSettings,
@@ -79,6 +80,7 @@ import {
   type OverviewRow,
 } from "../lib/indicatorOverview";
 import { usePermissions } from "../lib/usePermissions";
+import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
 
 const ACTIONS: OverviewAction[] = [
   "manage",
@@ -162,6 +164,8 @@ export function IndicatorOverviewPage({
   const [reviewFormImpact, setReviewFormImpact] = useState("");
   const [reviewFormAlternative, setReviewFormAlternative] = useState("");
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
+  // v1.89.34：設定 Modal（指標 3 子類的審核流程與審核表欄位設定）。
+  const [indSettingsOpen, setIndSettingsOpen] = useState(false);
 
   // 年別跟隨系統管理「統計週期」設定（與排程頁、結果分析頁讀同一份
   // systemParams/config；讀不到就用預設「年度」）。
@@ -450,10 +454,11 @@ export function IndicatorOverviewPage({
   };
 
   // 修審排程：沿用文件 reviewScheduleText 同一公式＋同一五段顏色 class。
+  // v1.89.34：修訂日期缺失時以制定日期為準，與逾期統計（修訂日期無則制定日期＋36 個月）同一口徑。
   const renderSchedule = (row: OverviewRow) => {
-    const text = reviewScheduleText(row.lastRevisionDate);
+    const text = reviewScheduleText(row.lastRevisionDate, row.createdDate);
     if (!text) return "—";
-    const cls = reviewScheduleClass(row.lastRevisionDate);
+    const cls = reviewScheduleClass(row.lastRevisionDate, row.createdDate);
     return <span className={cls}>{text}</span>;
   };
 
@@ -500,6 +505,12 @@ export function IndicatorOverviewPage({
       "護理指標",
       row.subCategory,
     );
+    // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
+    const fieldsForIndicator = resolveReviewFormFields(
+      settings?.reviewFormFields ?? {},
+      "護理指標",
+      row.subCategory,
+    );
     const result = buildReviewCaseForIndicator(
       {
         id: row.id,
@@ -528,6 +539,7 @@ export function IndicatorOverviewPage({
       },
       { id: actorId, name: actorName },
       approvalCases,
+      { reviewFormFields: fieldsForIndicator },
     );
     if (!result.ok || !result.reviewCase) {
       setError(result.reason);
@@ -617,7 +629,7 @@ export function IndicatorOverviewPage({
     ? rows.find((r) => r.id === notesEditId) ?? null
     : null;
 
-  // 操作選單：審核流程四項（編輯／審閱／修訂／廢止）＋「更多功能」分組
+  // 操作選單：審核流程四項（編輯基本資料／提出審閱／發起修訂／發起廢止）＋「更多功能」分組
   // （現況五項功能入口；「管理」深連現有編輯頁）。
   const renderActions = (row: OverviewRow) => {
     const reviewDisabledReason = (kind: ReviewCaseKind) =>
@@ -626,25 +638,25 @@ export function IndicatorOverviewPage({
       <RowActionMenu
         items={[
           {
-            label: "編輯",
+            label: "編輯基本資料",
             disabled: !canManage,
             title: canManage ? "" : "無此頁面權限，請聯絡系統管理員",
             onSelect: () => onOpenAction("manage", row, year),
           },
           {
-            label: "審閱",
+            label: "提出審閱",
             disabled: reviewDisabledReason("審閱") !== "",
             title: reviewDisabledReason("審閱"),
             onSelect: () => openReviewForm(row, "審閱"),
           },
           {
-            label: "修訂",
+            label: "發起修訂",
             disabled: reviewDisabledReason("修訂") !== "",
             title: reviewDisabledReason("修訂"),
             onSelect: () => openReviewForm(row, "修訂"),
           },
           {
-            label: "廢止",
+            label: "發起廢止",
             disabled: reviewDisabledReason("廢止") !== "",
             title: reviewDisabledReason("廢止"),
             onSelect: () => openReviewForm(row, "廢止"),
@@ -689,6 +701,19 @@ export function IndicatorOverviewPage({
   return (
     <div>
       <PageHeading page="overview" />
+      {/* v1.89.34：指標設定入口（管理員）：指標 3 子類的審核流程與審核表欄位設定。 */}
+      {isAdmin && (
+        <div className="capa-action-bar" style={{ justifyContent: "flex-end", marginTop: 0 }}>
+          <button
+            type="button"
+            className="button button-outline"
+            onClick={() => setIndSettingsOpen(true)}
+          >
+            <Settings size={16} />
+            設定
+          </button>
+        </div>
+      )}
       {error && (
         <p className="settings-note" role="alert">
           {error}
@@ -1087,6 +1112,27 @@ export function IndicatorOverviewPage({
               {reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}
             </button>
           </div>
+        </Modal>
+      )}
+
+      {/* v1.89.34：設定視窗（管理員）：指標 3 子類的審核流程與審核表欄位設定。 */}
+      {indSettingsOpen && isAdmin && (
+        <Modal
+          title="設定"
+          note="各子類的審查流程與審核表欄位只在這裡設定：點子類方塊設定該子類的流程與欄位；改設定只影響新案，已送審案件照原流程與原欄位走完。"
+          onClose={() => setIndSettingsOpen(false)}
+          wide
+        >
+          <SubCategoryFlowSettings
+            scope="指標"
+            settings={settings}
+            actor={{ id: actorId, name: actorName }}
+            onSaved={(next) => {
+              setSettings(next);
+              onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
+            }}
+            onError={setError}
+          />
         </Modal>
       )}
     </div>

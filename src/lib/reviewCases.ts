@@ -5,6 +5,8 @@
  * 執行幹事→召集人→副主任），以 DEFAULT_APPROVAL_TEMPLATE_STEPS 為準；
  * 舊鏈（專家×2→督導→審查員→組長→召集人→副主任）已取消，新案不再建出，
  * 已在跑的舊案仍以案內既有關卡走完（canDecideStep 保留專家相容分支）。
+ * v1.89.34：建案時快照流程 key 與審核表欄位設定（flowKey／reviewFormFields，
+ * 見 documents.ts resolveReviewFormFields；子類設定變更不影響已建案件）。
  *
  * 狀態：待指派（組長收案前）→ 審核中（組長指派審查員後）→ 核准生效／退回。
  * 核准生效後對目標主檔的套用（審閱→更新 lastReviewDate；修訂→升版列正式；
@@ -26,12 +28,16 @@ import { logAudit } from "./audit";
 import {
   buildApprovalSteps,
   canDecideStep,
+  defaultReviewFormFields,
+  normalizeReviewFormFields,
   startRevision,
+  templateKeyFor,
   type ApprovalActor,
   type DocumentApprovalStep,
   type DocumentApprovalTemplateStep,
   type DocumentHistoryEntry,
   type GuidelineDoc,
+  type ReviewFormFieldSettings,
 } from "./documents";
 import {
   assignReviewerToMember,
@@ -51,6 +57,30 @@ export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = ["待指派", "審核中
 
 /** 對象：文件或指標的 id＋編號＋名稱（指標案資料模型已留，UI 先只開文件案）。 */
 export type ReviewCaseTargetKind = "文件" | "指標";
+
+/**
+ * 審核表確認事項逐項狀態（wizard 第 2 關，見 reviewFormWizard.ts）：
+ * 舊案無此欄位時視為空（全部未勾選、由模板預設不適用判斷），決定流程不受影響。
+ */
+export interface ReviewFormChecklistItemState {
+  id: string;
+  checked: boolean;
+  notApplicable: boolean;
+}
+
+/**
+ * 民眾簽名（wizard 第 3 關，僅衛教教材適用）：
+ * signedAt 一律為送出當日（updateReviewFormState 寫入時以當日覆寫，不可手改為過去日期）。
+ */
+export interface ReviewCasePublicSignature {
+  readerName: string;
+  readDate: string;
+  contentUnderstood: boolean;
+  wordingUnderstood: boolean;
+  signerName: string;
+  method: "打字" | "手寫";
+  signedAt: string;
+}
 
 export interface ReviewCase {
   id: string;
@@ -90,6 +120,14 @@ export interface ReviewCase {
   revisionDiff: string[];
   /** 七階進度（沿用現有模板七關，不改順序）。 */
   approvalSteps: DocumentApprovalStep[];
+  /** 建案時快照的流程 key（例如「照護標準」或「護理指標／結果類」，供追溯；舊案為空）。 */
+  flowKey: string;
+  /**
+   * 建案時快照的審核表欄位設定（resolveReviewFormFields 的當下解析值）：
+   * 設定變更不影響已在審查中的案件（新案才套用新設定）；舊案無快照時
+   * normalize 補全部顯示。
+   */
+  reviewFormFields: ReviewFormFieldSettings;
   /** 組長指派的審查員（Q10 A，一位；指派完成才進審核中）。 */
   assignedReviewerId: string;
   assignedReviewerName: string;
@@ -99,6 +137,10 @@ export interface ReviewCase {
   docStatusBefore: string;
   lastReturnReason: string;
   returnCount: number;
+  /** 審核表確認事項逐項狀態（wizard 第 2 關；舊案無欄位時為空陣列）。 */
+  formChecklist: ReviewFormChecklistItemState[];
+  /** 民眾簽名（wizard 第 3 關，僅衛教教材適用；舊案／非衛教教材為 null）。 */
+  publicSignature: ReviewCasePublicSignature | null;
   history: DocumentHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -147,6 +189,9 @@ export function buildReviewCase(args: {
   revisionDiff: string[];
   docStatusBefore: string;
   templateSteps: DocumentApprovalTemplateStep[];
+  /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
+  reviewFormFields?: ReviewFormFieldSettings;
+  flowKey?: string;
   actor: { id: string; name: string };
 }): ReviewCase {
   const now = new Date().toISOString();
@@ -176,6 +221,8 @@ export function buildReviewCase(args: {
     revisionOfVersion: args.revisionOfVersion,
     revisionDiff: [...args.revisionDiff],
     approvalSteps: buildApprovalSteps(args.templateSteps),
+    flowKey: args.flowKey ?? "",
+    reviewFormFields: args.reviewFormFields ? normalizeReviewFormFields(args.reviewFormFields) : defaultReviewFormFields(),
     assignedReviewerId: "",
     assignedReviewerName: "",
     assignedBy: "",
@@ -183,6 +230,8 @@ export function buildReviewCase(args: {
     docStatusBefore: args.docStatusBefore,
     lastReturnReason: "",
     returnCount: 0,
+    formChecklist: [],
+    publicSignature: null,
     history: [
       historyEntry(
         args.actor,
@@ -218,6 +267,7 @@ export function buildReviewCaseForDoc(
   scope: { leaderIds: string[]; leaderNames: string[]; convenerIds: string[] },
   actor: { id: string; name: string },
   openCases: ReviewCase[] = [],
+  options?: { reviewFormFields?: ReviewFormFieldSettings },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; doc?: GuidelineDoc } {
   if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
     return { ok: false, reason: "此文件已有進行中的審查表案，請先到「待我審核」追蹤。" };
@@ -265,6 +315,8 @@ export function buildReviewCaseForDoc(
     revisionDiff: input.revisionDiff,
     docStatusBefore: item.status,
     templateSteps,
+    reviewFormFields: options?.reviewFormFields,
+    flowKey: templateKeyFor(item.category, item.subCategory),
     actor,
   });
   const nextDoc: GuidelineDoc = {
@@ -357,6 +409,77 @@ export function currentCaseStepIndex(item: ReviewCase): number {
 }
 
 /**
+ * 更新審核表確認事項／民眾簽名（純函式，wizard 第 2／3 關用）：
+ * - 僅案件待指派／審核中可改；已結案（核准生效／退回）不可再改。
+ * - 民眾簽名 signedAt 一律以當日寫入（呼叫端傳入的日期一律覆寫，不可手改為過去日期）；
+ *   有簽名時 signerName 必填，否則擋下。
+ * - 實際寫入由呼叫端沿用 saveReviewCase（merge）執行，本函式只算、不寫庫。
+ */
+export function updateReviewFormState(
+  item: ReviewCase,
+  patch: {
+    formChecklist?: ReviewFormChecklistItemState[];
+    publicSignature?: ReviewCasePublicSignature | null;
+  },
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (item.status !== "待指派" && item.status !== "審核中") {
+    return { ok: false, reason: "案件已結案，審核表內容不可再修改。" };
+  }
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  let next: ReviewCase = { ...item, updatedAt: now };
+  const actions: string[] = [];
+  if (patch.formChecklist !== undefined) {
+    const seen = new Set<string>();
+    const cleaned: ReviewFormChecklistItemState[] = [];
+    for (const row of patch.formChecklist) {
+      if (!row || typeof row.id !== "string") continue;
+      const id = row.id.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      cleaned.push({
+        id,
+        checked: row.checked === true,
+        notApplicable: row.notApplicable === true,
+      });
+    }
+    next = { ...next, formChecklist: cleaned };
+    actions.push("更新審核表確認事項");
+  }
+  if (patch.publicSignature !== undefined) {
+    if (patch.publicSignature === null) {
+      next = { ...next, publicSignature: null };
+      actions.push("清除民眾簽名");
+    } else {
+      const sig = patch.publicSignature;
+      if (!sig.signerName.trim()) {
+        return { ok: false, reason: "請填寫民眾簽名姓名（打字簽名或手寫簽名擇一）。" };
+      }
+      next = {
+        ...next,
+        publicSignature: {
+          readerName: sig.readerName.trim(),
+          readDate: sig.readDate.trim(),
+          contentUnderstood: sig.contentUnderstood === true,
+          wordingUnderstood: sig.wordingUnderstood === true,
+          signerName: sig.signerName.trim(),
+          method: sig.method === "手寫" ? "手寫" : "打字",
+          signedAt: today,
+        },
+      };
+      actions.push("更新民眾簽名");
+    }
+  }
+  if (actions.length === 0) return { ok: false, reason: "沒有要更新的審核表內容。" };
+  next = {
+    ...next,
+    history: [...item.history, historyEntry(actor, actions.join("、"), "")],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
  * 本關可否由某人決定（沿用文件 canDecideStep，含兩段閘門、自審阻擋、
  * scope 組別限定與審查員關收緊）：
  * - 案件須在審核中（待指派時無人可審，須先由組長指派審查員）；
@@ -403,6 +526,9 @@ export interface ReviewCaseEffect {
  * - 核准：記決定；全部關卡核准 → 狀態「核准生效」，回 effect（呼叫端套用主檔）。
  * - 退回：原因必填；整鏈重置、狀態改「退回」，呼叫端依 docStatusAfterCaseReturn
  *   恢復文件狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。
+ * - signer（簽名模式，wizard 專家關用）：有傳時 decidedBy 記簽名人姓名
+ *   （非經手人），history 註記簽核方式與經手人；簽屬日一律為送出當日（decidedAt＝now，
+ *   無日期輸入欄，不可手改為過去日期）。未傳時行為完全不變。
  */
 export function decideCaseStep(
   item: ReviewCase,
@@ -411,16 +537,21 @@ export function decideCaseStep(
   decision: "核准" | "退回",
   note: string,
   scope?: ApprovalScope,
+  signer?: { name: string; method: "打字簽名" | "手寫簽名" },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; effect?: ReviewCaseEffect } {
   const gate = canDecideCaseStep(item, index, actor, scope);
   if (!gate.ok) return gate;
   if (decision === "退回" && !note.trim()) {
     return { ok: false, reason: "退回時必須填寫原因。" };
   }
+  const signerName = signer?.name.trim() ?? "";
+  if (decision === "核准" && signer && !signerName) {
+    return { ok: false, reason: "簽名模式須填寫簽名人姓名。" };
+  }
   const now = new Date().toISOString();
   const steps = item.approvalSteps.map((step, idx) =>
     idx === index
-      ? { ...step, decision, note: note.trim(), decidedBy: actor.name, decidedAt: now }
+      ? { ...step, decision, note: note.trim(), decidedBy: signerName || actor.name, decidedAt: now }
       : step,
   );
   if (decision === "退回") {
@@ -443,6 +574,14 @@ export function decideCaseStep(
     return { ok: true, reason: "", reviewCase: next };
   }
   const allApproved = steps.every((step) => step.decision === "核准");
+  const historyNote = [
+    note.trim(),
+    signerName
+      ? `簽核方式：${signer?.method ?? "打字簽名"}（簽名人 ${signerName}，經手 ${actor.name}）`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("；");
   const next: ReviewCase = {
     ...item,
     approvalSteps: steps,
@@ -453,7 +592,7 @@ export function decideCaseStep(
       historyEntry(
         actor,
         allApproved ? "全部核准，核准生效" : `第 ${index + 1} 關核准`,
-        note.trim(),
+        historyNote,
       ),
     ],
   };
@@ -531,6 +670,7 @@ export function buildReviewCaseForIndicator(
   scope: { leaderIds: string[]; leaderNames: string[]; convenerIds: string[] },
   actor: { id: string; name: string },
   openCases: ReviewCase[] = [],
+  options?: { reviewFormFields?: ReviewFormFieldSettings },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
   if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
     return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
@@ -568,6 +708,8 @@ export function buildReviewCaseForIndicator(
     revisionDiff: input.revisionDiff,
     docStatusBefore: item.status,
     templateSteps,
+    reviewFormFields: options?.reviewFormFields,
+    flowKey: templateKeyFor("護理指標", item.subCategory),
     actor,
   });
   return { ok: true, reason: "", reviewCase, docStatusBefore: item.status };
@@ -632,6 +774,40 @@ function normalizeApprovalSteps(raw: unknown): DocumentApprovalStep[] {
   return steps;
 }
 
+function normalizeFormChecklist(raw: unknown): ReviewFormChecklistItemState[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ReviewFormChecklistItemState[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const id = asString(row.id).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      checked: row.checked === true,
+      notApplicable: row.notApplicable === true,
+    });
+  }
+  return out;
+}
+
+function normalizePublicSignature(raw: unknown): ReviewCasePublicSignature | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (!asString(row.signerName).trim()) return null;
+  return {
+    readerName: asString(row.readerName),
+    readDate: asString(row.readDate),
+    contentUnderstood: row.contentUnderstood === true,
+    wordingUnderstood: row.wordingUnderstood === true,
+    signerName: asString(row.signerName),
+    method: row.method === "手寫" ? "手寫" : "打字",
+    signedAt: asString(row.signedAt),
+  };
+}
+
 function normalizeHistory(raw: unknown): DocumentHistoryEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -679,6 +855,8 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     revisionOfVersion: asString(data.revisionOfVersion),
     revisionDiff: asStringArray(data.revisionDiff),
     approvalSteps: normalizeApprovalSteps(data.approvalSteps),
+    flowKey: asString(data.flowKey),
+    reviewFormFields: normalizeReviewFormFields(data.reviewFormFields),
     assignedReviewerId: asString(data.assignedReviewerId),
     assignedReviewerName: asString(data.assignedReviewerName),
     assignedBy: asString(data.assignedBy),
@@ -686,6 +864,8 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     docStatusBefore: asString(data.docStatusBefore),
     lastReturnReason: asString(data.lastReturnReason),
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
+    formChecklist: normalizeFormChecklist(data.formChecklist),
+    publicSignature: normalizePublicSignature(data.publicSignature),
     history: normalizeHistory(data.history),
     createdAt: asString(data.createdAt),
     updatedAt: asString(data.updatedAt),

@@ -7,7 +7,7 @@ export function emptyGroupForm(): GroupForm {
 }
 
 export function emptyUnitForm(): UnitForm {
-  return { code: "", name: "", groupId: "", mergedFromUnitCodes: [] };
+  return { code: "", name: "", category: "", groupId: "", mergedFromUnitCodes: [] };
 }
 
 export function emptyTitleForm(): TitleForm {

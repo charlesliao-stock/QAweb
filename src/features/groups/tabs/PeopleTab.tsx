@@ -57,6 +57,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
     openUserCreate,
     openUserEdit,
     handleToggleStatus,
+    onOpenMemberPage,
   } = ctx;
   // 草稿篩選（改動不立即套用）與已套用篩選（按「搜尋」才更新）。
   const [draft, setDraft] = useState<PeopleFilter>(EMPTY_FILTER);
@@ -316,7 +317,25 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                       </button>
                     </td>
                     <td>{row.title || "—"}</td>
-                    <td>{row.unitName || "—"}</td>
+                    <td>
+                      {row.unitCode && isAdmin ? (
+                        <button
+                          type="button"
+                          className="text-button"
+                          title={`查看 ${row.unitName || row.unitCode} 的人員`}
+                          onClick={() =>
+                            onOpenMemberPage?.({
+                              kind: "unit",
+                              id: row.unitCode,
+                            })
+                          }
+                        >
+                          {row.unitName || "—"}
+                        </button>
+                      ) : (
+                        row.unitName || "—"
+                      )}
+                    </td>
                     <td>{row.groupName || "—"}</td>
                     <td>{row.workGroupName || "—"}</td>
                     <td>{row.roleLabel}</td>

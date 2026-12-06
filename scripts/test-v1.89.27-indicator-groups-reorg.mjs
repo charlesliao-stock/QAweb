@@ -12,7 +12,7 @@
  * 4. 統計卡四張（指標／新增嚴格版草稿／送審中／逾期未完成），數字跟著其他篩選變動。
  * 5. 篩選器：年份、年別、品管組、狀態、子類、關鍵字＋搜尋按鈕，草稿化按搜尋才套用；
  *    類別篩選不做（指標皆屬護理指標類別）。
- * 6. 操作選單四項（編輯／審閱／修訂／廢止）＋「更多功能」分組（管理／排程／審查／
+ * 6. 操作選單四項（編輯基本資料／提出審閱／發起修訂／發起廢止，v1.89.34 改標籤）＋「更多功能」分組（管理／排程／審查／
  *    結果／CAPA；「管理」深連現有編輯頁）；審閱／修訂／廢止開審查表走 reviewCases
  *   （targetKind=指標），廢止核准後狀態改停用，歷史區間資料保留查詢。
  * 7. 匯入範本加子類／制定／修訂／審閱四欄（舊欄名作別名）；錯值清空＋警告，不擋列。
@@ -425,8 +425,8 @@ check("指標管理頁：12 欄順序、統計卡、六篩選草稿化、搜尋�
   assert(page.includes("清除篩選") && page.includes("setAppliedOverdueOnly(false)"), "清除篩選應一併清逾期旗標");
   assert(page.includes('label="品管組"') && page.includes('label="子類"'), "篩選列應有品管組與子類下拉");
   assert(page.includes("INDICATOR_REVIEW_STATUS_OPTIONS"), "狀態下拉應為 INDICATOR_REVIEW_STATUS_OPTIONS");
-  assert(page.includes("reviewScheduleText(row.lastRevisionDate)"), "修審排程格應沿用文件 reviewScheduleText");
-  assert(page.includes("reviewScheduleClass(row.lastRevisionDate)"), "修審排程格應套同一五段顏色 class");
+  assert(page.includes("reviewScheduleText(row.lastRevisionDate, row.createdDate)"), "修審排程格應沿用文件 reviewScheduleText（無修訂日以制定日期 fallback，v1.89.34）");
+  assert(page.includes("reviewScheduleClass(row.lastRevisionDate, row.createdDate)"), "修審排程格應套同一五段顏色 class（無修訂日以制定日期 fallback，v1.89.34）");
   assert(page.includes("indicatorReviewStatusText"), "狀態格應以 indicatorReviewStatusText 呈現");
   assert(page.includes('{row.subCategory || "—"}'), "子類空值應顯示 —");
   assert(page.includes('{row.createdDate || "—"}'), "制定日期空值應顯示 —");
@@ -436,7 +436,7 @@ check("指標管理頁：12 欄順序、統計卡、六篩選草稿化、搜尋�
 
 check("指標管理頁：操作選單四項＋更多功能分組、備註 Modal、審查表 Modal", () => {
   const page = readFileSync(resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
-  for (const label of ['label: "編輯"', 'label: "審閱"', 'label: "修訂"', 'label: "廢止"']) {
+  for (const label of ['label: "編輯基本資料"', 'label: "提出審閱"', 'label: "發起修訂"', 'label: "發起廢止"']) {
     assert(page.includes(label), `操作選單應含${label}`);
   }
   assert(page.includes('group: "更多功能"'), "現況五項應收進「更多功能」分組");

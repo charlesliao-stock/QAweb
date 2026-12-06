@@ -162,6 +162,7 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
             ...auditFields(me, false),
           };
           if (v.name !== null) patch.name = v.name;
+          if (v.category !== null) patch.category = v.category;
           if (v.groupId !== null) {
             const ids = nextGroupIds(v.groupId);
             patch.groupId = ids[0] ?? "";
@@ -173,6 +174,7 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
         return (b: WriteBatch) =>
           b.set(ref, {
             name: v.name ?? "",
+            category: v.category ?? "",
             groupId: createIds[0] ?? "",
             groupIds: createIds,
             ...auditFields(me, true),

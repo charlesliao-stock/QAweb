@@ -12,6 +12,7 @@ import {
   type OptionSet,
   type TenSteps,
 } from "./indicators";
+import { parseImportDate } from "./dateParse";
 import { pad2 } from "./ym";
 
 /* ================= CSV 解析（RFC4180：引號、逗號、換行） ================= */
@@ -208,7 +209,8 @@ export interface BasicImportRowInput {
   ownersRaw: string;
   /** 子類（選填；須為結構類／過程類／結果類，否則清空＋警告）。 */
   subCategoryRaw: string;
-  /** 制定／修訂／審閱日期原文（選填；YYYY-MM-DD 或 YYYY/M/D，無法解析則清空＋警告）。 */
+  /** 制定／修訂／審閱日期原文（選填；與文件匯入同一解析：YYYY-MM-DD、YYYY/M/D、
+   * YYYY/MM（當月 1 日）、Excel 序號、民國年、YYYYMMDD、中文年月日等，無法解析則清空＋警告）。 */
   createdDateRaw: string;
   lastRevisionDateRaw: string;
   lastReviewDateRaw: string;
@@ -234,22 +236,13 @@ export interface BasicImportRowResult {
 }
 
 /**
- * 匯入日期正規化（本檔零依賴的輕量版：只認 YYYY-MM-DD 與 YYYY/M/D，
- * 月日 1–2 位；其餘格式由文件匯入的 parseImportDate 覆蓋，不在此重做）。
- * 無效日期回空字串。
+ * 匯入日期正規化（v1.89.34：改用與文件匯入共用的 parseImportDate，
+ * 接受 YYYY-MM-DD／YYYY/M/D、YYYY/MM（視為當月 1 日）、Excel 序號、民國年、
+ * YYYYMMDD、中文年月日、時間尾巴、全形字元；無效日期回空字串）。
+ * 舊版只認 YYYY-MM-DD／YYYY/M/D，其餘格式全被丟成空字串。
  */
 export function parseBasicImportDate(value: string): string {
-  const raw = value.trim();
-  if (!raw) return "";
-  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(raw);
-  if (!m) return "";
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const date = new Date(y, mo - 1, d);
-  if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d)
-    return "";
-  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return parseImportDate(value);
 }
 
 /** 基本資料匯入檔：第一列標題列 → 資料列（lineNo 為檔案實際列號）。 */

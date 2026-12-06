@@ -204,6 +204,7 @@ const UNIT_HEADER_MAP: Record<string, string> = {
   名稱: "name",
   所屬群組: "groupName",
   群組: "groupName",
+  類別: "category",
 };
 
 export interface UnitImportRowInput {
@@ -211,6 +212,8 @@ export interface UnitImportRowInput {
   code: string;
   name: string;
   groupName: string;
+  /** 單位類別（自由文字；空＝未分類。舊版無此欄的檔案仍可匯入）。 */
+  category: string;
 }
 
 export interface UnitImportRowResult {
@@ -222,6 +225,7 @@ export interface UnitImportRowResult {
     code: string;
     name: string | null;
     groupId: string | null;
+    category: string | null;
   } | null;
 }
 
@@ -248,6 +252,7 @@ export function parseUnitSheet(rows: string[][]): {
       code: get("code"),
       name: get("name"),
       groupName: get("groupName"),
+      category: get("category"),
     });
   }
   return { headerErrors: [], data };
@@ -289,6 +294,7 @@ export function validateUnitRows(
         code,
         name: name === "" ? null : name,
         groupId: groupName === "" ? null : groupId,
+        category: r.category.trim() === "" ? null : r.category.trim(),
       },
     };
   });
@@ -316,12 +322,12 @@ export function userTemplateRows(): string[][] {
   ];
 }
 
-export const UNIT_TEMPLATE_HEADERS = ["單位代號", "單位名稱", "所屬群組"];
+export const UNIT_TEMPLATE_HEADERS = ["單位代號", "單位名稱", "所屬群組", "類別"];
 
 export function unitTemplateRows(): string[][] {
   return [
     UNIT_TEMPLATE_HEADERS,
-    ["9A", "9A 病房", "病房組"],
-    ["ICU", "加護病房", "加護組"],
+    ["9A", "9A 病房", "病房組", "病房"],
+    ["ICU", "加護病房", "加護組", "加護"],
   ];
 }

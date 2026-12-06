@@ -30,6 +30,7 @@ import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where } fro
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
 import { maskName } from "./mask";
+import { parseImportDate } from "./dateParse";
 import {
   caseRolesOf,
   checkSingleRolePerCase,
@@ -258,6 +259,126 @@ export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
   return { ok: true, reason: "" };
 }
 
+/**
+ * 子類流程儲存檢核（validateTemplateSteps 之外，另要求審查員關開啟）：
+ * 審查員關是案件離開「待指派」的入口——關掉它，案件永遠無法指派
+ * （舊模板編輯器既有缺口；子類設定儲存時先擋下）。
+ */
+export function validateSubCategoryFlowSteps(steps: DocumentApprovalTemplateStep[]): {
+  ok: boolean;
+  reason: string;
+} {
+  const base = validateTemplateSteps(steps);
+  if (!base.ok) return base;
+  if (!steps.some((step) => step.enabled && step.role === "審查員")) {
+    return { ok: false, reason: "流程至少須保留「審查員」關，否則案件無法指派、永遠走不出「待指派」。" };
+  }
+  return { ok: true, reason: "" };
+}
+
+/** 子類審核流程／審核表欄位設定對象（示意圖子類方塊）：
+ * 文件 6 類以類別名為 key；指標 3 類以「護理指標／結果類」等模板 key 為準。
+ * 「作業標準」目前不在 DOCUMENT_CATEGORIES（程式五類無此類），設定卡照列、
+ * 流程可先配好，但目前沒有文件會套用（待定案是否加進文件類別）。
+ */
+export interface SubCategoryFlowTarget {
+  /** 方塊顯示名（文件：類別名；指標：結果指標／過程指標／結構指標） */
+  label: string;
+  /** 解析用類別（文件：類別名；指標：一律「護理指標」） */
+  category: string;
+  /** 解析用子類（文件：空；指標：結構類／過程類／結果類） */
+  subCategory: string;
+}
+
+export const DOCUMENT_FLOW_TARGETS: SubCategoryFlowTarget[] = [
+  { label: "照護標準", category: "照護標準", subCategory: "" },
+  { label: "護理技術", category: "護理技術", subCategory: "" },
+  { label: "作業指導書", category: "作業指導書", subCategory: "" },
+  { label: "作業標準", category: "作業標準", subCategory: "" },
+  { label: "護理指標", category: "護理指標", subCategory: "" },
+  { label: "衛教教材", category: "衛教教材", subCategory: "" },
+];
+
+export const INDICATOR_FLOW_TARGETS: SubCategoryFlowTarget[] = [
+  { label: "結構指標", category: "護理指標", subCategory: "結構類" },
+  { label: "過程指標", category: "護理指標", subCategory: "過程類" },
+  { label: "結果指標", category: "護理指標", subCategory: "結果類" },
+];
+
+/** 審核表欄位設定（按子類存，與模板同一套 key 與解析鏈）：
+ * 送審者作答內容 1 項、各項確認（REVIEW_CONFIRM_ITEMS）各 1 項、
+ * 各關審核後簽章（key＝「段別／角色」，照該子類流程關卡走，每一關 1 項）。
+ * 不含附件、修訂對照、閱讀簽收（定案：不需要）。
+ */
+export interface ReviewFormFieldSettings {
+  /** 顯示送審者作答內容（申請單位填寫區）。 */
+  showSubmitterAnswers: boolean;
+  /** 各項確認：項目 → 是否顯示（缺 key＝顯示）。 */
+  confirmItems: Record<string, boolean>;
+  /** 各關審核後簽章：關卡 key（「段別／角色」）→ 是否顯示簽章欄（缺 key＝顯示）。 */
+  stepSignatures: Record<string, boolean>;
+}
+
+export function defaultReviewFormFields(): ReviewFormFieldSettings {
+  return { showSubmitterAnswers: true, confirmItems: {}, stepSignatures: {} };
+}
+
+export function normalizeReviewFormFields(raw: unknown): ReviewFormFieldSettings {
+  const base = defaultReviewFormFields();
+  if (!raw || typeof raw !== "object") return base;
+  const data = raw as Record<string, unknown>;
+  if (typeof data.showSubmitterAnswers === "boolean") base.showSubmitterAnswers = data.showSubmitterAnswers;
+  for (const record of ["confirmItems", "stepSignatures"] as const) {
+    const value = data[record];
+    if (!value || typeof value !== "object") continue;
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof item === "boolean") base[record][key] = item;
+    }
+  }
+  return base;
+}
+
+/** 該類別適用的確認項目：衛教表面效度只在衛教教材提供勾選，其餘子類不適用。 */
+export function confirmItemsForCategory(category: string): readonly string[] {
+  return category === "衛教教材"
+    ? REVIEW_CONFIRM_ITEMS
+    : REVIEW_CONFIRM_ITEMS.filter((item) => item !== "衛教表面效度");
+}
+
+/** 依文件種類取審核表欄位設定（子類→類別→預設，缺值一律全部顯示）。
+ * 衛教表面效度只在衛教教材顯示，非衛教類別即使設定寫 true 也強制不顯示。 */
+export function resolveReviewFormFields(
+  fields: Record<string, ReviewFormFieldSettings>,
+  category: string,
+  subCategory: string,
+): ReviewFormFieldSettings {
+  const key = templateKeyFor(category, subCategory);
+  const pick = (value: ReviewFormFieldSettings | undefined): ReviewFormFieldSettings | null =>
+    value ? normalizeReviewFormFields(value) : null;
+  const resolved =
+    pick(fields[key]) ??
+    (subCategory.trim() ? pick(fields[category.trim()]) : null) ??
+    pick(fields["預設"]) ??
+    defaultReviewFormFields();
+  if (category !== "衛教教材") resolved.confirmItems["衛教表面效度"] = false;
+  return resolved;
+}
+
+/** 應顯示的確認項目（已套用衛教表面效度只限衛教教材的規則）。 */
+export function visibleConfirmItems(fields: ReviewFormFieldSettings): string[] {
+  return REVIEW_CONFIRM_ITEMS.filter((item) => fields.confirmItems[item] !== false);
+}
+
+/** 應顯示簽章欄的關卡（只列該案流程內的關卡；缺設定＝顯示）。 */
+export function visibleStepSignatures(
+  fields: ReviewFormFieldSettings,
+  approvalSteps: DocumentApprovalStep[],
+): DocumentApprovalStep[] {
+  return approvalSteps.filter(
+    (step) => fields.stepSignatures[`${step.phase}／${step.role}`] !== false,
+  );
+}
+
 /** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。
  * 已取消的關卡（例 舊案模板內的專家）一律濾掉，不帶進新案。 */
 export function buildApprovalSteps(
@@ -303,6 +424,8 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
 export interface DocumentApprovalSettings {
   /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設六關。 */
   templates: Record<string, DocumentApprovalTemplateStep[]>;
+  /** 審核表欄位設定：key（類別或類別／子類）→ 欄位勾選；缺 key 者全部顯示（見 resolveReviewFormFields）。 */
+  reviewFormFields: Record<string, ReviewFormFieldSettings>;
   review: DocumentReviewSettings;
   /**
    * 管理端子類設定：類別 → 子類清單（管理員在文件管理頁「子類設定」維護）。
@@ -316,6 +439,7 @@ export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
 
 export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
   templates: {},
+  reviewFormFields: {},
   review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
   subCategories: {},
 };
@@ -337,6 +461,7 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
 export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprovalSettings {
   const base: DocumentApprovalSettings = {
     templates: {},
+    reviewFormFields: {},
     review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
     subCategories: {},
   };
@@ -349,6 +474,11 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
     for (const [key, value] of Object.entries(data.templates as Record<string, unknown>)) {
       const steps = normalizeTemplateSteps(value);
       if (steps) base.templates[key] = steps;
+    }
+  }
+  if (data.reviewFormFields && typeof data.reviewFormFields === "object") {
+    for (const [key, value] of Object.entries(data.reviewFormFields as Record<string, unknown>)) {
+      base.reviewFormFields[key] = normalizeReviewFormFields(value);
     }
   }
   if (data.review && typeof data.review === "object") {
@@ -380,7 +510,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {} };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {} };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -390,7 +520,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, review: settings.review, subCategories: settings.subCategories ?? {} },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {} },
     { merge: true },
   );
   logAudit(db(), {
@@ -399,7 +529,7 @@ export async function saveApprovalSettings(
     action: "更新文件審核模板與定期審閱設定",
     targetType: "documentApprovalSettings",
     targetId: DOCUMENT_APPROVAL_SETTINGS_DOC,
-    detail: "簽核模板（關卡開關／順序）、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
+    detail: "簽核模板（關卡開關／順序）、子類審核流程與審核表欄位設定、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
   });
 }
 
@@ -910,73 +1040,10 @@ export function toISODate(value: string): string {
   return Number.isNaN(date.getTime()) ? "" : value.trim();
 }
 
-/**
- * 匯入用日期解析（v1.89.26，文件匯入 Excel／Word 兩路共用）：
- * toISODate 只認 YYYY-MM-DD，Excel 日期格（未開 cellDates 時為序號，如 46331）
- * 與斜線／民國年等寫法全被丟成空字串（見 doc_list_import_fix_plan.md §2）。
- * 本函式接受：YYYY-MM-DD、YYYY/M/D、YYYY.M.D、YYYY-M-D（月日 1–2 位）、
- * YYYYMMDD、日期＋時間尾巴（2024-01-15 00:00／2024-01-15T00:00:00）、
- * 民國年（113/01/15、113-1-15、113.01.15、113年1月15日、民國113年1月15日）、
- * 中文年月日（2024年1月15日）、Excel 日期序號（29580–73415，＝1981-01-01～2100-12-31，
- * 與 import.ts parseReviewDate 同範圍同換算，UTC 計避免時區推日前一天）、全形數字／標點。
- * 只有年月（YYYY/MM、YYYY-MM，月 1–2 位）視為當月 1 日（與 parseReviewDate 一致；
- * 3.xlsx 實檔 1,082 格是此寫法，見 doc_reimport_dates_issue.md §8）。
- * 其餘（空值、無效日期如 2024-02-30、超出範圍的序號）回空字串，呼叫端列警告。
- * 注意：toISODate 本身不改——其他用途（到期日運算、工作備註等）仍走嚴格路徑，
- * 只有匯入解析改用本函式。
+/** 匯入用日期解析：實作已抽至 src/lib/dateParse.ts（v1.89.34，
+ * 與指標匯入共用同一解析；此處 re-export 供既有呼叫端沿用）。
  */
-export function parseImportDate(value: string): string {
-  const raw = value.trim();
-  if (!raw) return "";
-  const t = raw
-    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[／－．]/g, (c) =>
-      c === "／" ? "/" : c === "－" ? "-" : ".",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
-  const strict = (y: number, m: number, d: number): string => {
-    if (m < 1 || m > 12 || d < 1 || d > 31) return "";
-    const date = new Date(Date.UTC(y, m - 1, d));
-    if (
-      date.getUTCFullYear() !== y ||
-      date.getUTCMonth() !== m - 1 ||
-      date.getUTCDate() !== d
-    )
-      return "";
-    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  };
-  // 民國年中文：民國113年1月15日／113年1月15日
-  let m = /^(?:民國)?(\d{1,3})年(\d{1,2})月(\d{1,2})日?$/.exec(t);
-  if (m) return strict(Number(m[1]) + 1911, Number(m[2]), Number(m[3]));
-  // 西元中文：2024年1月15日
-  m = /^(\d{4})年(\d{1,2})月(\d{1,2})日?$/.exec(t);
-  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
-  // 去掉時間尾巴（2024-01-15 00:00／2024-01-15T00:00:00／2024/01/15 00:00）
-  const datePart = t.split(/[ T]/)[0];
-  // 西元年月日：YYYY-MM-DD／YYYY/M/D／YYYY.M.D（月日 1–2 位）
-  m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(datePart);
-  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
-  // 民國年斜線／橫線／點：113/01/15、113-1-15、113.01.15（2–3 位年＋1911）
-  m = /^(\d{2,3})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(datePart);
-  if (m) return strict(Number(m[1]) + 1911, Number(m[2]), Number(m[3]));
-  // YYYYMMDD：20240115
-  m = /^(\d{4})(\d{2})(\d{2})$/.exec(datePart);
-  if (m) return strict(Number(m[1]), Number(m[2]), Number(m[3]));
-  // 只有年月：YYYY/MM、YYYY-MM、YYYY.M（月 1–2 位），視為當月 1 日
-  // （與 parseReviewDate 一致；月超出 1–12 時 strict 回空字串）。
-  m = /^(\d{4})[-/.](\d{1,2})$/.exec(datePart);
-  if (m) return strict(Number(m[1]), Number(m[2]), 1);
-  // Excel 日期序號：4–5 位數字，範圍同 parseReviewDate（29580–73415）
-  m = /^\d{4,5}$/.exec(datePart);
-  if (m) {
-    const n = Number(m[0]);
-    if (n < 29580 || n > 73415) return "";
-    const d = new Date(Date.UTC(1970, 0, 1) + (n - 25569) * 86400 * 1000);
-    return strict(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
-  }
-  return "";
-}
+export { parseImportDate } from "./dateParse";
 
 /**
  * 寫入失敗原因白話翻譯（v1.89.26）：DataError 的 QA403 是 Supabase 觸發器擋下的
@@ -1124,10 +1191,12 @@ export function todayLocalISODate(now: Date = new Date()): string {
  * 「預設」前綴只在後三段（示意圖寫法；2026-12-06 曾定案中間三段加預設，示意圖為準已修正）。
  * 注意：與第 4 期 reviewDueDates（修訂到期＝修訂日期＋修訂間隔月數）
  * 是兩套並存的推估，本欄只做顯示，不取代現行到期清單與自動派案。
+ * 修訂日期缺失時以 fallbackDate（文件：制定日期；指標：制定日期）為準，
+ * 與逾期統計（修訂日期無則制定日期＋36 個月）同一口徑（v1.89.34）；
+ * 兩者皆無回空白（不報錯）。
  */
 type ReviewScheduleBand = "overdue" | "mustRevise" | "reviewRevise" | "review2y" | "review1y" | "none";
-function reviewScheduleBand(lastRevisionDate: string, now: Date = new Date()): ReviewScheduleBand {
-  const base = toISODate(lastRevisionDate);
+function reviewScheduleBand(base: string, now: Date = new Date()): ReviewScheduleBand {
   if (!base) return "none";
   const y = Number(base.slice(0, 4));
   const d = now.getFullYear() + now.getMonth() / 12 - y;
@@ -1139,15 +1208,32 @@ function reviewScheduleBand(lastRevisionDate: string, now: Date = new Date()): R
   return "none";
 }
 
+/** 修訂日期（無則 fallbackDate）正規化；兩者皆無回空字串。 */
+function reviewScheduleBaseDate(lastRevisionDate: string, fallbackDate = ""): string {
+  return toISODate(lastRevisionDate) || toISODate(fallbackDate);
+}
+
+/** 第二參數相容舊呼叫：傳 Date 時視為 now（v1.89.20／v1.89.27 測試沿用舊形式
+ * reviewScheduleText(date, now)；新呼叫為 (date, fallbackDate, now)）。 */
+function normalizeScheduleArgs(
+  fallbackDate: string | Date,
+  now: Date,
+): { fallback: string; now: Date } {
+  if (fallbackDate instanceof Date) return { fallback: "", now: fallbackDate };
+  return { fallback: fallbackDate, now };
+}
+
 export function reviewScheduleText(
   lastRevisionDate: string,
+  fallbackDate: string | Date = "",
   now: Date = new Date(),
 ): string {
-  const base = toISODate(lastRevisionDate);
+  const args = normalizeScheduleArgs(fallbackDate, now);
+  const base = reviewScheduleBaseDate(lastRevisionDate, args.fallback);
   if (!base) return "";
   const y = Number(base.slice(0, 4));
-  const currentYear = now.getFullYear();
-  switch (reviewScheduleBand(lastRevisionDate, now)) {
+  const currentYear = args.now.getFullYear();
+  switch (reviewScheduleBand(base, args.now)) {
     case "overdue": return `${currentYear}年10月必須完成修訂`;
     case "mustRevise": return `${y + 3}年必須修訂`;
     case "reviewRevise": return `預設${y + 2}年審閱，${y + 3}年須修訂`;
@@ -1162,9 +1248,12 @@ export function reviewScheduleText(
  * review2y → 藍色；review1y → 綠色。樣式見 src/styles/shared-components.css。 */
 export function reviewScheduleClass(
   lastRevisionDate: string,
+  fallbackDate: string | Date = "",
   now: Date = new Date(),
 ): string {
-  switch (reviewScheduleBand(lastRevisionDate, now)) {
+  const args = normalizeScheduleArgs(fallbackDate, now);
+  const base = reviewScheduleBaseDate(lastRevisionDate, args.fallback);
+  switch (reviewScheduleBand(base, args.now)) {
     case "overdue": return "doc-schedule-overdue";
     case "mustRevise": return "doc-schedule-must-revise";
     case "reviewRevise": return "doc-schedule-review-revise";

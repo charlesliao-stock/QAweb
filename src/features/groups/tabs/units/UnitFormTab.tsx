@@ -37,6 +37,27 @@ export function UnitFormTab({ ctx }: { ctx: GroupsCtx }) {
                 }
               />
             </div>
+            <div className="form-field">
+              <label className="field-label" htmlFor="unit-category">類別</label>
+              <input
+                id="unit-category"
+                className="text-input"
+                value={unitForm.category}
+                placeholder="例如 病房（空白＝未分類）"
+                list="unit-category-list"
+                onChange={(e) =>
+                  setUnitForm((prev) => ({ ...prev, category: e.target.value }))
+                }
+              />
+              <datalist id="unit-category-list">
+                {Array.from(new Set(units.map((u) => u.category).filter(Boolean)))
+                  .sort((a, b) => a.localeCompare(b, "zh-Hant"))
+                  .map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+              </datalist>
+              <p className="settings-note">單位可收攏進類別；右邊單位清單可按類別分組或篩選顯示。</p>
+            </div>
             <FormSelect label="所屬品管組" value={unitForm.groupId}
                   onChange={(e) =>
                     setUnitForm((prev) => ({ ...prev, groupId: e.target.value }))

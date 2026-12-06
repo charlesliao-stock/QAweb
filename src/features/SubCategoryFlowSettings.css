@@ -1,0 +1,14 @@
+/* 子類審核流程設定：設定頁內的子類方塊格（示意圖 set-flow-grid 風格）。 */
+.subcat-flow-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}
+.subcat-flow-card{padding:13px 15px;border:1px solid #e5ecee;border-radius:12px;background:#fff}
+.subcat-flow-card.is-selected{border-color:#0f766e;box-shadow:0 0 0 1px #0f766e}
+.subcat-flow-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.subcat-flow-head b{font-size:15px}
+.subcat-flow-kind{font-size:11px;color:#63757c}
+.subcat-flow-meta{margin-top:6px;font-size:12px;color:#63757c}
+.subcat-flow-summary{margin-top:6px;font-size:12.5px;line-height:1.6}
+.subcat-flow-editor{margin-top:16px;padding:15px 16px;border:1.5px solid #0f766e;border-radius:12px;background:#fbfcfd}
+.subcat-flow-editor h4{margin:0 0 4px;font-size:16px}
+.subcat-flow-editor h5{margin:14px 0 6px;font-size:13.5px}
+@media(max-width:900px){.subcat-flow-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.subcat-flow-grid{grid-template-columns:1fr}}

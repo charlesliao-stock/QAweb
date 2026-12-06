@@ -644,14 +644,20 @@ export function ListPanel({
   count,
   actions,
   children,
+  className,
 }: {
   title: string;
   count?: number;
   actions?: ReactNode;
   children: ReactNode;
+  /** 額外 class（v1.89.34：文件清單傳 doc-list-panel 收右邊界）。 */
+  className?: string;
 }) {
   return (
-    <section className="panel data-panel list-panel" aria-label={title}>
+    <section
+      className={`panel data-panel list-panel${className ? ` ${className}` : ""}`}
+      aria-label={title}
+    >
       <ListPanelHead title={title} count={count} actions={actions} />
       <div className="table-scroll">{children}</div>
     </section>

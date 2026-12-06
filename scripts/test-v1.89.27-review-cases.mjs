@@ -410,7 +410,7 @@ check("待我審核頁＋導覽接線：新頁、PageId、權限鍵、頁首文�
 
 check("文件清單接線：操作選單三分流、送審中追蹤提示、到期提出按鈕、備註最後一筆", () => {
   const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
-  assert(page.includes('label: "審閱"'), "操作選單應加「審閱」");
+  assert(page.includes('label: "提出審閱"'), "操作選單應加「提出審閱」（v1.89.34 改標籤）");
   assert(page.includes('openReviewForm(item, "修訂")'), "修訂應開審查表");
   assert(page.includes('openReviewForm(item, "廢止")'), "廢止應開審查表");
   assert(page.includes("先到「待我審核」追蹤"), "送審中列的操作選單應顯示先到待我審核追蹤");

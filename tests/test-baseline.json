@@ -340,6 +340,22 @@
     "scripts/test-v1.89.31-groups-people-restore.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.34-indicator-import-dates.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.34-ops-menu-master.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.34-review-form-wizard.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.34-subcat-flow-settings.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

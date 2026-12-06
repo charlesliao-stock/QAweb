@@ -136,6 +136,8 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
           return {
             code: d.id,
             name: typeof data.name === "string" ? data.name : "",
+            // 單位類別（2026-12-06）：舊文件缺欄位補空＝未分類，不遷移。
+            category: typeof data.category === "string" ? data.category : "",
             groupId,
             groupIds: allGroupIds,
             mergedFromUnitCodes: Array.isArray(data.mergedFromUnitCodes)

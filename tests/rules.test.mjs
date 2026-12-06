@@ -98,6 +98,7 @@ async function main() {
     await setDoc(doc(db, "users", "admin"), { staffId: "admin", roles: ["系統管理員"], name: "管理員" });
     await setDoc(doc(db, "users", "5555555"), { staffId: "5555555", roles: ["品管執行幹事"], name: "舊名幹事" });
     await setDoc(doc(db, "users", "6666666"), { staffId: "6666666", roles: ["品管組執行幹事"], name: "新名幹事" });
+    await setDoc(doc(db, "units", "U1"), { name: "9A 病房", category: "" });
     await setDoc(doc(db, "reviewQuotaGroups", "g1"), {
       quotaGroupId: "g1",
       slotIds: ["g1__slot__1", "g1__slot__2"],
@@ -303,6 +304,12 @@ async function main() {
   await check("新名幹事寫文件版本子集合應放行", assertSucceeds(setDoc(doc(dbGanNew, "guidelineDocs", "g-new", "versions", "v1"), { v: 1 })));
   await check("管理員寫文件版本子集合應放行", assertSucceeds(setDoc(doc(dbAdmin, "guidelineDocs", "g-adm", "versions", "v1"), { v: 1 })));
   await check("一般審查員寫文件版本子集合應擋", assertFails(setDoc(doc(dbA, "guidelineDocs", "g-no", "versions", "v1"), { v: 1 })));
+
+  console.log("== units 類別欄位（v1.89.34）：幹事以上可寫 category，一般人員不可寫 ==");
+  await check("幹事建含 category 的單位應放行", assertSucceeds(setDoc(doc(dbGanNew, "units", "U9"), { name: "9B 病房", category: "病房" })));
+  await check("幹事改單位 category 應放行", assertSucceeds(updateDoc(doc(dbGanOld, "units", "U1"), { category: "病房" })));
+  await check("一般審查員寫單位應擋", assertFails(setDoc(doc(dbA, "units", "U8"), { name: "8A 病房", category: "病房" })));
+  await check("未登入讀單位應擋", assertFails(getDoc(doc(dbU, "units", "U1"))));
 
   console.log("== 管理員全權 ==");
   await check("管理員建他人 reviewTasks 應放行", assertSucceeds(setDoc(doc(dbAdmin, "reviewTasks", "t-admin"), baseTask({ reviewerId: "3333333" }))));

@@ -605,6 +605,8 @@ service cloud.firestore {
     }
 
     // 主檔與設定類：登入可讀，幹事以上可寫
+    // units 欄位（v1.89.34）：name／groupId／groupIds／mergedFromUnitCodes／
+    // category（單位類別，自由文字、空＝未分類；幹事以上可寫，見 tests/rules.test.mjs）。
     match /units/{id} {
       allow read: if isAuthed();
       allow write: if isGanShi();

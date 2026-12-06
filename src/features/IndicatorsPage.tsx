@@ -2343,6 +2343,10 @@ export function IndicatorsPage({
                         <SortableTh label="指標名稱" sortKey="name" sort={tableSort} onSort={toggleSort} />
                         <SortableTh label="組別" sortKey="group" sort={tableSort} onSort={toggleSort} />
                         <th>負責人</th>
+                        {/* v1.89.34：自帶清單加制定／修訂／審閱三欄（缺值顯示「—」，與總覽頁一致；窄版 compact 維持精簡欄位）。 */}
+                        <th>制定日期</th>
+                        <th>修訂日期</th>
+                        <th>審閱日期</th>
                       </>
                     )}
                     <SortableTh label="閾值" sortKey="threshold" sort={tableSort} onSort={toggleSort} />
@@ -2353,7 +2357,7 @@ export function IndicatorsPage({
                 <tbody>
                   {visibleRows.length === 0 ? (
                     <tr>
-                      <td colSpan={compact ? 4 : 7} className="muted-text">
+                      <td colSpan={compact ? 4 : 10} className="muted-text">
                         沒有符合篩選條件的指標
                       </td>
                     </tr>
@@ -2382,6 +2386,9 @@ export function IndicatorsPage({
                                 ? row.owners.map(ownerLabel).join("、")
                                 : "—"}
                             </td>
+                            <td>{row.createdDate || "—"}</td>
+                            <td>{row.lastRevisionDate || "—"}</td>
+                            <td>{row.lastReviewDate || "—"}</td>
                           </>
                         )}
                         <td>
@@ -3159,7 +3166,7 @@ function BatchAddDialog({
   /** 批次 4 表多檔匯入：每檔一支指標 */
   const indicatorFileRef = useRef<HTMLInputElement>(null);
   const [importFileResults, setImportFileResults] = useState<
-    { fileName: string; ok: boolean; errors: string[] }[]
+    { fileName: string; ok: boolean; errors: string[]; warnings?: string[] }[]
   >([]);
   /** 打包匯出既有指標（批次頁）：組別篩選＋關鍵字，勾選後一次匯出成 zip */
   const [exportGroupFilter, setExportGroupFilter] = useState("");
@@ -3191,7 +3198,7 @@ function BatchAddDialog({
     const list = Array.from(files);
     if (list.length === 0) return;
     setImporting(true);
-    const results: { fileName: string; ok: boolean; errors: string[] }[] = [];
+    const results: { fileName: string; ok: boolean; errors: string[]; warnings?: string[] }[] = [];
     const newRows: BatchRow[] = [];
     try {
       for (const file of list) {
@@ -3237,14 +3244,17 @@ function BatchAddDialog({
             staffLoaded,
           });
           // validateBasicRows 會把已存在編號判為重複；4 表匯入改以取代更新，
-          // 故只取「已存在」以外的錯誤，存在與否另行以 existingIndicatorId 標記
+          // 故只取「已存在」以外的錯誤，存在與否另行以 existingIndicatorId 標記。
+          // v1.89.34：警告（子類／日期填錯已清空）不擋列，見 v1.89.27 定案——
+          // 只收進結果提醒顯示，不再推入 errors 造成整檔被拒。
+          const basicWarnings: string[] = [];
           for (const r of basicResults) {
             for (const e of r.errors) {
               if (e.includes("已存在")) continue;
               errors.push(`第 ${r.lineNo} 列：${e}`);
             }
             for (const w of r.warnings ?? []) {
-              errors.push(`第 ${r.lineNo} 列：${w}`);
+              basicWarnings.push(`第 ${r.lineNo} 列：${w}`);
             }
           }
           const stepsParsed = parseTenStepsSheet(stepsRows);
@@ -3352,7 +3362,7 @@ function BatchAddDialog({
           row.audit = audit;
           if (isUpdate) row.existingIndicatorId = docId;
           newRows.push(row);
-          results.push({ fileName: file.name, ok: true, errors: [] });
+          results.push({ fileName: file.name, ok: true, errors: [], warnings: basicWarnings });
         } catch (error) {
           results.push({
             fileName: file.name,
@@ -4485,7 +4495,9 @@ function BatchAddDialog({
             <h3 style={{ margin: "4px 0" }}>指標檔案匯入結果（一個檔案一支指標）</h3>
             {importFileResults.map((r, i) => (
               <div key={i} className={r.ok ? "settings-note" : "field-error"}>
-                {r.ok ? `✓ ${r.fileName}：通過` : `✗ ${r.fileName}：${r.errors.join("；")}`}
+                {r.ok
+                  ? `✓ ${r.fileName}：通過${(r.warnings ?? []).length > 0 ? `（提醒：${(r.warnings ?? []).join("；")}）` : ""}`
+                  : `✗ ${r.fileName}：${r.errors.join("；")}`}
               </div>
             ))}
           </div>

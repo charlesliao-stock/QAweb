@@ -27,12 +27,14 @@
  *   覆蓋保留快照與稽核）、清單勾選批次定期審閱／批次刪除、設定收進設定視窗、
  *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
  *   標題下方說明移除。
+ * v1.89.34：子類審核流程＋審核表欄位勾選設定（設定頁子類方塊，建案快照流程與欄位）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, Settings, X } from "lucide-react";
 import "./capa/capa.css";
+import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
 import {
   EmptyState,
   FilterPanel,
@@ -118,6 +120,7 @@ import {
   receiptProgress,
   refreshReviewCaseStatus,
   resolveApprovalTemplateSteps,
+  resolveReviewFormFields,
   resolveSubCategories,
   reviewDueDates,
   reviewScheduleClass,
@@ -569,6 +572,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     try {
       const next: DocumentApprovalSettings = {
         templates: { ...settings.templates, [templateKey]: cloneTemplateSteps(templateSteps) },
+        reviewFormFields: settings.reviewFormFields ?? {},
         review: {
           remindDaysBefore: days,
           remindTimes: Math.max(1, Math.floor(remindTimes) || 1),
@@ -619,6 +623,26 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     } catch (cause) {
       setError(toErrorMessage(cause, "備註儲存失敗，請確認文件管理權限與資料庫連線。"));
     }
+  };
+
+  // v1.89.34：審查表提出守衛（比照指標頁 reviewGuard）——審查中案件存在時，審閱／修訂／
+  // 廢止入口直接停用並顯示原因（不再點了才彈提示）；編輯基本資料不經此守衛。
+  const reviewGuard = (item: GuidelineDoc, kind: ReviewCaseKind): string => {
+    if (!canEdit) return "無文件管理寫入權限，請聯絡系統管理員";
+    if (openReviewCaseForTarget(item.id, approvalCases)) {
+      return "此文件已有進行中的審查表案，請先到「待我審核」追蹤。";
+    }
+    if (kind === "廢止") {
+      if (item.status === "廢止") return "此文件已廢止。";
+      return "";
+    }
+    // 審閱／修訂：沿用現行狀態限制（正式或送審中可提）。
+    if (item.status !== "正式" && item.status !== "送審中") {
+      return kind === "修訂"
+        ? "只有正式文件可以發起修訂。"
+        : "只有正式文件可以提出審閱。";
+    }
+    return "";
   };
 
   // v1.89.27：開審查表（提出審閱／修訂／廢止三分流；負責組／小組由文件自動帶入，
@@ -685,6 +709,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       (id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id,
     );
     const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, item.category, item.subCategory);
+    // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
+    const fieldsForDoc = resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory);
     const result = buildReviewCaseForDoc(
       item,
       kind,
@@ -700,6 +726,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       { leaderIds: scope?.leaderIds ?? [], leaderNames, convenerIds: scope?.convenerIds ?? [] },
       { id: actorId, name: actorName },
       approvalCases,
+      { reviewFormFields: fieldsForDoc },
     );
     if (!result.ok || !result.reviewCase || !result.doc) { setError(result.reason); return; }
     setReviewFormSaving(true);
@@ -1616,7 +1643,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             </div>
           )}
 
-          <ListPanel title="文件清單" actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
+          <ListPanel title="文件清單" className="doc-list-panel" actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
             {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「搜尋」，即可載入並查看文件清單（每頁 50 筆）。</p>
               : loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
               : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
@@ -1685,7 +1712,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                       <td>{item.announceDate || "—"}</td>
                       <td>{item.lastRevisionDate || "—"}</td>
                       <td>{item.lastReviewDate || "—"}</td>
-                      <td>{(() => { const text = reviewScheduleText(item.lastRevisionDate); const cls = reviewScheduleClass(item.lastRevisionDate); return text ? <span className={cls}>{text}</span> : "—"; })()}</td>
+                      <td>{(() => { const text = reviewScheduleText(item.lastRevisionDate, item.announceDate); const cls = reviewScheduleClass(item.lastRevisionDate, item.announceDate); return text ? <span className={cls}>{text}</span> : "—"; })()}</td>
                       <td>{(() => {
                         // 狀態藥丸（示意圖）：送審中藍藥丸、送審完成待公告綠藥丸、-- 灰字；
                         // 審查表案進行中時以案內關卡找待審者（文件主檔不寫案內關卡）。
@@ -1706,28 +1733,28 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                           <RowActionMenu
                             items={[
                               {
-                                label: "編輯",
+                                label: "編輯基本資料",
                                 disabled: item.status === "正式" || (item.status === "送審中" && openReviewCaseForTarget(item.id, approvalCases)?.kind !== "修訂"),
                                 title: item.status === "正式" ? "正式文件請先按「發起修訂」。" : item.status === "送審中" ? "送審中不可編輯；修訂審查表案進行中時可改內容，退回修改後回到草稿再編輯。" : "",
                                 onSelect: () => openEditFor(item),
                               },
                               {
-                                label: "審閱",
-                                disabled: item.status !== "正式" && item.status !== "送審中",
-                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status !== "正式" ? "只有正式文件可以提出審閱。" : "",
+                                label: "提出審閱",
+                                disabled: reviewGuard(item, "審閱") !== "",
+                                title: reviewGuard(item, "審閱"),
                                 onSelect: () => openReviewForm(item, "審閱"),
                               },
                               {
-                                label: "修訂",
-                                disabled: item.status !== "正式" && item.status !== "送審中",
-                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status !== "正式" ? "只有正式文件可以發起修訂。" : "",
+                                label: "發起修訂",
+                                disabled: reviewGuard(item, "修訂") !== "",
+                                title: reviewGuard(item, "修訂"),
                                 onSelect: () => openReviewForm(item, "修訂"),
                               },
                               {
-                                label: "廢止",
+                                label: "發起廢止",
                                 danger: true,
-                                disabled: item.status === "廢止",
-                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status === "廢止" ? "此文件已廢止。" : "",
+                                disabled: reviewGuard(item, "廢止") !== "",
+                                title: reviewGuard(item, "廢止"),
                                 onSelect: () => openReviewForm(item, "廢止"),
                               },
                             ]}
@@ -1995,6 +2022,17 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               </div>
             </div>
           ))}
+          <h3>各子類審核流程與審核表欄位（點方塊設定該子類）</h3>
+          <SubCategoryFlowSettings
+            scope="文件"
+            settings={settings}
+            actor={{ id: actorId, name: actorName }}
+            onSaved={(next) => {
+              setSettings(next);
+              onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
+            }}
+            onError={setError}
+          />
           <div className="capa-action-bar">
             <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設六關</button>
             <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>

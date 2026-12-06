@@ -137,6 +137,7 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     setUnitForm({
       code: row.code,
       name: row.name,
+      category: row.category ?? "",
       groupId: row.groupId,
       mergedFromUnitCodes: [...row.mergedFromUnitCodes],
     });
@@ -182,6 +183,8 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
         : prevGroupIds;
       const payload = {
         name: unitForm.name.trim(),
+        // 單位類別（2026-12-06）：自由文字，空＝未分類；更名時代號不變，類別隨表單寫入。
+        category: unitForm.category.trim(),
         groupId: nextGroupIds[0] ?? "",
         groupIds: nextGroupIds,
         mergedFromUnitCodes,
@@ -246,6 +249,8 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     }
   }
 
+  // 單位刪除（2026-12-06）：不擋刪——有人歸屬時確認框寫明影響，刪後該等人員的
+  // 單位變空白（unitCode 清空，不留舊值）；合併歷史來源防呆保留（沿革完整性，與人員歸屬無關）。
   async function handleUnitDelete(code: string) {
     if (!user) return;
     const historicalReference = units.find(
@@ -255,25 +260,91 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
       onAction(`單位 ${code} 是 ${historicalReference.code} 的合併歷史來源，請先調整沿革設定，不能刪除`);
       return;
     }
+    const unitRow = units.find((unit) => unit.code === code);
+    const groupCount = unitRow?.groupIds.length ?? 0;
+    let affected: Array<{ staffId: string; titleUnitCodes: string[] }> = [];
     try {
       const db = getFirebaseDb();
       const memberSnap = await getDocs(
-        query(collection(db, "users"), where("unitCode", "==", code), limit(1)),
+        query(collection(db, "users"), where("unitCode", "==", code)),
       );
-      if (!memberSnap.empty) {
-        onAction(`單位 ${code} 尚有人員歸屬，無法刪除（請先將人員移出或改派）`);
-        return;
-      }
+      affected = memberSnap.docs.map((d) => {
+        const data = d.data();
+        return {
+          staffId: d.id,
+          titleUnitCodes: Array.isArray(data.titleUnitCodes)
+            ? data.titleUnitCodes.map(String).filter(Boolean)
+            : [],
+        };
+      });
     } catch {
       onAction("刪除前檢查人員歸屬失敗，請確認權限後再試");
       return;
     }
-    const ok = window.confirm(`確定刪除單位 ${code}？此動作無法復原。`);
+    const displayName = unitRow ? `${code}（${unitRow.name}）` : code;
+    const impact =
+      affected.length > 0
+        ? `將有 ${affected.length} 位人員的單位變成空白（不保留舊值）`
+        : "目前無人員歸屬此單位";
+    const groupImpact =
+      groupCount > 0 ? `，並從 ${groupCount} 個品管組的所屬單位移除` : "";
+    const ok = window.confirm(
+      `確定刪除單位 ${displayName}？${impact}${groupImpact}，此動作無法復原。`,
+    );
     if (!ok) return;
     try {
-      await deleteDoc(doc(getFirebaseDb(), "units", code));
-      onAction(`單位 ${code} 已刪除`);
+      const db = getFirebaseDb();
+      if (affected.length > 0) {
+        const ops: Array<(b: WriteBatch) => void> = [];
+        affected.forEach((u) => {
+          const nextTitleUnits = u.titleUnitCodes.filter((c) => c !== code);
+          ops.push((b) => {
+            b.update(doc(db, "users", u.staffId), {
+              unitCode: "",
+              ...(nextTitleUnits.length !== u.titleUnitCodes.length
+                ? { titleUnitCodes: nextTitleUnits }
+                : {}),
+              ...auditFields(user.staffId, false),
+            });
+            b.set(doc(collection(db, "auditLogs")), {
+              actor: user.staffId,
+              actorName: user.name,
+              action: "人員單位異動",
+              targetType: "user",
+              targetId: u.staffId,
+              detail: `單位刪除：職編 ${u.staffId} 單位「${code}」→空白`,
+              before: { unitCode: code },
+              after: { unitCode: "" },
+              createdAt: serverTimestamp(),
+            });
+          });
+        });
+        await commitInBatches(ops);
+      }
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "units", code));
+      batch.set(doc(collection(db, "auditLogs")), {
+        actor: user.staffId,
+        actorName: user.name,
+        action: "單位刪除",
+        targetType: "unit",
+        targetId: code,
+        detail:
+          affected.length > 0
+            ? `刪除單位「${code}」（${affected.length} 位人員的單位已變空白）`
+            : `刪除單位「${code}」`,
+        before: { name: unitRow?.name ?? "", category: unitRow?.category ?? "" },
+        after: null,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      onAction(
+        affected.length > 0
+          ? `單位 ${code} 已刪除（${affected.length} 位人員的單位已變空白）`
+          : `單位 ${code} 已刪除`,
+      );
       await loadMaster();
+      await loadUsers();
     } catch (error) {
       onAction(`刪除失敗：${toErrorMessage(error)}`);
     }
@@ -454,31 +525,67 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     }
   }
 
+  // 職稱刪除（2026-12-06）：不擋刪——有人使用時確認框寫明影響，刪後該等人員的
+  // 職稱變空白（title／titleId 皆清空，不留舊值）。
   async function handleTitleDelete(row: TitleRow) {
     if (!user) return;
+    let affected: Array<{ staffId: string; titleId: string; title: string }> = [];
     try {
       const db = getFirebaseDb();
       const usedSnap = await getDocsFromServer(collection(db, "users"));
-      const hasUsers = usedSnap.docs.some((document) => {
-        const data = document.data();
-        if (data.titleId === row.id) return true;
-        const titleName = typeof data.title === "string" ? data.title : "";
-        return !data.titleId && titleName === row.name;
-      });
-      if (hasUsers) {
-        onAction(`職稱「${row.name}」尚有人員使用，無法刪除`);
-        return;
-      }
+      affected = usedSnap.docs
+        .filter((document) => {
+          const data = document.data();
+          if (data.titleId === row.id) return true;
+          const titleName = typeof data.title === "string" ? data.title : "";
+          return !data.titleId && titleName === row.name;
+        })
+        .map((document) => {
+          const data = document.data();
+          return {
+            staffId: document.id,
+            titleId: typeof data.titleId === "string" ? data.titleId : "",
+            title: typeof data.title === "string" ? data.title : "",
+          };
+        });
     } catch {
       onAction("無權限檢查人員使用情形，請聯絡系統管理員刪除");
       return;
     }
+    const impact =
+      affected.length > 0
+        ? `將有 ${affected.length} 位人員的職稱變成空白（不保留舊值）`
+        : "目前無人員使用此職稱";
     const ok = window.confirm(
-      `確定刪除職稱「${row.name}」？此動作無法復原。`,
+      `確定刪除職稱「${row.name}」？${impact}，此動作無法復原。`,
     );
     if (!ok) return;
     try {
       const db = getFirebaseDb();
+      if (affected.length > 0) {
+        const ops: Array<(b: WriteBatch) => void> = [];
+        affected.forEach((u) => {
+          ops.push((b) => {
+            b.update(doc(db, "users", u.staffId), {
+              title: "",
+              titleId: "",
+              ...auditFields(user.staffId, false),
+            });
+            b.set(doc(collection(db, "auditLogs")), {
+              actor: user.staffId,
+              actorName: user.name,
+              action: "人員職稱異動",
+              targetType: "user",
+              targetId: u.staffId,
+              detail: `職稱刪除：職編 ${u.staffId} 職稱「${row.name}」→空白`,
+              before: { titleId: u.titleId, title: u.title },
+              after: { titleId: "", title: "" },
+              createdAt: serverTimestamp(),
+            });
+          });
+        });
+        await commitInBatches(ops);
+      }
       const batch = writeBatch(db);
       batch.delete(doc(db, "titles", row.id));
       // v1.39.2：刪除職稱一併刪除其權限範本（單位類同名文件）
@@ -489,14 +596,22 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
         action: "職稱刪除",
         targetType: "title",
         targetId: row.id,
-        detail: `刪除職稱「${row.name}」`,
+        detail:
+          affected.length > 0
+            ? `刪除職稱「${row.name}」（${affected.length} 位人員的職稱已變空白）`
+            : `刪除職稱「${row.name}」`,
         before: { name: row.name },
         after: null,
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      onAction(`職稱「${row.name}」已刪除`);
+      onAction(
+        affected.length > 0
+          ? `職稱「${row.name}」已刪除（${affected.length} 位人員的職稱已變空白）`
+          : `職稱「${row.name}」已刪除`,
+      );
       await loadTitles();
+      await loadUsers();
     } catch (error) {
       onAction(`刪除失敗：${toErrorMessage(error)}`);
     }
