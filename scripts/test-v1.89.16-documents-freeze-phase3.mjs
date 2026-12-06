@@ -174,12 +174,12 @@ function submitOk(doc) {
   return result.doc;
 }
 
-/** 依序核准全部六關（審查員須先具名指派）。 */
+/** 依序核准全部五關（v2，組長複審關已移除；審查員須先具名指派）。 */
 function approveAll(doc) {
   let current = doc;
-  const actors = [reviewer, supervisor, leader, officer, convener, deputy];
+  const actors = [reviewer, supervisor, officer, convener, deputy];
   const assignees = { 0: reviewer };
-  for (let index = 0; index < 6; index++) {
+  for (let index = 0; index < 5; index++) {
     const assignee = assignees[index];
     if (assignee) {
       const assigned = lib.assignApprovalStepAssignee(current, index, assignee.id, assignee.name, submitter);

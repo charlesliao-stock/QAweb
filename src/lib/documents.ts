@@ -186,14 +186,28 @@ export interface DocumentApprovalTemplateStep {
 }
 
 /**
- * 預設模板（示意圖七階，2026-12-06 修訂；舊鏈專家×2 已取消）：
- * 七階＝提出申請（第 1 階，提案動作本身，不列為關卡）
- * ＋六關審核（第 2–7 階）：審查員→督導→組長→執行幹事→召集人→副主任。
- * 段別：審查員＋督導為專業審查（須先全過，行政才開放）；
- * 組長→執行幹事→召集人→副主任為行政審查。
+ * 預設模板（v2，2026-12-06 審查流程改版；舊流程 v1 為六關，見 LEGACY_APPROVAL_TEMPLATE_STEPS）：
+ * 五關＝組員審核（審查員）→督導（專業審查段）→執行幹事→召集人→副主任（行政審查段）。
+ * 組長複審關已移除：組長不再是審查決定關，改為流程動作——提出人完成審查表內容後
+ * 送組長，組長分派組員（見 reviewCases.ts submitCaseToLeader／assignCaseReviewer）。
  * 審查員須為第一關（專業段），否則行政閘門會擋下第一關、流程卡死。
+ * 廢止案 v2 只有行政三關（見 reviewCases.ts buildReviewCase，建案時濾掉專業段）。
  */
 export const DEFAULT_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
+  { phase: "專業審查", role: "審查員", enabled: true },
+  { phase: "專業審查", role: "督導", enabled: true },
+  { phase: "行政審查", role: "執行幹事", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", enabled: true },
+  { phase: "行政審查", role: "副主任", enabled: true },
+];
+
+/**
+ * 舊流程 v1 預設六關（審查員→督導→組長→執行幹事→召集人→副主任）：
+ * 只供已建舊案的相容路徑與測試建 v1 案件使用；新案一律走 v2，
+ * normalizeTemplateSteps／resolveApprovalTemplateSteps（預設 v2）會把組長關濾掉，
+ * 新案不再建出。
+ */
+export const LEGACY_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
   { phase: "專業審查", role: "審查員", enabled: true },
   { phase: "專業審查", role: "督導", enabled: true },
   { phase: "行政審查", role: "組長", enabled: true },
@@ -204,6 +218,11 @@ export const DEFAULT_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
 
 /** 模板允許的（段別，角色）組合——設定頁只開關／排序這些，不新增。 */
 export const APPROVAL_TEMPLATE_STEP_KEYS = DEFAULT_APPROVAL_TEMPLATE_STEPS.map(
+  (step) => `${step.phase}／${step.role}`,
+);
+
+/** 舊流程 v1 允許的組合（含組長複審關；只供 v1 相容路徑使用）。 */
+export const LEGACY_APPROVAL_TEMPLATE_STEP_KEYS = LEGACY_APPROVAL_TEMPLATE_STEPS.map(
   (step) => `${step.phase}／${step.role}`,
 );
 
@@ -220,14 +239,18 @@ export function templateKeyFor(category: string, subCategory: string): string {
   return "預設";
 }
 
-/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設六關）。
- * 舊設定檔若含已取消的關卡（例 專家）一律濾掉，避免舊模板把已取消的關卡帶進新案。 */
+/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設五關）。
+ * 舊設定檔若含已取消的關卡（例 專家、v1 的組長複審關）一律濾掉，避免舊模板把已取消的關卡帶進新案。
+ * flowVersion "v1" 時改用舊版六關白名單（含組長關），只供舊案相容路徑使用；新案一律 "v2"。 */
 export function resolveApprovalTemplateSteps(
   templates: Record<string, DocumentApprovalTemplateStep[]>,
   category: string,
   subCategory: string,
+  flowVersion: "v1" | "v2" = "v2",
 ): DocumentApprovalTemplateStep[] {
-  const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
+  const allowed = new Set(
+    flowVersion === "v1" ? LEGACY_APPROVAL_TEMPLATE_STEP_KEYS : APPROVAL_TEMPLATE_STEP_KEYS,
+  );
   const pick = (steps: DocumentApprovalTemplateStep[] | undefined): DocumentApprovalTemplateStep[] | null => {
     if (!Array.isArray(steps) || steps.length === 0) return null;
     const kept = cloneTemplateSteps(steps).filter((step) => allowed.has(`${step.phase}／${step.role}`));
@@ -245,7 +268,9 @@ export function resolveApprovalTemplateSteps(
   return cloneTemplateSteps();
 }
 
-/** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。 */
+/** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。
+ * 注意：審查員關是否開啟不在此檢核（既有缺口，見測試「舊模板檢核不擋審查員關」；
+ * 子類流程儲存時由 validateSubCategoryFlowSteps 另行硬擋）。 */
 export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
   ok: boolean;
   reason: string;
@@ -268,8 +293,8 @@ export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
 
 /**
  * 子類流程儲存檢核（validateTemplateSteps 之外，另要求審查員關開啟）：
- * 審查員關是案件離開「待指派」的入口——關掉它，案件永遠無法指派
- * （舊模板編輯器既有缺口；子類設定儲存時先擋下）。
+ * 審查員關是案件進入「審核中」的入口——關掉它，案件永遠無法分派
+ * （v2：走不出「待組長分派」；v1：走不出「待指派」）。
  */
 export function validateSubCategoryFlowSteps(steps: DocumentApprovalTemplateStep[]): {
   ok: boolean;
@@ -278,7 +303,7 @@ export function validateSubCategoryFlowSteps(steps: DocumentApprovalTemplateStep
   const base = validateTemplateSteps(steps);
   if (!base.ok) return base;
   if (!steps.some((step) => step.enabled && step.role === "審查員")) {
-    return { ok: false, reason: "流程至少須保留「審查員」關，否則案件無法指派、永遠走不出「待指派」。" };
+    return { ok: false, reason: "流程至少須保留「審查員」關，否則案件無法分派、永遠走不出待分派狀態。" };
   }
   return { ok: true, reason: "" };
 }
@@ -387,7 +412,8 @@ export function visibleStepSignatures(
 }
 
 /** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。
- * 已取消的關卡（例 舊案模板內的專家）一律濾掉，不帶進新案。
+ * 已取消的關卡（例 舊案模板內的專家、v1 的組長複審關）一律濾掉，不帶進新案；
+ * flowVersion "v1" 時改用舊版六關白名單（含組長關），只供舊案相容路徑使用。
  * 預設承接人（2026-12-06，D6／D7／P1＋P2）：每關的承接人優先取模板預設值
  * （defaultAssigneeId／defaultAssigneeName，子類設定頁由管理員填）；
  * 模板未填時取 derivedDefaults（與 templateSteps 同順序對齊，由組織即時推導補，
@@ -397,8 +423,11 @@ export function visibleStepSignatures(
 export function buildApprovalSteps(
   templateSteps: DocumentApprovalTemplateStep[],
   derivedDefaults?: Array<{ assigneeId: string; assigneeName: string }>,
+  flowVersion: "v1" | "v2" = "v2",
 ): DocumentApprovalStep[] {
-  const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
+  const allowed = new Set(
+    flowVersion === "v1" ? LEGACY_APPROVAL_TEMPLATE_STEP_KEYS : APPROVAL_TEMPLATE_STEP_KEYS,
+  );
   return templateSteps
     .map((step, index) => {
       if (!step.enabled || !allowed.has(`${step.phase}／${step.role}`)) return null;
@@ -449,9 +478,19 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
   revisionIntervalMonths: 36,
 };
 
+/** 子類負責組別（2026-12-06 審查流程改版 v2，Q4）：
+ * 每個模板 key（類別或類別／子類）可指定負責品管組／工作小組；
+ * reviewWorkGroupId 可空；有值時其 parentGroupId 須等於 reviewGroupId
+ * （建案時由呼叫端／UI 選取時檢查，本檔正規化只檢查格式）。
+ * 解析鏈與模板同一套（子類→類別→「預設」），見 resolveResponsibleGroup。 */
+export interface SubCategoryResponsibleGroup {
+  reviewGroupId: string;
+  reviewWorkGroupId: string;
+}
+
 /** 審核設定（模板＋T4 佔位＋子類管理），存 systemParams/documentApprovalSettings。 */
 export interface DocumentApprovalSettings {
-  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設六關。 */
+  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設五關。 */
   templates: Record<string, DocumentApprovalTemplateStep[]>;
   /** 審核表欄位設定：key（類別或類別／子類）→ 欄位勾選；缺 key 者全部顯示（見 resolveReviewFormFields）。 */
   reviewFormFields: Record<string, ReviewFormFieldSettings>;
@@ -462,6 +501,12 @@ export interface DocumentApprovalSettings {
    * 某類別 key 存在（含空陣列）即以該值為準，逐類別 fallback（見 resolveSubCategories）。
    */
   subCategories: Record<string, string[]>;
+  /**
+   * 子類負責組別（v2）：key（類別或類別／子類）→ 負責品管組／工作小組；
+   * 缺 key 者不寫死，建案時退回文件本身綁定／自動帶入（見 resolveResponsibleGroup）。
+   * 可選（舊呼叫端建 settings literal 時可不帶；正規化一律補為 {}）。
+   */
+  responsibleGroups?: Record<string, SubCategoryResponsibleGroup>;
 }
 
 export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
@@ -471,7 +516,71 @@ export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
   reviewFormFields: {},
   review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
   subCategories: {},
+  responsibleGroups: {},
 };
+
+/**
+ * 解析負責組別（v2，Q4；純函式，供設定頁／提出端 UI 路共用）：
+ * 優先順序——子類設定 ＞ 類別／預設設定 ＞ 文件本身綁定（docGroup）。
+ * docGroup 為空時，呼叫端先以 autoReviewGroupForDoc 的結果代入 docGroup，
+ * 再呼叫本函式，即完成「文件本身 ＞ 自動帶入 ＞ 留空不擋」的後半鏈。
+ * 設定值只認 reviewGroupId 非空的項目；reviewWorkGroupId 可空。
+ * source 供 UI 顯示來源（與 UI 路 ResponsibleGroupSource 同一套詞彙：
+ * 設定鏈命中皆記「子類設定」，文件綁定記「文件綁定」，皆無記「未設定」）。
+ */
+export function resolveResponsibleGroup(
+  settings: Pick<DocumentApprovalSettings, "responsibleGroups"> | null | undefined,
+  templateKey: string,
+  docGroup: { reviewGroupId: string; reviewWorkGroupId: string },
+): {
+  reviewGroupId: string;
+  reviewWorkGroupId: string;
+  source: "子類設定" | "文件綁定" | "未設定";
+} {
+  const groups = settings?.responsibleGroups ?? {};
+  const pick = (key: string): SubCategoryResponsibleGroup | null => {
+    const value = groups[key];
+    if (!value || typeof value !== "object") return null;
+    const reviewGroupId = typeof value.reviewGroupId === "string" ? value.reviewGroupId.trim() : "";
+    if (!reviewGroupId) return null;
+    const reviewWorkGroupId =
+      typeof value.reviewWorkGroupId === "string" ? value.reviewWorkGroupId.trim() : "";
+    return { reviewGroupId, reviewWorkGroupId };
+  };
+  const key = templateKey.trim();
+  const exact = key ? pick(key) : null;
+  if (exact) return { ...exact, source: "子類設定" };
+  const category = key.includes("／") ? key.split("／")[0] : "";
+  const byCategory = category && category !== key ? pick(category) : null;
+  if (byCategory) return { ...byCategory, source: "子類設定" };
+  const fallback = key !== "預設" ? pick("預設") : null;
+  if (fallback) return { ...fallback, source: "子類設定" };
+  const docReviewGroupId = (docGroup.reviewGroupId ?? "").trim();
+  if (docReviewGroupId) {
+    return {
+      reviewGroupId: docReviewGroupId,
+      reviewWorkGroupId: (docGroup.reviewWorkGroupId ?? "").trim(),
+      source: "文件綁定",
+    };
+  }
+  return { reviewGroupId: "", reviewWorkGroupId: "", source: "未設定" };
+}
+
+/** 正規化子類負責組別設定：只認字串 id；reviewGroupId 為空的項目視為未設定、捨棄。 */
+export function normalizeResponsibleGroups(raw: unknown): Record<string, SubCategoryResponsibleGroup> {
+  const out: Record<string, SubCategoryResponsibleGroup> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const reviewGroupId = typeof row.reviewGroupId === "string" ? row.reviewGroupId.trim() : "";
+    if (!reviewGroupId) continue;
+    const reviewWorkGroupId =
+      typeof row.reviewWorkGroupId === "string" ? row.reviewWorkGroupId.trim() : "";
+    out[key] = { reviewGroupId, reviewWorkGroupId };
+  }
+  return out;
+}
 
 function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | null {
   if (!Array.isArray(raw)) return null;
@@ -503,11 +612,15 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
     reviewFormFields: {},
     review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
     subCategories: {},
+    responsibleGroups: {},
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
   if (data.subCategories && typeof data.subCategories === "object") {
     base.subCategories = normalizeSubCategories(data.subCategories);
+  }
+  if (data.responsibleGroups && typeof data.responsibleGroups === "object") {
+    base.responsibleGroups = normalizeResponsibleGroups(data.responsibleGroups);
   }
   if (data.templates && typeof data.templates === "object") {
     for (const [key, value] of Object.entries(data.templates as Record<string, unknown>)) {
@@ -549,7 +662,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {} };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {} };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -559,7 +672,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {} },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {} },
     { merge: true },
   );
   logAudit(db(), {
@@ -568,7 +681,7 @@ export async function saveApprovalSettings(
     action: "更新文件審核模板與定期審閱設定",
     targetType: "documentApprovalSettings",
     targetId: DOCUMENT_APPROVAL_SETTINGS_DOC,
-    detail: "簽核模板（關卡開關／順序）、子類審核流程與審核表欄位設定、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
+    detail: "簽核模板（關卡開關／順序）、子類審核流程與審核表欄位設定、子類負責組別設定、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
   });
 }
 
@@ -594,16 +707,17 @@ export function currentApprovalStepIndex(item: GuidelineDoc): number {
   return item.approvalSteps.findIndex((step) => step.decision === "待審核");
 }
 
-/** 專業審查是否全部完成（行政審查的開門條件）。 */
+/** 專業審查是否全部完成（行政審查的開門條件）。
+ * 無專業段關卡時視為已完成（v2 廢止案只有行政三關，不設專業段，不可因此卡死）。 */
 export function professionalReviewComplete(item: GuidelineDoc): boolean {
   const professional = item.approvalSteps.filter((step) => step.phase === "專業審查");
-  return professional.length > 0 && professional.every((step) => step.decision === "核准");
+  return professional.length === 0 || professional.every((step) => step.decision === "核准");
 }
 
 /**
  * NQMIS 三項 (a)：文件申請 checklist 進度（純函式，由現有欄位算出，不新增集合）。
- * 審查順序（示意圖七階）：提出申請 → 審查員審核 → 督導審查 → 組長複審 →
- * 執行幹事檢核 → 召集人核准 → 副主任核准生效。
+ * 審查順序（v2）：提出申請 → 審查員審核 → 督導審查 →
+ * 執行幹事檢核 → 召集人核准 → 副主任核准生效（組長改為送組長／分派動作，不列為關卡）。
  * 進度以「已核准關卡數／總關卡數」計，制定日期另以 announceDate 是否已填
  * 單獨呈現（announced）；制定日期未填時不算完成。submitForReview() 的
  * 8 項審查表阻擋條件不動，原型前四項是否併入亦未定案、不併入。
@@ -612,7 +726,6 @@ export const DOCUMENT_REVIEW_ORDER = [
   "提出申請",
   "審查員審核",
   "督導審查",
-  "組長複審",
   "執行幹事檢核",
   "召集人核准",
   "副主任核准生效",

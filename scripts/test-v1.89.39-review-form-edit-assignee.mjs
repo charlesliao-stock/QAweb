@@ -1,6 +1,9 @@
 /**
  * 審查表：提交後編輯＋每關預設承接人斷言測試（2026-12-06，v1.89.39 未升版）：
  * 計畫檔 review_form_edit_next_step_plan.md §4.1／§4.2，定案點 D1–D12 採計畫建議預設值。
+ * 2026-12-06 審查流程改版 v2 後，本檔釘住 v1 舊流程相容路徑（LEGACY 六關＋flowVersion v1），
+ * 因本檔斷言含組長關預設承接人、下一關組長送關檢查等 v1 專屬行為；
+ * 新案預設 v2 五關／待完成內容見 test-v1.89.39-review-flow-v2。
  *
  * 1. 提交後編輯 updateReviewCaseSubmission：五欄全開（D1）、窗口沿用 canEditForm（D2）、
  *    已核准關不重走（D3，只留 history）、不通知（D4）、退回案不可改（D5）。
@@ -44,7 +47,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/review-form-edit-assignee-test.ts",
   `export { buildReviewCaseForDoc, assignCaseReviewer, assignCaseStepAssignee, decideCaseStep, returnCaseStepToPrevious, updateReviewCaseSubmission, currentCaseStepIndex, normalizeReviewCase } from "${ROOT}/src/lib/reviewCases";\n` +
-    `export { emptyGuidelineDoc, cloneTemplateSteps, buildApprovalSteps, normalizeDocumentApprovalSettings, DEFAULT_APPROVAL_TEMPLATE_STEPS } from "${ROOT}/src/lib/documents";\n` +
+    `export { emptyGuidelineDoc, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS, buildApprovalSteps, normalizeDocumentApprovalSettings, DEFAULT_APPROVAL_TEMPLATE_STEPS } from "${ROOT}/src/lib/documents";\n` +
     `export { buildApprovalScope, resolveStepAssigneeDefaults, stepHasCandidate, findSupervisors, findDeputyDirectors } from "${ROOT}/src/lib/orgStructure";\n`,
 );
 await build({
@@ -108,7 +111,8 @@ function makeDoc(over = {}) {
 function makeCase(kind = "修訂", opts = {}) {
   const doc = makeDoc();
   const scope = scopeOf(doc);
-  const steps = opts.templateSteps ?? lib.cloneTemplateSteps();
+  // v1 相容路徑：舊六關模板＋flowVersion v1（組長關、待指派初值）。
+  const steps = opts.templateSteps ?? lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS);
   const defaults =
     opts.withDefaults === false
       ? undefined
@@ -133,7 +137,7 @@ function makeCase(kind = "修訂", opts = {}) {
     { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds },
     actor,
     [],
-    defaults ? { stepAssigneeDefaults: defaults } : undefined,
+    defaults ? { stepAssigneeDefaults: defaults, flowVersion: "v1" } : { flowVersion: "v1" },
   );
   assert(result.ok, `建案應成功（${kind}）：${result.reason}`);
   return { doc: result.doc, reviewCase: result.reviewCase };
@@ -247,12 +251,12 @@ check("提交後編輯：修訂案修訂內容不可改為空、廢止案廢止�
 /* ---------------- 2. 模板預設承接人 ---------------- */
 
 check("模板預設承接人：buildApprovalSteps 快照進關卡；審查員關模板預設被忽略", () => {
-  const steps = lib.cloneTemplateSteps();
+  const steps = lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS);
   steps[0].defaultAssigneeId = "1006";
   steps[0].defaultAssigneeName = "趙組員";
   steps[1].defaultAssigneeId = "1002";
   steps[1].defaultAssigneeName = "王督導";
-  const built = lib.buildApprovalSteps(steps);
+  const built = lib.buildApprovalSteps(steps, undefined, "v1");
   assert(built.length === 6, "應建出六關");
   assert(!built[0].assigneeId, "審查員關維持組長指派，模板預設承接人應被忽略");
   assert(built[1].assigneeId === "1002" && built[1].assigneeName === "王督導", "督導關應帶入模板預設承接人");
@@ -260,7 +264,7 @@ check("模板預設承接人：buildApprovalSteps 快照進關卡；審查員關
 });
 
 check("模板預設承接人：模板優先於組織推導；關閉的關不錯位對齊", () => {
-  const steps = lib.cloneTemplateSteps();
+  const steps = lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS);
   steps[1].defaultAssigneeId = "1009";
   steps[1].defaultAssigneeName = "周督導";
   steps[2].enabled = false; // 組長關關閉
@@ -270,7 +274,7 @@ check("模板預設承接人：模板優先於組織推導；關閉的關不錯�
     reviewWorkGroupId: "g-ward-w1",
     users,
   });
-  const built = lib.buildApprovalSteps(steps, derived);
+  const built = lib.buildApprovalSteps(steps, derived, "v1");
   const byRole = Object.fromEntries(built.map((s) => [s.role, s]));
   assert(byRole["督導"].assigneeId === "1009", "模板有填時應優先於組織推導（周督導，非王督導）");
   assert(!byRole["組長"], "關閉的組長關不應建出");
@@ -299,14 +303,14 @@ check("模板預設承接人：normalize 解析（職編＋姓名齊全才收）
 
 check("組織推導（D6 預設值）：組長／召集人／執行幹事取負責組小組第一位；督導／副主任取職稱第一位；審查員留空", () => {
   const scope = scopeOf(makeDoc());
-  const defaults = lib.resolveStepAssigneeDefaults(lib.cloneTemplateSteps(), {
+  const defaults = lib.resolveStepAssigneeDefaults(lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS), {
     scope,
     reviewGroupId: "g-ward",
     reviewWorkGroupId: "g-ward-w1",
     users,
   });
   const byRole = {};
-  lib.cloneTemplateSteps().forEach((step, i) => {
+  lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS).forEach((step, i) => {
     byRole[step.role] = defaults[i];
   });
   assert(byRole["審查員"].assigneeId === "", "審查員不推導（維持組長指派）");

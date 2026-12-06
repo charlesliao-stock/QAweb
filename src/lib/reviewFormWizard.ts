@@ -14,6 +14,10 @@
  * documents.ts resolveReviewFormFields 解析並寫入，設定變更不影響已建案件），
  * 由 `resolveWizardCheckItems(template, reviewCase.reviewFormFields)` 轉接；
  * 快照為空／舊案時全部顯示。欄位設定模型唯一來源是 documents.ts，本檔不另訂。
+ *
+ * v2（2026-12-06 審查流程改版，Q1）：新增 isReviewFormReadyForLeader——
+ * 提出人送組長前的「內容完成」判定（適用內容關 100% 才算完成，廢止案只看廢止理由）。
+ * 核准閘門本身仍不引用 wizard 進度（decideCaseStep 不檢查），完成檢查只擋「送組長」。
  */
 import type { DocumentApprovalStep, ReviewFormFieldSettings } from "./documents";
 import type { ReviewCase } from "./reviewCases";
@@ -534,6 +538,51 @@ function phaseStepProgress(
     total: rows.length,
     detail: `${done} / ${rows.length} 關已通過`,
   };
+}
+
+/**
+ * 送組長完成判定（v2，Q1；純函式）：
+ * 以 computeWizardProgress 的「內容關」（申請單位填寫／確認事項／民眾簽名）為準，
+ * 適用關皆 100% 才算完成；專業／行政審查段與公告關不列入（它們發生在送組長之後）。
+ * - 非衛教類民眾簽名不適用（pct null）不計入；衛教教材須三項全完成。
+ * - 確認事項全數不適用時該關 pct 為 100，算完成。
+ * - 廢止案（Q3）：只要廢止理由有填即算完成，其餘項目不用填。
+ * 本函式只判定「內容是否完成」，不檢查狀態／送件人——送件閘門由
+ * reviewCases.submitCaseToLeader 執行（狀態須為待完成內容、須為提出人或管理員）。
+ */
+export interface ReviewFormReadiness {
+  ready: boolean;
+  reasons: string[];
+  progress: WizardProgress;
+}
+
+export function isReviewFormReadyForLeader(
+  reviewCase: ReviewCase,
+  opts: { template: ReviewFormTemplate; fields: ReviewFormCheckItem[]; subCategory: string },
+): ReviewFormReadiness {
+  const progress = computeWizardProgress({
+    reviewCase,
+    template: opts.template,
+    fields: opts.fields,
+    checklist: reviewCase.formChecklist,
+    publicSignature: reviewCase.publicSignature,
+    subCategory: opts.subCategory,
+  });
+  if (reviewCase.kind === "廢止") {
+    const ready = reviewCase.abolishReason.trim() !== "";
+    return {
+      ready,
+      reasons: ready ? [] : ["請填寫廢止理由"],
+      progress,
+    };
+  }
+  const reasons: string[] = [];
+  for (const step of progress.steps) {
+    if (step.id !== "apply" && step.id !== "confirm" && step.id !== "public") continue;
+    if (step.pct === null) continue;
+    if (step.pct !== 100) reasons.push(`「${step.label}」尚未完成（${step.detail}）`);
+  }
+  return { ready: reasons.length === 0, reasons, progress };
 }
 
 /**

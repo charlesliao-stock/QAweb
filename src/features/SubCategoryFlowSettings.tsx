@@ -2,7 +2,7 @@
  * 子類審核流程＋審核表欄位勾選設定（v1.89.34；示意圖 settingsFlowGrid／flowEditor）：
  * 設定頁內的子類方塊格，點方塊開編輯器，改該子類的審核流程與審核表欄位。
  *
- * - 流程：現行六關的開關＋排序（T1 B 模型），寫入既有 templates 紀錄
+ * - 流程：現行五關的開關＋排序（T1 B 模型），寫入既有 templates 紀錄
  *  （key＝子類名或「護理指標／結果類」等，見 documents.ts）；關卡名稱固定、
  *  不新增自訂關卡——自訂關卡（技術評核／數據驗證／易讀性
  *  審查等）須另案改狀態機（無審查員關時案件走不出「待指派」），本次不做。
@@ -14,8 +14,13 @@
  * - 儲存只寫該子類（每子類一顆儲存鈕），新案才套用；已送審案件照原流程
  *   與原欄位走完（案件建立時已快照，見 reviewCases.ts）。
  * - 本元件不呈現審查表逐關 UI（另一路負責），只做設定與快照所需的解析。
+ * v1.89.39-review-flow-v2-ui（2026-12-06，新流程 UI 層，未推版）：
+ * 每子類編輯器加「負責品管組／工作小組」下拉（品管組→工作小組連動，
+ * 皆可留空＝未設），方塊摘要顯示負責組別（未設顯示「依文件自動帶入」），
+ * 儲存寫入 settings.responsibleGroups[templateKey]（模型已擴充
+ * DocumentApprovalSettings，saveApprovalSettings 會持久化）。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   cloneTemplateSteps,
   confirmItemsForCategory,
@@ -23,8 +28,10 @@ import {
   defaultReviewFormFields,
   DOCUMENT_FLOW_TARGETS,
   INDICATOR_FLOW_TARGETS,
+  normalizeResponsibleGroups,
   normalizeReviewFormFields,
   resolveApprovalTemplateSteps,
+  resolveResponsibleGroup,
   resolveReviewFormFields,
   saveApprovalSettings,
   templateKeyFor,
@@ -34,15 +41,22 @@ import {
   type DocumentApprovalTemplateStep,
   type ReviewFormFieldSettings,
   type SubCategoryFlowTarget,
+  type SubCategoryResponsibleGroup,
 } from "../lib/documents";
 import {
+  autoReviewGroupForDoc,
   findDeputyDirectors,
   findSupervisors,
   ORG_ROLE_CONVENER,
   ORG_ROLE_LEADER,
   ORG_ROLE_OFFICER,
+  topLevelGroups,
+  workGroupsOf,
+  type OrgGroupInput,
+  type OrgUnitInput,
   type OrgUserInput,
 } from "../lib/orgStructure";
+import { loadRefCollection } from "../lib/refLoad";
 import { toErrorMessage } from "../lib/errors";
 import "./SubCategoryFlowSettings.css";
 
@@ -59,6 +73,11 @@ interface SubCategoryFlowSettingsProps {
    * 文件頁傳 reviewFormUsers（開過審查表才載入）、指標頁傳 users（進頁即載入）。
    */
   users?: OrgUserInput[];
+  /**
+   * 組織架構群組（選填，供負責品管組／工作小組下拉用；未傳時本元件自行
+   * 讀取 groups 集合，讀不到時下拉停用、不擋其他設定）。
+   */
+  groups?: OrgGroupInput[];
 }
 
 function stepKey(step: DocumentApprovalTemplateStep): string {
@@ -118,6 +137,114 @@ function defaultAssigneeCandidates(
   }
 }
 
+/* ================= 負責品管組／工作小組（v2 新流程，2026-12-06） ================= */
+
+/** 子類負責組別設定值（存 settings.responsibleGroups[templateKey]，型別見 documents.ts）。 */
+export type ResponsibleGroupSetting = SubCategoryResponsibleGroup;
+
+export type ResponsibleGroupSource =
+  | "子類設定"
+  | "類別／預設設定"
+  | "文件綁定"
+  | "自動帶入"
+  | "未設定";
+
+export interface ResponsibleGroupResolution extends ResponsibleGroupSetting {
+  source: ResponsibleGroupSource;
+}
+
+/** 讀取 settings.responsibleGroups（正規化：只認 reviewGroupId 非空的項目）。 */
+export function responsibleGroupsOf(
+  settings: DocumentApprovalSettings | null,
+): Record<string, ResponsibleGroupSetting> {
+  return normalizeResponsibleGroups(settings?.responsibleGroups ?? {});
+}
+
+/** 子類負責組別設定解析（子類→類別→「預設」，不含文件綁定／自動帶入）；皆無回 null。 */
+export function resolveSubCategoryResponsibleGroup(
+  settings: DocumentApprovalSettings | null,
+  category: string,
+  subCategory: string,
+): ResponsibleGroupSetting | null {
+  const resolved = resolveResponsibleGroup(
+    settings,
+    templateKeyFor(category, subCategory),
+    { reviewGroupId: "", reviewWorkGroupId: "" },
+  );
+  if (resolved.source === "未設定") return null;
+  return { reviewGroupId: resolved.reviewGroupId, reviewWorkGroupId: resolved.reviewWorkGroupId };
+}
+
+/** 工作小組與品管組一致性：工作小組的 parentGroupId 須等於品管組；
+ * 品管組未填時由工作小組反推父組；群組資料未載入（查無該小組）時不擅自清空，沿用原值。 */
+function consistentResponsibleGroup(
+  groups: OrgGroupInput[],
+  setting: ResponsibleGroupSetting,
+): ResponsibleGroupSetting {
+  const { reviewGroupId, reviewWorkGroupId } = setting;
+  if (!reviewWorkGroupId) return setting;
+  const workGroup = groups.find((g) => g.id === reviewWorkGroupId);
+  if (!workGroup) return setting;
+  const parentId = workGroup.parentGroupId ?? "";
+  if (!reviewGroupId) return { reviewGroupId: parentId, reviewWorkGroupId };
+  if (!parentId || parentId === reviewGroupId) return setting;
+  return { reviewGroupId, reviewWorkGroupId: "" };
+}
+
+/**
+ * 提出端負責組別解析（Q4：無子類走文件本身的負責組別），完整優先順序：
+ * 子類設定 ＞ 類別／預設設定（documents.resolveResponsibleGroup）＞ 文件本身綁定
+ * ＞ 自動帶入（autoReviewGroupForDoc：類別同名品管組→擬定單位所屬品管組）＞ 未設定。
+ * 模型函式本身不做自動帶入：文件未綁定時先把自動帶入結果代入 docGroup 再呼叫，
+ * 來源為自動帶入時顯示「自動帶入」而非「文件綁定」。
+ * 工作小組與品管組不一致時，工作小組視為無效、只留品管組。
+ */
+export function resolveResponsibleGroupForDoc(args: {
+  settings: DocumentApprovalSettings | null;
+  category: string;
+  subCategory: string;
+  docGroup: ResponsibleGroupSetting;
+  ownerUnit: string;
+  groups: OrgGroupInput[];
+  units: OrgUnitInput[];
+}): ResponsibleGroupResolution {
+  const { settings, category, subCategory, docGroup, ownerUnit, groups, units } = args;
+  const templateKey = templateKeyFor(category, subCategory);
+  const auto = autoReviewGroupForDoc(category, ownerUnit, groups, units);
+  const docBound = docGroup.reviewGroupId.trim() || docGroup.reviewWorkGroupId.trim();
+  const effectiveDocGroup = docBound
+    ? {
+        reviewGroupId: docGroup.reviewGroupId.trim(),
+        reviewWorkGroupId: docGroup.reviewWorkGroupId.trim(),
+      }
+    : { reviewGroupId: auto.reviewGroupId, reviewWorkGroupId: auto.reviewWorkGroupId };
+  const resolved = resolveResponsibleGroup(settings, templateKey, effectiveDocGroup);
+  const source: ResponsibleGroupSource =
+    resolved.source === "文件綁定" && !docBound && !!auto.reviewGroupId
+      ? "自動帶入"
+      : resolved.source;
+  return {
+    ...consistentResponsibleGroup(groups, {
+      reviewGroupId: resolved.reviewGroupId,
+      reviewWorkGroupId: resolved.reviewWorkGroupId,
+    }),
+    source,
+  };
+}
+
+/** 方塊摘要用負責組別文字（未設顯示「依文件自動帶入」）。 */
+export function responsibleGroupSummary(
+  setting: ResponsibleGroupSetting | null,
+  groups: OrgGroupInput[],
+): string {
+  if (!setting) return "依文件自動帶入";
+  const name = (id: string) => groups.find((g) => g.id === id)?.name ?? "";
+  const parts: string[] = [];
+  if (setting.reviewGroupId) parts.push(name(setting.reviewGroupId) || "已設定");
+  if (setting.reviewWorkGroupId) parts.push(name(setting.reviewWorkGroupId) || "已設定");
+  return parts.length > 0 ? `負責：${parts.join("／")}` : "依文件自動帶入";
+}
+
 export default function SubCategoryFlowSettings({
   scope,
   settings,
@@ -125,6 +252,7 @@ export default function SubCategoryFlowSettings({
   onSaved,
   onError,
   users = [],
+  groups,
 }: SubCategoryFlowSettingsProps) {
   const targets = scope === "文件" ? DOCUMENT_FLOW_TARGETS : INDICATOR_FLOW_TARGETS;
   const [selectedTarget, setSelectedTarget] = useState<SubCategoryFlowTarget | null>(null);
@@ -133,8 +261,40 @@ export default function SubCategoryFlowSettings({
   const [draftFields, setDraftFields] = useState<ReviewFormFieldSettings>(() =>
     defaultReviewFormFields(),
   );
+  // 負責品管組／工作小組草稿（v2）：只存該子類 key 的設定值，皆空＝未設。
+  const [draftGroupId, setDraftGroupId] = useState("");
+  const [draftWorkGroupId, setDraftWorkGroupId] = useState("");
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
+  // 組織架構未由呼叫端傳入時自行讀取（指標頁設定入口未傳 groups 時用）。
+  const [internalGroups, setInternalGroups] = useState<OrgGroupInput[] | null>(null);
+  useEffect(() => {
+    if (groups !== undefined) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const snap = await loadRefCollection("groups");
+        if (!alive) return;
+        setInternalGroups(
+          snap.docs.map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              name: typeof data.name === "string" ? data.name : d.id,
+              parentGroupId: typeof data.parentGroupId === "string" ? data.parentGroupId : "",
+              reportChain: Array.isArray(data.reportChain) ? data.reportChain.map(String) : [],
+            };
+          }),
+        );
+      } catch {
+        if (alive) setInternalGroups([]);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [groups]);
+  const effectiveGroups = groups ?? internalGroups ?? [];
 
   const openEditor = (target: SubCategoryFlowTarget) => {
     setSelectedTarget(target);
@@ -145,6 +305,9 @@ export default function SubCategoryFlowSettings({
     setDraftFields(
       resolveReviewFormFields(settings?.reviewFormFields ?? {}, target.category, target.subCategory),
     );
+    const stored = responsibleGroupsOf(settings)[templateKeyFor(target.category, target.subCategory)];
+    setDraftGroupId(stored?.reviewGroupId ?? "");
+    setDraftWorkGroupId(stored?.reviewWorkGroupId ?? "");
     setLocalError("");
   };
 
@@ -171,13 +334,24 @@ export default function SubCategoryFlowSettings({
     setSaving(true);
     setLocalError("");
     try {
-      const next: DocumentApprovalSettings = {
+      const storedGroups = responsibleGroupsOf(settings);
+      const nextResponsibleGroups = { ...storedGroups };
+      if (draftGroupId.trim() || draftWorkGroupId.trim()) {
+        nextResponsibleGroups[selectedKey] = {
+          reviewGroupId: draftGroupId.trim(),
+          reviewWorkGroupId: draftWorkGroupId.trim(),
+        };
+      } else {
+        delete nextResponsibleGroups[selectedKey];
+      }
+      const next = {
         ...settings,
         templates: { ...settings.templates, [selectedKey]: cloneTemplateSteps(draftSteps) },
         reviewFormFields: {
           ...settings.reviewFormFields,
           [selectedKey]: normalizeReviewFormFields(draftFields),
         },
+        responsibleGroups: nextResponsibleGroups,
       };
       await saveApprovalSettings(next, actor);
       onSaved(next);
@@ -197,7 +371,7 @@ export default function SubCategoryFlowSettings({
   return (
     <div>
       <p className="settings-note">
-        各子類的審查流程與審核表欄位只在這裡設定：點方塊開編輯器，改流程（開關／排序現行六關）、每關預設承接人與審核表欄位（送審者作答內容、各項確認、各關審核後簽章）；每子類各自儲存，只寫該子類，新案才套用，已送審案件照原流程與原欄位走完。
+        各子類的審查流程與審核表欄位只在這裡設定：點方塊開編輯器，改流程（開關／排序現行五關）、每關預設承接人與審核表欄位（送審者作答內容、各項確認、各關審核後簽章），以及負責品管組／工作小組；每子類各自儲存，只寫該子類，新案才套用，已送審案件照原流程與原欄位走完。
       </p>
       <div className="subcat-flow-grid">
         {targets.map((target) => {
@@ -216,6 +390,11 @@ export default function SubCategoryFlowSettings({
           const defaultCount = steps.filter(
             (step) => step.enabled && step.defaultAssigneeId && step.defaultAssigneeName,
           ).length;
+          const groupSetting = resolveSubCategoryResponsibleGroup(
+            settings,
+            target.category,
+            target.subCategory,
+          );
           return (
             <article
               key={key}
@@ -228,6 +407,9 @@ export default function SubCategoryFlowSettings({
               <div className="subcat-flow-meta">{enabledCount} 關</div>
               <div className="subcat-flow-summary">{flowSummary(steps)}</div>
               <div className="subcat-flow-meta">{fieldsSummary(fields, steps)}</div>
+              <div className="subcat-flow-meta">
+                {responsibleGroupSummary(groupSetting, effectiveGroups)}
+              </div>
               {defaultCount > 0 && (
                 <div className="subcat-flow-meta">預設承接人 {defaultCount} 關</div>
               )}
@@ -251,7 +433,7 @@ export default function SubCategoryFlowSettings({
             編輯流程：{selectedTarget.label}（目前 {enabledSteps.length} 關）
           </h4>
           <p className="settings-note">
-            可改關卡開關與順序，並為每關設一位預設承接人（審查員除外，由組長指派；未填時建案由該案負責組／小組推導）；關卡名稱固定為現行六關，不新增（自訂關卡須另案改狀態機）。儲存後，該子類方塊與新案審查表會立即套用新流程與欄位。
+            可改關卡開關與順序，並為每關設一位預設承接人（審查員除外，由組長指派；未填時建案由該案負責組／小組推導）；關卡名稱固定為現行五關，不新增（自訂關卡須另案改狀態機）。儲存後，該子類方塊與新案審查表會立即套用新流程與欄位。
           </p>
           {localError && (
             <p className="settings-note" role="alert">
@@ -376,10 +558,57 @@ export default function SubCategoryFlowSettings({
               className="button button-outline"
               onClick={() => setDraftSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}
             >
-              恢復預設六關
+              恢復預設五關
             </button>
           </div>
 
+          <h4>審核表欄位（{selectedTarget.label}）</h4>
+          <h4>負責品管組／工作小組（{selectedTarget.label}）</h4>
+          <p className="settings-note">
+            此子類審查表案的負責品管組與工作小組；未設時依文件本身的負責組別帶入（無子類走文件本身的負責組別）。提出時可再改選本次建案值，不回寫此處設定。
+          </p>
+          {effectiveGroups.length === 0 ? (
+            <p className="settings-note">組織架構尚未載入，負責組別下拉無法使用；請確認組織架構資料後再設定。</p>
+          ) : (
+            <>
+              <label className="form-field">
+                負責品管組（未設＝依文件自動帶入）
+                <select
+                  className="text-input"
+                  value={draftGroupId}
+                  onChange={(event) => {
+                    setDraftGroupId(event.target.value);
+                    setDraftWorkGroupId("");
+                  }}
+                  aria-label="負責品管組"
+                >
+                  <option value="">（未設定）</option>
+                  {topLevelGroups(effectiveGroups).map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-field">
+                負責工作小組（未設＝不指定小組；先選品管組）
+                <select
+                  className="text-input"
+                  value={draftWorkGroupId}
+                  onChange={(event) => setDraftWorkGroupId(event.target.value)}
+                  disabled={!draftGroupId}
+                  aria-label="負責工作小組"
+                >
+                  <option value="">（未設定）</option>
+                  {workGroupsOf(effectiveGroups, draftGroupId).map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <h4>審核表欄位（{selectedTarget.label}）</h4>
           <label className="form-field">
             <input

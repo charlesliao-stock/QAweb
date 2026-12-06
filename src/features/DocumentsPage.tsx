@@ -28,13 +28,23 @@
  *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
  *   標題下方說明移除。
  * v1.89.34：子類審核流程＋審核表欄位勾選設定（設定頁子類方塊，建案快照流程與欄位）。
+ * v1.89.39-review-flow-v2-ui（2026-12-06，新流程 UI 層，未推版）：
+ * 提出端改走新流程——制定改開審查表建案（ReviewCaseKind「制定」，不再走舊
+ * submitForReview 直審）；建案狀態為「待完成內容」（暫存），提出端負責組別
+ * 顯示解析結果與來源、提出人可改選本次建案值（不回寫子類設定）。
+ * 模型路（reviewCases／documents／reviewFormWizard）已提供 v2 介面：
+ * buildReviewCaseForDoc 直接建 v2 案（狀態「待完成內容」、flowVersion "v2"、
+ * 五關／廢止三關；options.responsibleGroup 帶入解析後的負責組別）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, Settings, X } from "lucide-react";
 import "./capa/capa.css";
-import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
+import SubCategoryFlowSettings, {
+  resolveResponsibleGroupForDoc,
+  type ResponsibleGroupSource,
+} from "./SubCategoryFlowSettings";
 import {
   EmptyState,
   FilterPanel,
@@ -131,7 +141,6 @@ import {
   saveGuidelineDocVersionSnapshot,
   saveReceipt,
   saveReviewCase,
-  submitForReview,
   templateKeyFor,
   validateTemplateSteps,
   writeImportedGuidelineDoc,
@@ -221,7 +230,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [subCategoryFilter, setSubCategoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   // 組織架構（2026-12-05，Q8 B）：負責審核的品管組／工作小組。
-  // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供六關組別限定。
+  // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供五關組別限定。
   const [reviewGroups, setReviewGroups] = useState<OrgGroupInput[]>([]);
   const [reviewUnits, setReviewUnits] = useState<OrgUnitInput[]>([]);
   const [reviewGroupFilter, setReviewGroupFilter] = useState("");
@@ -234,8 +243,14 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [selectedId, setSelectedId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<GuidelineDoc | null>(null);
-  // v1.89.27：審查表（提出審閱／修訂／廢止一律先開審查表，送出後建案、進七階）
+  // v1.89.27：審查表（提出審閱／修訂／廢止一律先開審查表，送出後建案、進五關）
+  // v1.89.39-review-flow-v2-ui：制定亦走審查表案（kind 加「制定」）；建案為
+  // 「待完成內容」（暫存），提出人填完 wizard 內容後送組長。
   const [reviewFormTarget, setReviewFormTarget] = useState<{ doc: GuidelineDoc; kind: ReviewCaseKind } | null>(null);
+  // 提出 modal 本次建案的負責組別（可改選，不回寫子類設定）與解析來源。
+  const [reviewFormGroupId, setReviewFormGroupId] = useState("");
+  const [reviewFormWorkGroupId, setReviewFormWorkGroupId] = useState("");
+  const [reviewFormGroupSource, setReviewFormGroupSource] = useState<ResponsibleGroupSource>("未設定");
   // 送審中重提提示（示意圖）：已有進行中審查表案時不直接開表單，先彈提示、導向待我審核。
   const [pendingCasePrompt, setPendingCasePrompt] = useState<{ doc: GuidelineDoc; openCase: ReviewCase } | null>(null);
   const [reviewFormMain, setReviewFormMain] = useState("");
@@ -284,7 +299,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [reviewCases, setReviewCases] = useState<DocumentReviewCase[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const autoAssignedRef = useRef(false);
-  // v1.89.27：審查表案（reviewCases；提出審閱／修訂／廢止的七階案件）
+  // v1.89.27：審查表案（reviewCases；提出審閱／修訂／廢止／制定的審查表案件）
   const [approvalCases, setApprovalCases] = useState<ReviewCase[]>([]);
   // 第 5 期：批次匯入
   const [importOpen, setImportOpen] = useState(false);
@@ -536,7 +551,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     return all;
   }, [categoryFilter, effectiveSubCategories]);
 
-  // 切換模板對象時，載入該對象的關卡（未設定者用預設六關）。
+  // 切換模板對象時，載入該對象的關卡（未設定者用預設五關）。
   const openTemplateFor = (key: string) => {
     setTemplateKey(key);
     const steps = settings ? resolveApprovalTemplateSteps(settings.templates, key.includes("／") ? key.split("／")[0] : key, key.includes("／") ? key.split("／")[1] : "") : cloneTemplateSteps();
@@ -583,6 +598,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           manualRemindEnabled,
         },
         subCategories: subCategoriesFromText(subCategoryText),
+        // 子類負責組別設定由子類流程設定器各自儲存，此處只原樣帶回、不清空。
+        responsibleGroups: settings.responsibleGroups ?? {},
       };
       await saveApprovalSettings(next, { id: actorId, name: actorName });
       setSettings(next);
@@ -628,6 +645,10 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
 
   // v1.89.34：審查表提出守衛（比照指標頁 reviewGuard）——審查中案件存在時，審閱／修訂／
   // 廢止入口直接停用並顯示原因（不再點了才彈提示）；編輯基本資料不經此守衛。
+  // v1.89.34：審查表提出守衛（比照指標頁 reviewGuard）——審查中案件存在時，審閱／修訂／
+  // 廢止入口直接停用並顯示原因（不再點了才彈提示）；編輯基本資料不經此守衛。
+  // v1.89.39-review-flow-v2-ui：加「制定」（只有初版草稿可提）；進行中案件檢查
+  // 已含 v2 狀態（待完成內容／待組長分派，見 reviewCases.openReviewCaseForTarget）。
   const reviewGuard = (item: GuidelineDoc, kind: ReviewCaseKind): string => {
     if (!canEdit) return "無文件管理寫入權限，請聯絡系統管理員";
     if (openReviewCaseForTarget(item.id, approvalCases)) {
@@ -635,6 +656,12 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     }
     if (kind === "廢止") {
       if (item.status === "廢止") return "此文件已廢止。";
+      return "";
+    }
+    if (kind === "制定") {
+      if (item.status !== "草稿" || item.revisionOfVersion) {
+        return "只有初版草稿可以提出制定。";
+      }
       return "";
     }
     // 審閱／修訂：沿用現行狀態限制（正式或送審中可提）。
@@ -647,7 +674,10 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   };
 
   // v1.89.27：開審查表（提出審閱／修訂／廢止三分流；負責組／小組由文件自動帶入，
-  // 送出後建案、文件改送審中，進入七階，不能直接生效）。
+  // 送出後建案、文件改送審中，進入五關，不能直接生效）。
+  // v1.89.39-review-flow-v2-ui：加「制定」；開表單時先解析負責組別
+  // （子類設定＞類別／預設設定＞文件綁定＞自動帶入，見 resolveResponsibleGroupForDoc），
+  // 提出人可在 modal 改選本次建案值（不回寫子類設定）。
   const openReviewForm = (item: GuidelineDoc, kind: ReviewCaseKind) => {
     if (!canEdit) return;
     const openCase = openReviewCaseForTarget(item.id, approvalCases);
@@ -659,6 +689,18 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     setReviewFormMain("");
     setReviewFormImpact("");
     setReviewFormAlternative("");
+    const resolution = resolveResponsibleGroupForDoc({
+      settings,
+      category: item.category,
+      subCategory: item.subCategory,
+      docGroup: { reviewGroupId: item.reviewGroupId, reviewWorkGroupId: item.reviewWorkGroupId },
+      ownerUnit: item.ownerUnit,
+      groups: reviewGroups,
+      units: reviewUnits,
+    });
+    setReviewFormGroupId(resolution.reviewGroupId);
+    setReviewFormWorkGroupId(resolution.reviewWorkGroupId);
+    setReviewFormGroupSource(resolution.source);
     setReviewFormTarget({ doc: item, kind });
     setError("");
     void (async () => {
@@ -683,11 +725,19 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     })();
   };
 
-  // v1.89.27：送出審查表——建審查表案（待指派）、文件改送審中、進七階。
+  // v1.89.27：送出審查表——建審查表案（待完成內容）、文件改送審中、進五關。
   // 修訂先比對舊版快照產生 diff；廢止只改送審中，核准後才改廢止。
+  // v1.89.39-review-flow-v2-ui：建案直接走模型 v2（狀態「待完成內容」、
+  // flowVersion "v2"、五關／廢止三關）；負責組別用 modal 本次建案值
+  // （options.responsibleGroup），scope 與預設承接人亦依該組別推導；
+  // 文件本身綁定不因本次改選而改寫，只寫案件。
   const submitReviewForm = async () => {
     if (!reviewFormTarget || !canEdit) return;
     const { doc: item, kind } = reviewFormTarget;
+    if (openReviewCaseForTarget(item.id, approvalCases)) {
+      setError("此文件已有進行中的審查表案，請先到「待我審核」追蹤。");
+      return;
+    }
     if (kind === "廢止") {
       const check = abolishPrecheck(item);
       if (!check.ok) { setError(check.reason); return; }
@@ -702,10 +752,11 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           : [`舊版 ${oldVersion} 的快照不存在，無法比對新舊內容（請確認該版核准時是否已寫入快照）。`];
       }
     }
-    const scope = buildApprovalScope(
-      { reviewGroupId: item.reviewGroupId, reviewWorkGroupId: item.reviewWorkGroupId },
-      reviewFormUsers,
-    );
+    const responsibleGroup = {
+      reviewGroupId: reviewFormGroupId,
+      reviewWorkGroupId: reviewFormWorkGroupId,
+    };
+    const scope = buildApprovalScope(responsibleGroup, reviewFormUsers);
     const leaderNames = (scope?.leaderIds ?? []).map(
       (id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id,
     );
@@ -716,8 +767,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
     const stepAssigneeDefaults = resolveStepAssigneeDefaults(stepsForDoc, {
       scope,
-      reviewGroupId: item.reviewGroupId,
-      reviewWorkGroupId: item.reviewWorkGroupId,
+      reviewGroupId: responsibleGroup.reviewGroupId,
+      reviewWorkGroupId: responsibleGroup.reviewWorkGroupId,
       users: reviewFormUsers,
     });
     const result = buildReviewCaseForDoc(
@@ -726,7 +777,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       {
         revisionContent: kind === "修訂" ? reviewFormMain : "",
         abolishReason: kind === "廢止" ? reviewFormMain : "",
-        submitNote: kind === "審閱" ? reviewFormMain : "",
+        submitNote: kind === "審閱" || kind === "制定" ? reviewFormMain : "",
         impactScope: reviewFormImpact,
         alternativeDoc: reviewFormAlternative,
         revisionDiff,
@@ -735,18 +786,18 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       { leaderIds: scope?.leaderIds ?? [], leaderNames, convenerIds: scope?.convenerIds ?? [] },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForDoc, stepAssigneeDefaults },
+      { reviewFormFields: fieldsForDoc, stepAssigneeDefaults, responsibleGroup },
     );
     if (!result.ok || !result.reviewCase || !result.doc) { setError(result.reason); return; }
     setReviewFormSaving(true);
     setError("");
     try {
-      await saveApprovalCase(result.reviewCase, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待指派（組長收案指派後進七階）`);
-      await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待指派）`);
+      await saveApprovalCase(result.reviewCase, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待完成內容（提出人填完審查表內容後送組長）`);
+      await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待完成內容）`);
       setApprovalCases((current) => [result.reviewCase!, ...current]);
       setDocs((current) => [result.doc!, ...current.filter((row) => row.id !== result.doc!.id)]);
       setReviewFormTarget(null);
-      onAction(`已提出${kind}審查表，已為你展開該案的六關審查表，請依序填寫（待指派：組長收案指派審查員後才進七階，核准才生效）`);
+      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送組長（組長分派組員後才進五關，核准才生效）`);
       // 提出後直接導向待我審核並自動展開新建案件的 wizard（不再只留吐司提示）。
       onGoToReview?.(result.reviewCase.id);
     } catch (cause) {
@@ -756,18 +807,12 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     }
   };
 
+  // v1.89.39-review-flow-v2-ui：初版草稿送審改走審查表案（制定，Q3），
+  // 不再走舊 submitForReview 直審；修訂草稿重提沿用開審查表（修訂）。
   const submitDoc = async () => {
     if (!selected || !canEdit) return;
-    // v1.89.27：修訂草稿重提改開審查表（填修訂內容與理由），送出後建案、進七階，
-    // 不直接送審；初版草稿沿用舊送審路徑。
     if (selected.revisionOfVersion) { openReviewForm(selected, "修訂"); return; }
-    // 初版草稿沿用舊送審路徑（修訂草稿已在上方轉開審查表；下方不再重算修訂 diff）。
-    const docToSubmit = selected;
-    const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, docToSubmit.category, docToSubmit.subCategory);
-    const result = submitForReview(docToSubmit, stepsForDoc, { id: actorId, name: actorName });
-    if (!result.ok || !result.doc) { setError(result.reason); return; }
-    setDecisionNote("");
-    await persistReviewedDoc(result.doc, "送審文件", `已送審（${result.doc.templateKey}模板，共 ${result.doc.approvalSteps.length} 關）${result.doc.revisionDiff.length > 0 ? `；修訂 diff 共 ${result.doc.revisionDiff.length} 項` : ""}`);
+    openReviewForm(selected, "制定");
   };
 
   const decideStep = async (decision: "核准" | "退回") => {
@@ -1341,7 +1386,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
-  // 組織架構（2026-12-05，Q9 B）：有綁定負責組／小組時，六關只認該案負責小組名單；
+  // 組織架構（2026-12-05，Q9 B）：有綁定負責組／小組時，五關只認該案負責小組名單；
   // 無綁定（舊檔）時 scope 為 undefined，維持現況（認角色名）。
   const approvalScope = selected
     ? buildApprovalScope(
@@ -1353,7 +1398,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const professionalDone = selected ? professionalReviewComplete(selected) : false;
 
   // 組織架構（2026-12-05，Q9 B）：選取的文件有綁定負責組／小組時，
-  // 載入人員 memberships 供六關組別限定；無綁定時不載入（維持現況）。
+  // 載入人員 memberships 供五關組別限定；無綁定時不載入（維持現況）。
   useEffect(() => {
     if (!selected || (!selected.reviewGroupId && !selected.reviewWorkGroupId)) {
       setApprovalScopeUsers([]);
@@ -1761,6 +1806,12 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                                 title: reviewGuard(item, "廢止"),
                                 onSelect: () => openReviewForm(item, "廢止"),
                               },
+                              {
+                                label: "提出制定",
+                                disabled: reviewGuard(item, "制定") !== "",
+                                title: reviewGuard(item, "制定"),
+                                onSelect: () => openReviewForm(item, "制定"),
+                              },
                             ]}
                           />
                         ) : "—"}
@@ -1837,8 +1888,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                 <p className="settings-note">
                   送審前置檢查：模板「{templateKeyFor(selected.category, selected.subCategory)}」共 {resolveApprovalTemplateSteps(settings?.templates ?? {}, selected.category, selected.subCategory).filter((step) => step.enabled).length} 關（專業審查→行政審查）。
                   送審者：{selected.ownerName ? maskName(selected.ownerName) : actorName}。
+                  初版草稿送審改走審查表案（制定）：送出後案件為「待完成內容」，請在「待我審核」完成審查表內容後送組長。
                 </p>
-                {canEdit && <div className="capa-action-bar"><button className="button button-primary" onClick={() => void submitDoc()} disabled={saving}>送審</button></div>}
+                {canEdit && <div className="capa-action-bar"><button className="button button-primary" onClick={() => void submitDoc()} disabled={saving}>提出制定審查表</button></div>}
               </>
             )}
             {selected.status === "送審中" && (
@@ -1847,7 +1899,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                   const openCase = openReviewCaseForTarget(selected.id, approvalCases);
                   return openCase ? (
                     <p className="settings-note">
-                      本文件有進行中的審查表案（{openCase.kind}，{openCase.status}，提出人{openCase.submittedByName ? maskName(openCase.submittedByName) : "—"}），七階在審查表案上跑，請到「待我審核」追蹤。
+                      本文件有進行中的審查表案（{openCase.kind}，{openCase.status}，提出人{openCase.submittedByName ? maskName(openCase.submittedByName) : "—"}），{openCase.flowVersion === "v2" ? "新流程在審查表案上跑" : "舊流程在審查表案上跑"}，請到「待我審核」追蹤。
                     </p>
                   ) : null;
                 })()}
@@ -1969,7 +2021,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         <Modal title="設定" note="簽核模板與定期審閱設定（管理員）：改模板只影響新案，已送審案件照原模板走完；定期審閱設定與批次定期審閱、修審排程提醒共用。" onClose={() => setSettingsOpen(false)} wide>
         <>
           <p className="settings-note">
-            T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設六關，不新增。
+            T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設五關，不新增。
             未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
           </p>
           <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
@@ -2032,6 +2084,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             settings={settings}
             actor={{ id: actorId, name: actorName }}
             users={reviewFormUsers}
+            groups={reviewGroups}
             onSaved={(next) => {
               setSettings(next);
               onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
@@ -2039,7 +2092,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             onError={setError}
           />
           <div className="capa-action-bar">
-            <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設六關</button>
+            <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設五關</button>
             <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>
           </div>
         </>
@@ -2162,21 +2215,33 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         </Modal>
       )}
 
-      {/* v1.89.27：審查表（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。 */}
+      {/* v1.89.27：審查表（提出審閱／修訂／廢止／制定；申請項目與負責組／小組自動帶入）。 */}
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.doc.code || "未填編號"}）`}
-          note="送出後建立審查表案（待指派）、文件改送審中，組長收案指派審查員後才進七階，核准才生效；廢止核准後狀態才改廢止。"
+          note="送出後建立審查表案（待完成內容，可暫存）、文件改送審中；請在「待我審核」完成審查表內容後送組長，組長分派組員後才進五關，核准才生效；廢止核准後狀態才改廢止。"
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
             {reviewFormTarget.doc.name || "—"} · {reviewFormTarget.doc.category}{reviewFormTarget.doc.subCategory ? `／${reviewFormTarget.doc.subCategory}` : ""} · 版次 {reviewFormTarget.doc.version} ·
-            負責審核品管組 {reviewGroups.find((g) => g.id === reviewFormTarget.doc.reviewGroupId)?.name || "—"} ·
-            工作小組 {reviewGroups.find((g) => g.id === reviewFormTarget.doc.reviewWorkGroupId)?.name || "—"}
+            負責審核品管組 {reviewGroups.find((g) => g.id === reviewFormGroupId)?.name || "—"} ·
+            工作小組 {reviewGroups.find((g) => g.id === reviewFormWorkGroupId)?.name || "—"}（來源：{reviewFormGroupSource}）
           </p>
+          <label className="form-field">本次建案負責品管組（可改選，只影響本次建案，不回寫子類設定）
+            <select className="text-input" value={reviewFormGroupId} onChange={(event) => { setReviewFormGroupId(event.target.value); setReviewFormWorkGroupId(""); }} aria-label="本次建案負責品管組">
+              <option value="">（未設定）</option>
+              {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="form-field">本次建案負責工作小組（先選品管組）
+            <select className="text-input" value={reviewFormWorkGroupId} onChange={(event) => setReviewFormWorkGroupId(event.target.value)} disabled={!reviewFormGroupId} aria-label="本次建案負責工作小組">
+              <option value="">（未設定）</option>
+              {workGroupsOf(reviewGroups, reviewFormGroupId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
           <label className="form-field">
-            {reviewFormTarget.kind === "修訂" ? "修訂內容與理由（必填）" : reviewFormTarget.kind === "廢止" ? "廢止理由（必填）" : "審閱說明"}
-            <textarea className="text-input" value={reviewFormMain} onChange={(event) => setReviewFormMain(event.target.value)} placeholder={reviewFormTarget.kind === "修訂" ? "填寫修訂內容與理由" : reviewFormTarget.kind === "廢止" ? "填寫廢止理由" : "填寫審閱說明（可空）"} />
+            {reviewFormTarget.kind === "修訂" ? "修訂內容與理由（必填）" : reviewFormTarget.kind === "廢止" ? "廢止理由（必填）" : reviewFormTarget.kind === "制定" ? "制定說明" : "審閱說明"}
+            <textarea className="text-input" value={reviewFormMain} onChange={(event) => setReviewFormMain(event.target.value)} placeholder={reviewFormTarget.kind === "修訂" ? "填寫修訂內容與理由" : reviewFormTarget.kind === "廢止" ? "填寫廢止理由" : reviewFormTarget.kind === "制定" ? "填寫制定說明（可空）" : "填寫審閱說明（可空）"} />
           </label>
           <label className="form-field">影響範圍
             <input className="text-input" value={reviewFormImpact} onChange={(event) => setReviewFormImpact(event.target.value)} placeholder="例如 影響單位／適用人員" />
@@ -2188,7 +2253,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           )}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setReviewFormTarget(null)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim())}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
+            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || ((reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && !reviewFormMain.trim())}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
           </div>
         </Modal>
       )}

@@ -2,7 +2,7 @@
  * 子類審核流程＋審核表欄位勾選設定斷言測試（2026-12-06，v1.89.34；計畫
  * ~/workspace/goals/goal/hidden_files/subcat_flow_settings_plan.md）：
  *
- * 1. 無設定時回退預設六關＋全部欄位顯示。
+ * 1. 無設定時回退預設五關（v2，組長複審關已移除）＋全部欄位顯示。
  * 2. 每子類流程開關＋排序＋檢核（專業／行政各至少一關、審查員關必須開啟）。
  * 3. 欄位解析鏈（子類→類別→預設）；衛教表面效度只在衛教教材顯示。
  * 4. 快照：建案後改設定，舊案流程與欄位不變；新案套用新設定；flowKey 正確。
@@ -78,14 +78,14 @@ function makeDoc() {
   };
 }
 
-check("無設定時回退預設六關＋全部欄位顯示", () => {
+check("無設定時回退預設五關＋全部欄位顯示", () => {
   const steps = lib.resolveApprovalTemplateSteps({}, "照護標準", "");
-  assert(steps.length === 6, "預設模板應為六關");
-  assert(lib.buildApprovalSteps(steps).length === 6, "預設六關應全數建出");
+  assert(steps.length === 5, "預設模板應為五關");
+  assert(lib.buildApprovalSteps(steps).length === 5, "預設五關應全數建出");
   assert(
     lib.buildApprovalSteps(steps).map((s) => s.role).join("、") ===
-      "審查員、督導、組長、執行幹事、品管組召集人、副主任",
-    "預設六關順序應為審查員→督導→組長→執行幹事→召集人→副主任",
+      "審查員、督導、執行幹事、品管組召集人、副主任",
+    "預設五關順序應為審查員→督導→執行幹事→召集人→副主任",
   );
   const fields = lib.resolveReviewFormFields({}, "照護標準", "");
   assert(fields.showSubmitterAnswers === true, "預設應顯示送審者作答內容");
@@ -94,36 +94,35 @@ check("無設定時回退預設六關＋全部欄位顯示", () => {
     "非衛教類別確認項目應為 7 項（衛教表面效度不適用）",
   );
   assert(
-    lib.visibleStepSignatures(fields, lib.buildApprovalSteps(steps)).length === 6,
-    "預設六關簽章應全數顯示",
+    lib.visibleStepSignatures(fields, lib.buildApprovalSteps(steps)).length === 5,
+    "預設五關簽章應全數顯示",
   );
   const indFields = lib.resolveReviewFormFields({}, "護理指標", "結果類");
   assert(indFields.showSubmitterAnswers === true, "指標無設定時亦應全部顯示");
 });
 
-check("每子類流程開關＋排序：關掉督導／副主任後建案只剩 4 關、順序即模板順序", () => {
+check("每子類流程開關＋排序：關掉督導／副主任後建案只剩 3 關、順序即模板順序", () => {
   const custom = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: !(step.role === "督導" || step.role === "副主任") }));
   const resolved = lib.resolveApprovalTemplateSteps({ "照護標準": custom }, "照護標準", "");
   const built = lib.buildApprovalSteps(resolved);
-  assert(built.length === 4, "關掉 2 關後應剩 4 關");
+  assert(built.length === 3, "關掉 2 關後應剩 3 關");
   assert(
-    built.map((s) => s.role).join("、") === "審查員、組長、執行幹事、品管組召集人",
+    built.map((s) => s.role).join("、") === "審查員、執行幹事、品管組召集人",
     "剩餘關卡順序應即模板順序",
   );
   const reordered = [
-    { phase: "行政審查", role: "組長", enabled: true },
+    { phase: "行政審查", role: "執行幹事", enabled: true },
     { phase: "專業審查", role: "審查員", enabled: true },
     { phase: "專業審查", role: "督導", enabled: true },
-    { phase: "行政審查", role: "執行幹事", enabled: true },
     { phase: "行政審查", role: "品管組召集人", enabled: true },
     { phase: "行政審查", role: "副主任", enabled: true },
   ];
   const builtReordered = lib.buildApprovalSteps(
     lib.resolveApprovalTemplateSteps({ "作業指導書": reordered }, "作業指導書", ""),
   );
-  assert(builtReordered[0].role === "組長", "上移後的順序應為建案順序");
+  assert(builtReordered[0].role === "執行幹事", "上移後的順序應為建案順序");
 });
 
 check("流程檢核：專業／行政各至少一關、審查員關必須開啟", () => {
@@ -145,7 +144,7 @@ check("流程檢核：專業／行政各至少一關、審查員關必須開啟"
   );
   assert(
     lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps()).ok,
-    "預設六關應通過子類流程檢核",
+    "預設五關應通過子類流程檢核",
   );
 });
 
@@ -226,7 +225,7 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
     r1.reviewCase.reviewFormFields.stepSignatures["行政審查／副主任"] === false,
     "建案應快照當下簽章設定",
   );
-  assert(r1.reviewCase.approvalSteps.length === 6, "建案應快照當下流程");
+  assert(r1.reviewCase.approvalSteps.length === 5, "建案應快照當下流程");
   // 設定變更後，舊案快照不變
   const fieldsV2 = lib.resolveReviewFormFields(
     {
@@ -250,14 +249,14 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
     r2.reviewCase.reviewFormFields.showSubmitterAnswers === false,
     "新案應套用新設定",
   );
-  // 自訂流程建案只剩 4 關
+  // 自訂流程建案只剩 3 關
   const steps4 = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: !(step.role === "督導" || step.role === "副主任") }));
   const r3 = lib.buildReviewCaseForDoc(makeDoc(), "審閱", input, steps4, scope, actor, [], {
     reviewFormFields: fieldsV1,
   });
-  assert(r3.reviewCase.approvalSteps.length === 4, "自訂流程建案應只建出開啟的關卡");
+  assert(r3.reviewCase.approvalSteps.length === 3, "自訂流程建案應只建出開啟的關卡");
   // 指標案 flowKey
   const ind = lib.buildReviewCaseForIndicator(
     {
@@ -363,8 +362,8 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     "文件建案應解析審核表欄位設定",
   );
   assert(
-    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults }"),
-    "文件建案應快照審核表欄位設定與預設承接人",
+    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults, responsibleGroup }"),
+    "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup）",
   );
   const indPage = readFileSync(
     resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"),

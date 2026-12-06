@@ -15,9 +15,9 @@ import { createRequire } from "node:module";
 
 const ROOT = process.cwd();
 const entry = `
-import { approvalChecklistProgress, addMonthsToISODate, addYearsToISODate, reviewDueDates, normalizeDocumentApprovalSettings, DEFAULT_DOCUMENT_REVIEW_SETTINGS, dueReviewDocs, emptyGuidelineDoc, buildApprovalSteps, cloneTemplateSteps } from "${ROOT}/src/lib/documents";
+import { approvalChecklistProgress, addMonthsToISODate, addYearsToISODate, reviewDueDates, normalizeDocumentApprovalSettings, DEFAULT_DOCUMENT_REVIEW_SETTINGS, dueReviewDocs, emptyGuidelineDoc, buildApprovalSteps, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS } from "${ROOT}/src/lib/documents";
 import { filterPersonalDataQueryRows } from "${ROOT}/src/lib/audit";
-export { approvalChecklistProgress, addMonthsToISODate, addYearsToISODate, reviewDueDates, normalizeDocumentApprovalSettings, DEFAULT_DOCUMENT_REVIEW_SETTINGS, dueReviewDocs, emptyGuidelineDoc, buildApprovalSteps, cloneTemplateSteps, filterPersonalDataQueryRows };
+export { approvalChecklistProgress, addMonthsToISODate, addYearsToISODate, reviewDueDates, normalizeDocumentApprovalSettings, DEFAULT_DOCUMENT_REVIEW_SETTINGS, dueReviewDocs, emptyGuidelineDoc, buildApprovalSteps, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS, filterPersonalDataQueryRows };
 `;
 writeFileSync("/tmp/v125-nqmis-3items-entry.ts", entry);
 await build({
@@ -51,7 +51,8 @@ function makeDoc(over = {}) {
     code: "護理-測試-001",
     name: "測試文件",
     status: "送審中",
-    approvalSteps: L.buildApprovalSteps(L.cloneTemplateSteps()),
+    // (a) 以 v1 六關模板建案，驗 checklist 進度算術（v2 新案為五關，見 test-v1.89.39-review-flow-v2）。
+    approvalSteps: L.buildApprovalSteps(L.cloneTemplateSteps(L.LEGACY_APPROVAL_TEMPLATE_STEPS), undefined, "v1"),
     announceDate: "",
     createdAt: "",
     updatedAt: "",

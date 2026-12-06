@@ -4,12 +4,16 @@
  * 見 reviewFormWizard.ts）：
  * 列出輪到登入者這一關的審查表案（依 approvalSteps 待審關卡＋指派／scope 比對），
  * 可通過／退回（退回須填原因）、看審查表、組長可在此指派審查員。
- * 七階＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
- * 執行幹事→召集人→副主任），以 DEFAULT_APPROVAL_TEMPLATE_STEPS 為準；
+ * v1＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
+ * 執行幹事→召集人→副主任）；v2（2026-12-06 審查流程改版）＝提出人先完成
+ * 審查表內容（待完成內容，可暫存）→送組長（待組長分派）→組長分派組員→
+ * 五關審核（審查員→督導→執行幹事→召集人→副主任；廢止只有行政三關，
+ * 組長直接送行政審查）；制定案核准後初版列正式（effect type "create"）。
  * 審核表開啟時自動套用該子類流程（案內 approvalSteps 快照），不再全站共用同一套。
  * 核准生效後由本頁把 effect 套用到目標文件／指標（文件：審閱→更新審閱日期；
- * 修訂→升版列正式＋寫版本快照；廢止→改廢止。指標：審閱→更新審閱日期；
- * 修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）；退回時恢復狀態。
+ * 修訂→升版列正式＋寫版本快照；廢止→改廢止；制定→初版列正式＋寫版本快照。
+ * 指標：審閱→更新審閱日期；修訂→更新修訂日期、不升版；廢止→改停用，
+ * 歷史區間資料保留查詢）；退回時恢復狀態。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
@@ -28,6 +32,7 @@ import {
   buildApprovalScope,
   findWorkGroupMembers,
   type ApprovalScope,
+  type OrgGroupInput,
   type OrgUserInput,
 } from "../lib/orgStructure";
 import {
@@ -42,6 +47,7 @@ import {
   type GuidelineDoc,
 } from "../lib/documents";
 import {
+  applyCreateEffectToDoc,
   assignCaseReviewer,
   assignCaseStepAssignee,
   canDecideCaseStep,
@@ -53,23 +59,35 @@ import {
   loadReviewCases,
   returnCaseStepToPrevious,
   saveReviewCase,
+  startAbolishAdminReview,
+  submitCaseToLeader,
   updateReviewCaseSubmission,
   updateReviewFormState,
   type ReviewCase,
   type ReviewCaseEffect,
   type ReviewCasePublicSignature,
+  type ReviewCaseStatus,
   type ReviewFormChecklistItemState,
 } from "../lib/reviewCases";
 import {
   computeWizardProgress,
   isCheckItemDefaultNotApplicable,
+  isReviewFormReadyForLeader,
   resolveReviewFormTemplate,
   resolveWizardCheckItems,
   reviewAuthMode,
   WIZARD_STEP_LABELS,
   type PublicSignatureState,
   type ReviewFormCheckItem,
+  type ReviewFormReadiness,
 } from "../lib/reviewFormWizard";
+
+/**
+ * 廢止案組長送行政審查（v2，Q3）由模型 `startAbolishAdminReview` 處理：
+ * 廢止案不需分派組員；組長在「待組長分派」時直接送行政審查，狀態改「審核中」，
+ * 第一關（執行幹事）即開放。專業段為空時 canDecideStep 的
+ * professionalReviewComplete 已視為完成，不會卡死。
+ */
 
 /** 手寫簽名板（民眾簽名用，打字／手寫擇一；簽屬日一律以送出當日自動帶入）。 */
 function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () => void }) {
@@ -164,6 +182,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
 
   const [cases, setCases] = useState<ReviewCase[]>([]);
   const [docs, setDocs] = useState<GuidelineDoc[]>([]);
+  const [groups, setGroups] = useState<OrgGroupInput[]>([]);
   const [indicators, setIndicators] = useState<
     Array<{ id: string; code: string; name: string; status: string; subCategory: string }>
   >([]);
@@ -231,7 +250,11 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       return;
     }
     setHighlightedCaseId(target.id);
-    setLaunchNotice(`已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`);
+    setLaunchNotice(
+      target.flowVersion === "v2"
+        ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請完成審查表內容後按「送組長」。`
+        : `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`,
+    );
     expandWizard(target);
     window.setTimeout(() => {
       document
@@ -281,6 +304,23 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
           };
         }),
       );
+      // 負責組別名稱顯示用（讀不到時名稱顯示「—」，不擋案件清單）。
+      try {
+        const gSnap = await loadRefCollection("groups");
+        setGroups(
+          gSnap.docs.map((entry) => {
+            const data = entry.data() as Record<string, unknown>;
+            return {
+              id: entry.id,
+              name: typeof data.name === "string" ? data.name : entry.id,
+              parentGroupId: typeof data.parentGroupId === "string" ? data.parentGroupId : "",
+              reportChain: Array.isArray(data.reportChain) ? data.reportChain.map(String) : [],
+            };
+          }),
+        );
+      } catch {
+        setGroups([]);
+      }
     } catch (cause) {
       setError(toErrorMessage(cause, "無法載入待審案件；請確認登入狀態與資料權限。"));
     } finally {
@@ -301,12 +341,41 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       users,
     );
 
-  // 輪到登入者的案件：待指派（組長收案）或審核中（目前待審關卡可由登入者決定）。
+  const groupName = (id: string): string =>
+    groups.find((group) => group.id === id)?.name ?? "";
+
+  /** wizard 上下文（類別／子類／模板／欄位設定／顯示欄位），供 renderWizard 與送組長判定共用。 */
+  const wizardContextFor = (item: ReviewCase) => {
+    const targetDoc = docs.find((row) => row.id === item.targetId);
+    const targetIndicator = indicators.find((row) => row.id === item.targetId);
+    const category = item.targetKind === "指標" ? "護理指標" : (targetDoc?.category ?? "");
+    const subCategory =
+      item.targetKind === "指標"
+        ? (targetIndicator?.subCategory ?? "")
+        : (targetDoc?.subCategory ?? "");
+    const template = resolveReviewFormTemplate(category);
+    const formFields = normalizeReviewFormFields(item.reviewFormFields);
+    const fields = resolveWizardCheckItems(template, formFields);
+    return { targetDoc, targetIndicator, category, subCategory, template, formFields, fields };
+  };
+
+  /** 送組長完成判定（v2，Q1；模型 isReviewFormReadyForLeader：適用內容關 100% 才算完成，廢止案只看廢止理由）。 */
+  const caseReadiness = (item: ReviewCase): ReviewFormReadiness => {
+    const { template, fields, subCategory } = wizardContextFor(item);
+    return isReviewFormReadyForLeader(item, { template, fields, subCategory });
+  };
+
+  // 輪到登入者的案件：待指派（v1）／待組長分派（v2，組長收案）或審核中（目前待審關卡可由登入者決定）。
+  // 待完成內容（v2）是提出人填寫中，不列入任何人的待辦（提出人在「我提出的案件」追蹤）。
   const myCases = useMemo(
     () =>
       cases
         .filter((item) => isCasePendingFor(item, actor, scopeFor(item)))
-        .sort((a, b) => (a.status === b.status ? b.createdAt.localeCompare(a.createdAt) : a.status === "待指派" ? -1 : 1)),
+        .sort((a, b) => {
+          const order = (status: ReviewCaseStatus) =>
+            status === "待指派" || status === "待組長分派" ? 0 : 1;
+          return order(a.status) - order(b.status) || b.createdAt.localeCompare(a.createdAt);
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cases, users, actorId, isAdmin],
   );
@@ -359,6 +428,15 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     }
     const target = docs.find((item) => item.id === effect.targetId);
     if (!target) return "找不到目標文件，生效套用未完成，請管理員手動處理。";
+    if (effect.type === "create") {
+      // 制定案（v2，Q3）：初版列正式文件、制定日期＝核准日、版號不變；
+      // 不可餵給修訂分支（會誤升版），見 reviewCases.applyCreateEffectToDoc。
+      const next = applyCreateEffectToDoc(target, effect, { id: actorId, name: actorName });
+      await saveGuidelineDocVersionSnapshot(next, "初版核准", { id: actorId, name: actorName });
+      await saveGuidelineDoc(next, { id: actorId, name: actorName }, "制定核准生效", `${target.code}｜初版列為正式文件 ${target.version}`);
+      updateDocLocal(next);
+      return `制定核准生效：初版已列為正式文件 ${target.version}`;
+    }
     if (effect.type === "review") {
       const next: GuidelineDoc = {
         ...target,
@@ -546,6 +624,46 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       onAction(`已指派審查員 ${member.name}，案件進入審核中`);
     } catch (cause) {
       setError(toErrorMessage(cause, "指派儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 送組長（v2，Q1）：提出人或管理員在「待完成內容」時送出，模型先以
+   * isReviewFormReadyForLeader 判定內容完成（未完成硬擋，列出未完成項目）。 */
+  const submitToLeader = async (item: ReviewCase) => {
+    const readiness = caseReadiness(item);
+    const result = submitCaseToLeader(
+      item,
+      { id: actorId, name: actorName, isAdmin },
+      { ready: readiness.ready, reasons: readiness.reasons },
+    );
+    if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "送組長", `${item.targetCode}｜審查表內容已完成，送組長分派組員`);
+      updateCaseLocal(result.reviewCase);
+      onAction("已送組長：待負責小組組長分派組員審核");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "送組長儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 廢止案組長送行政審查（v2，Q3）：廢止案不經組員審核，組長直接送行政三關。 */
+  const sendAbolishToAdmin = async (item: ReviewCase) => {
+    const result = startAbolishAdminReview(item, { id: actorId, name: actorName, isAdmin });
+    if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長送行政審查", `${item.targetCode}｜廢止案直接進行政審查（執行幹事→召集人→副主任）`);
+      updateCaseLocal(result.reviewCase);
+      onAction("廢止案已送行政審查：執行幹事→召集人→副主任");
+    } catch (cause) {
+      setError(toErrorMessage(cause, "送行政審查儲存失敗，請確認權限與資料庫連線。"));
     } finally {
       setSaving(false);
     }
@@ -770,17 +888,9 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     const gate = currentStep ? canDecideCaseStep(item, index, actor, scope) : null;
     const isLeader = item.leaderIds.includes(actorId);
     const members = item.reviewWorkGroupId ? findWorkGroupMembers(users, item.reviewWorkGroupId) : [];
-    const targetDoc = docs.find((row) => row.id === item.targetId);
-    const targetIndicator = indicators.find((row) => row.id === item.targetId);
-    const category = item.targetKind === "指標" ? "護理指標" : (targetDoc?.category ?? "");
-    const subCategory =
-      item.targetKind === "指標"
-        ? (targetIndicator?.subCategory ?? "")
-        : (targetDoc?.subCategory ?? "");
-    const template = resolveReviewFormTemplate(category);
-    // 審核表欄位以案內快照為準（建案時解析寫入；舊案無快照時全部顯示）。
-    const formFields = normalizeReviewFormFields(item.reviewFormFields);
-    const fields = resolveWizardCheckItems(template, formFields);
+    const isV2 = item.flowVersion === "v2";
+    const { category, subCategory, template, formFields, fields } =
+      wizardContextFor(item);
     const progress = computeWizardProgress({
       reviewCase: item,
       template,
@@ -789,9 +899,13 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       publicSignature: publicSigDraft,
       subCategory,
     });
+    // v2 送組長判定（Q1）：適用內容關皆 100% 才算完成；廢止案只看廢止理由。
+    const readiness = isV2 && item.status === "待完成內容"
+      ? isReviewFormReadyForLeader(item, { template, fields, subCategory })
+      : null;
     const canEditForm =
       (actorId === item.submittedBy || isAdmin) &&
-      (item.status === "待指派" || item.status === "審核中");
+      (item.status === "待指派" || item.status === "待完成內容" || item.status === "待組長分派" || item.status === "審核中");
     // 手動指定某一關承接人（D9 預設值）：組長／管理員／執行幹事。
     const canAssignStep = canEdit || item.leaderIds.includes(actorId);
     const activeProgress = progress.steps[wizardStep] ?? progress.steps[0];
@@ -880,12 +994,38 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
               })}
             </div>
           )}
-          {phase === "專業審查" && item.status === "待指派" && (
+          {(item.status === "待指派" || item.status === "待組長分派") && phase === "專業審查" && (
             <>
-              {(isLeader || isAdmin) ? (
+              {isV2 && item.kind === "廢止" ? (
+                (isLeader || isAdmin) ? (
+                  <>
+                    <p className="settings-note">
+                      廢止案不經組員審核：組長確認後直接送行政審查（執行幹事→召集人→副主任）。
+                    </p>
+                    <div className="approval-actions">
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => void sendAbolishToAdmin(item)}
+                        disabled={saving}
+                      >
+                        送行政審查
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="capa-warning-inline">
+                    待組長直接送行政審查（組長：
+                    {item.leaderNames.length > 0
+                      ? item.leaderNames.map(maskName).join("、")
+                      : "尚未指派組長"}
+                    ）。
+                  </p>
+                )
+              ) : (isLeader || isAdmin) ? (
                 <>
                   <p className="settings-note">
-                    組長收案：指派一位組員任審查員（一次一位，同一案一人一角），指派完成案件進入審核中。
+                    {isV2 ? "組長分派：" : "組長收案："}指派一位組員任審查員（一次一位，同一案一人一角），指派完成案件進入審核中。
                   </p>
                   {members.length === 0 ? (
                     <p className="capa-warning-inline">
@@ -919,7 +1059,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
                 </>
               ) : (
                 <p className="capa-warning-inline">
-                  待組長收案指派審查員（組長：
+                  {isV2 ? "待組長分派審查員（組長：" : "待組長收案指派審查員（組長："}
                   {item.leaderNames.length > 0
                     ? item.leaderNames.map(maskName).join("、")
                     : "尚未指派組長"}
@@ -1113,6 +1253,35 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
           ))}
         </div>
 
+        {isV2 && item.status === "待完成內容" && readiness && (
+          <div className="capa-action-bar review-submit-leader-bar">
+            <div>
+              <b>送組長</b>
+              {readiness.ready ? (
+                <span>：審查表內容已完成，可以送組長分派組員審核。</span>
+              ) : (
+                <>
+                  <span>：尚有未完成項目，無法送出（可先暫存）：</span>
+                  <ul>
+                    {readiness.reasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => void submitToLeader(item)}
+              disabled={saving || !readiness.ready || !(actorId === item.submittedBy || isAdmin)}
+              title={!readiness.ready ? "審查表內容尚未完成" : ""}
+            >
+              送組長
+            </button>
+          </div>
+        )}
+
         <section className={panelClass(0)} aria-label="申請單位填寫">
           <h3>
             1．申請單位填寫{" "}
@@ -1134,10 +1303,15 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             <b>種類：</b>
             {item.kind}（{item.targetKind}）
           </p>
+          <p>
+            <b>負責組別：</b>
+            {item.reviewGroupId ? groupName(item.reviewGroupId) || item.reviewGroupId : "—"}
+            {item.reviewWorkGroupId ? `／${groupName(item.reviewWorkGroupId) || item.reviewWorkGroupId}` : ""}
+          </p>
           {canEditForm ? (
             <>
               <p className="settings-note">
-                提交後編輯：提出人或管理員可在待指派／審核中修正申請內容（五欄全開），已核准的關不重走，修改會記入案件歷史。退回的案件不可再改，請重新提出。
+                提交後編輯：提出人或管理員可在待完成內容／待組長分派／待指派／審核中修正申請內容（五欄全開），已核准的關不重走，修改會記入案件歷史。退回的案件不可再改，請重新提出。
               </p>
               <label className="form-field">
                 審閱說明
@@ -1583,16 +1757,19 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       <div key={item.id} data-case-id={item.id} className={`panel${highlightedCaseId === item.id ? " review-case-highlight" : ""}`}>
         <div className="capa-approval-row">
           <span className={`approval-dot${item.status === "核准生效" ? " approved" : item.status === "退回" ? " rejected" : ""}`}>
-            {item.kind === "審閱" ? "閱" : item.kind === "修訂" ? "修" : "廢"}
+            {item.kind === "審閱" ? "閱" : item.kind === "修訂" ? "修" : item.kind === "制定" ? "製" : "廢"}
           </span>
           <div>
-            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}</b>
+            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}{item.flowVersion === "v2" ? " · 新流程" : " · 舊流程"}</b>
             <small>
               {item.status}
+              {item.status === "待完成內容" ? "（待提出人完成審查表內容，可暫存）" : ""}
+              {item.status === "待組長分派" ? (item.kind === "廢止" ? "（待組長直接送行政審查）" : "（待組長分派組員）") : ""}
               {item.status === "待指派" ? ` · 待組長收案（${item.leaderNames.length > 0 ? item.leaderNames.map(maskName).join("、") : "尚未指派組長"}）` : ""}
               {item.status === "審核中" && currentStep ? ` · 目前第 ${index + 1} 關（${currentStep.role}）` : ""}
               {` · 提出人 ${item.submittedByName ? maskName(item.submittedByName) : "—"} · ${item.submittedAt.slice(0, 10)}`}
               {item.returnCount > 0 ? ` · 已退回 ${item.returnCount} 次` : ""}
+              {(item.reviewGroupId || item.reviewWorkGroupId) ? ` · 負責組別：${groupName(item.reviewGroupId) || "—"}${item.reviewWorkGroupId ? `／${groupName(item.reviewWorkGroupId) || "—"}` : ""}` : ""}
             </small>
           </div>
           <div className="approval-actions">
@@ -1610,8 +1787,8 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     <div className="my-review-page">
       <PageHeading page="my-review" />
       <p className="settings-note">
-        輪到你這一關的審查表案（審閱／修訂／廢止）：待指派的案由負責小組組長收案指派審查員，指派後進七階；
-        審查員關只認被指派者一人，未指派無人可審。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止）。
+        輪到你這一關的審查表案（審閱／修訂／廢止／制定）：新流程的案先由提出人完成審查表內容（待完成內容，可暫存），送組長後由負責小組組長分派組員（廢止案直接送行政審查），分派後進五關；
+        審查員關只認被指派者一人，未指派無人可審。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止、制定初版列正式）。
       </p>
       {launchNotice && <div className="review-launch-notice" role="status">{launchNotice}<button type="button" aria-label="關閉提示" onClick={() => setLaunchNotice("")}><X size={16} /></button></div>}
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}

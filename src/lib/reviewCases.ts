@@ -1,17 +1,28 @@
 /**
- * 審查表案（v1.89.27 第二批，計畫 §4.2 選項 A；2026-12-06 改依示意圖七階）：
+ * 審查表案（v1.89.27 第二批，計畫 §4.2 選項 A；2026-12-06 改依示意圖七階；
+ * 2026-12-06 審查流程改版 v2：五關新流程，舊案 v1 維持原流程）：
  * 審查表獨立集合 `reviewCases`，每案一份（每一次提出產生一份，歷史不覆寫）。
- * 七階＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
- * 執行幹事→召集人→副主任），以 DEFAULT_APPROVAL_TEMPLATE_STEPS 為準；
+ * v1＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
+ * 執行幹事→召集人→副主任），舊案以案內快照走完；
+ * v2＝提出人先完成審查表內容（待完成內容）→送組長（待組長分派）→組長分派組員
+ * →審核中，五關審核：審查員（組員審核）→督導（專業審查段）→執行幹事→
+ * 召集人→副主任（行政審查段）；廢止案 v2 只有行政三關，不需分派組員。
  * 舊鏈（專家×2→督導→審查員→組長→召集人→副主任）已取消，新案不再建出，
  * 已在跑的舊案仍以案內既有關卡走完（canDecideStep 保留專家相容分支）。
  * v1.89.34：建案時快照流程 key 與審核表欄位設定（flowKey／reviewFormFields，
  * 見 documents.ts resolveReviewFormFields；子類設定變更不影響已建案件）。
+ * v2：建案時另快照流程版本 flowVersion（舊案缺欄位視為 v1）。
  *
- * 狀態：待指派（組長收案前）→ 審核中（組長指派審查員後）→ 核准生效／退回。
+ * 狀態：v1：待指派（組長收案前）→ 審核中（組長指派審查員後）→ 核准生效／退回。
+ * 狀態：v2：待完成內容（暫存，提出人填寫審查表內容）→ 待組長分派（送組長後）
+ * → 審核中（組長分派組員後）→ 核准生效／退回。
  * 核准生效後對目標主檔的套用（審閱→更新 lastReviewDate；修訂→升版列正式；
- * 廢止→改廢止）由呼叫端（待我審核頁）依 decideCaseStep 回傳的 effect 執行，
+ * 廢止→改廢止；制定→初版列正式，見 buildCreateEffect／applyCreateEffectToDoc）
+ * 由呼叫端（待我審核頁）依 decideCaseStep 回傳的 effect 執行，
  * 本檔只算 effect、不寫目標主檔。
+ * 注意：制定 effect（type "create"）不可直接餵給修訂分支（會誤升版）；
+ * 待我審核頁 applyEffect 已有制定分支（呼叫本檔 applyCreateEffectToDoc
+ * 後儲存＋寫版本快照）。
  *
  * 寫入規則（firestore.rules／supabase/03-rls.sql）：提出人／組長／各關審查人／
  * 管理員可寫。規則層以案內快照欄位判斷（leaderIds／convenerIds／
@@ -48,13 +59,46 @@ import {
 
 export const REVIEW_CASES_COLLECTION = "reviewCases";
 
-/** 案由：審閱／修訂／廢止（審閱案即審查表案的一種，走七階）。 */
-export type ReviewCaseKind = "審閱" | "修訂" | "廢止";
-export const REVIEW_CASE_KINDS: ReviewCaseKind[] = ["審閱", "修訂", "廢止"];
+/** 案由：審閱／修訂／廢止／制定（v2 起制定亦走審查表案，Q3）。 */
+export type ReviewCaseKind = "審閱" | "修訂" | "廢止" | "制定";
+export const REVIEW_CASE_KINDS: ReviewCaseKind[] = ["審閱", "修訂", "廢止", "制定"];
 
-/** 審查表案狀態：待指派 → 審核中 → 核准生效／退回。 */
-export type ReviewCaseStatus = "待指派" | "審核中" | "核准生效" | "退回";
-export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = ["待指派", "審核中", "核准生效", "退回"];
+/** 流程版本：v1＝舊流程（六關、待指派）；v2＝新流程（五關／廢止三關、待完成內容→待組長分派）。 */
+export type ReviewFlowVersion = "v1" | "v2";
+
+/** 審查表案狀態：v1 待指派 → 審核中 → 核准生效／退回；
+ * v2 待完成內容 → 待組長分派 → 審核中 → 核准生效／退回。 */
+export type ReviewCaseStatus =
+  | "待指派"
+  | "待完成內容"
+  | "待組長分派"
+  | "審核中"
+  | "核准生效"
+  | "退回";
+export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
+  "待指派",
+  "待完成內容",
+  "待組長分派",
+  "審核中",
+  "核准生效",
+  "退回",
+];
+
+/** 進行中狀態（重複提案檢查與進行中案件查詢共用；v1＋v2 皆含）。 */
+export const OPEN_REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
+  "待指派",
+  "待完成內容",
+  "待組長分派",
+  "審核中",
+];
+
+/** v2 提出後、審核前可編輯申請內容／審核表內容的狀態（沿用 v1 待指派的編輯窗口語義）。 */
+export const REVIEW_CASE_EDITABLE_STATUSES: ReviewCaseStatus[] = [
+  "待指派",
+  "待完成內容",
+  "待組長分派",
+  "審核中",
+];
 
 /** 對象：文件或指標的 id＋編號＋名稱（指標案資料模型已留，UI 先只開文件案）。 */
 export type ReviewCaseTargetKind = "文件" | "指標";
@@ -87,6 +131,8 @@ export interface ReviewCase {
   id: string;
   kind: ReviewCaseKind;
   status: ReviewCaseStatus;
+  /** 流程版本（v2 改版新增；舊案缺欄位視為 "v1"，見 normalizeReviewCase）。 */
+  flowVersion: ReviewFlowVersion;
   targetKind: ReviewCaseTargetKind;
   targetId: string;
   targetCode: string;
@@ -119,7 +165,7 @@ export interface ReviewCase {
   revisionOfVersion: string;
   /** 提出時比對舊版快照產生的新舊 diff（核准時呼叫端以最新內容重算）。 */
   revisionDiff: string[];
-  /** 七階進度（沿用現有模板七關，不改順序）。 */
+  /** 關卡快照（建案時依流程版本與案由建出：v1 六關；v2 五關，廢止案三關行政）。 */
   approvalSteps: DocumentApprovalStep[];
   /** 建案時快照的流程 key（例如「照護標準」或「護理指標／結果類」，供追溯；舊案為空）。 */
   flowKey: string;
@@ -166,8 +212,14 @@ export function newReviewCaseId(): string {
 }
 
 /**
- * 建審查表案（純函式）：狀態一律「待指派」，七階依模板建出；
- * 提出人不直接生效，須組長收案指派後才進審核中。
+ * 建審查表案（純函式）：
+ * - flowVersion 未傳時預設 "v2"（新案一律新流程）；傳 "v1" 時走舊流程
+ *   （狀態「待指派」、六關白名單含組長關），只供舊案相容路徑與測試使用。
+ * - v2 狀態初值為「待完成內容」（暫存）：提出人填完審查表內容、
+ *   以 submitCaseToLeader 送組長後才改「待組長分派」。
+ * - v2 廢止案只有行政三關（執行幹事→召集人→副主任）：建案時濾掉專業段，
+ *   stepAssigneeDefaults 依原序號對齊後同步過濾，不錯位。
+ * - 提出人不直接生效，須組長分派組員後才進審核中。
  */
 export function buildReviewCase(args: {
   kind: ReviewCaseKind;
@@ -193,6 +245,8 @@ export function buildReviewCase(args: {
   /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
   reviewFormFields?: ReviewFormFieldSettings;
   flowKey?: string;
+  /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+  flowVersion?: ReviewFlowVersion;
   /**
    * 各關預設承接人（與 templateSteps 同順序對齊，見 orgStructure
    * resolveStepAssigneeDefaults；模板預設值優先，見 documents.buildApprovalSteps）。
@@ -202,11 +256,27 @@ export function buildReviewCase(args: {
   actor: { id: string; name: string };
 }): ReviewCase {
   const now = new Date().toISOString();
-  const approvalSteps = buildApprovalSteps(args.templateSteps, args.stepAssigneeDefaults);
+  const flowVersion: ReviewFlowVersion = args.flowVersion ?? "v2";
+  let templateSteps = args.templateSteps;
+  let stepAssigneeDefaults = args.stepAssigneeDefaults;
+  if (flowVersion === "v2" && args.kind === "廢止") {
+    // 廢止案 v2 只有行政三關：濾掉專業段，預設承接人依原序號同步過濾。
+    const kept: number[] = [];
+    templateSteps = args.templateSteps.filter((step, index) => {
+      const keep = step.phase === "行政審查";
+      if (keep) kept.push(index);
+      return keep;
+    });
+    if (stepAssigneeDefaults) {
+      stepAssigneeDefaults = kept.map((index) => stepAssigneeDefaults?.[index] ?? { assigneeId: "", assigneeName: "" });
+    }
+  }
+  const approvalSteps = buildApprovalSteps(templateSteps, stepAssigneeDefaults, flowVersion);
   return {
     id: newReviewCaseId(),
     kind: args.kind,
-    status: "待指派",
+    status: flowVersion === "v2" ? "待完成內容" : "待指派",
+    flowVersion,
     targetKind: args.targetKind,
     targetId: args.targetId,
     targetCode: args.targetCode,
@@ -250,7 +320,7 @@ export function buildReviewCase(args: {
       historyEntry(
         args.actor,
         `提出${args.kind}`,
-        `${args.targetCode}｜${args.targetName}｜${args.targetVersion}`,
+        `${args.targetCode}｜${args.targetName}｜${args.targetVersion}｜流程 ${flowVersion}`,
       ),
     ],
     createdAt: now,
@@ -260,11 +330,16 @@ export function buildReviewCase(args: {
 
 /**
  * 提出審查表（純函式，文件案用）：建案＋文件狀態改送審中。
+ * - 制定（v2，Q3）：初版草稿走審查表案；須為草稿且未發起修訂（revisionOfVersion 為空），
+ *   核准後初版列正式（effect type "create"，見 buildCreateEffect／applyCreateEffectToDoc）。
  * - 修訂：先走 startRevision（回草稿、記舊版版號），再改送審中；修訂內容與
  *   理由寫進 revisionSummary（審查表理由另存案內 revisionContent）。
  * - 廢止：狀態只改送審中，不直接改廢止（廢止核准後才改廢止）。
  * - 審閱：狀態改送審中，核准後恢復原狀態並更新 lastReviewDate。
- * 已有進行中案件（待指派／審核中）時擋下，避免同一文件重複提案。
+ * 已有進行中案件（待指派／待完成內容／待組長分派／審核中）時擋下，避免同一文件重複提案。
+ * 負責組別（Q4）：options.responsibleGroup 有值時用它（呼叫端先以
+ * documents.resolveResponsibleGroup 解析：子類設定＞類別／預設設定＞文件本身＞自動帶入）；
+ * 未傳時用文件本身綁定。
  */
 export function buildReviewCaseForDoc(
   item: GuidelineDoc,
@@ -284,10 +359,22 @@ export function buildReviewCaseForDoc(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+    /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+    flowVersion?: ReviewFlowVersion;
+    /** 解析後的負責組別（見上方說明）；未傳＝文件本身綁定。 */
+    responsibleGroup?: { reviewGroupId: string; reviewWorkGroupId: string };
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; doc?: GuidelineDoc } {
-  if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
+  if (openCases.some((c) => c.targetId === item.id && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(c.status))) {
     return { ok: false, reason: "此文件已有進行中的審查表案，請先到「待我審核」追蹤。" };
+  }
+  if (kind === "制定") {
+    if (item.status !== "草稿") {
+      return { ok: false, reason: "只有草稿可以發起制定（正式文件請走修訂、審閱或廢止）。" };
+    }
+    if (item.revisionOfVersion) {
+      return { ok: false, reason: "已發起修訂的草稿請走修訂，不可再發起制定。" };
+    }
   }
   if (kind === "修訂" && !input.revisionContent.trim()) {
     return { ok: false, reason: "請填寫修訂內容與理由。" };
@@ -311,6 +398,11 @@ export function buildReviewCaseForDoc(
     }
     revisionOfVersion = base.revisionOfVersion;
   }
+  const responsibleGroup = options?.responsibleGroup ?? {
+    reviewGroupId: item.reviewGroupId,
+    reviewWorkGroupId: item.reviewWorkGroupId,
+  };
+  const flowVersion: ReviewFlowVersion = options?.flowVersion ?? "v2";
   const reviewCase = buildReviewCase({
     kind,
     targetKind: "文件",
@@ -318,8 +410,8 @@ export function buildReviewCaseForDoc(
     targetCode: item.code,
     targetName: item.name,
     targetVersion: item.version,
-    reviewGroupId: item.reviewGroupId,
-    reviewWorkGroupId: item.reviewWorkGroupId,
+    reviewGroupId: responsibleGroup.reviewGroupId,
+    reviewWorkGroupId: responsibleGroup.reviewWorkGroupId,
     leaderIds: scope.leaderIds,
     leaderNames: scope.leaderNames,
     convenerIds: scope.convenerIds,
@@ -334,6 +426,7 @@ export function buildReviewCaseForDoc(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     flowKey: templateKeyFor(item.category, item.subCategory),
+    flowVersion,
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
     actor,
   });
@@ -343,7 +436,7 @@ export function buildReviewCaseForDoc(
     ...(kind === "修訂" ? { revisionSummary: input.revisionContent.trim() } : {}),
     history: [
       ...base.history,
-      historyEntry(actor, `提出${kind}審查表`, `審查表案已建立（待指派），須走七階核准才生效`),
+      historyEntry(actor, `提出${kind}審查表`, `審查表案已建立（流程 ${flowVersion}，${flowVersion === "v2" ? "待完成審查表內容" : "待指派"}），須走核准才生效`),
     ],
   };
   return { ok: true, reason: "", reviewCase, doc: nextDoc };
@@ -351,8 +444,10 @@ export function buildReviewCaseForDoc(
 
 /**
  * 組長指派審查員（純函式，Q10 A）：
- * - 只在待指派時可指派；指派者須為該小組組長、被指派者須為該小組組員、
- *   一次一位、同一案一人一角（沿用 assignReviewerToMember）。
+ * - v1：只在待指派時可指派；v2：只在待組長分派時可指派（提出人須先完成
+ *   審查表內容並送組長）；v2 廢止案不需分派組員（組長收到後直接送行政審查）。
+ * - 指派者須為該小組組長、被指派者須為該小組組員、一次一位、同一案一人一角
+ *   （沿用 assignReviewerToMember）。
  * - 指派完成：審查員關寫入具名指派、狀態改審核中（指派前審查員關不開放）。
  */
 export function assignCaseReviewer(
@@ -361,7 +456,17 @@ export function assignCaseReviewer(
   member: { id: string; name: string },
   users: OrgUserInput[],
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
-  if (item.status !== "待指派") return { ok: false, reason: "只有待指派的案件可以指派審查員。" };
+  const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
+  if (flowVersion === "v2") {
+    if (item.kind === "廢止") {
+      return { ok: false, reason: "廢止案不需分派組員：組長收到後直接送行政審查。" };
+    }
+    if (item.status !== "待組長分派") {
+      return { ok: false, reason: "只有待組長分派的案件可以指派審查員（請提出人先完成審查表內容並送組長）。" };
+    }
+  } else if (item.status !== "待指派") {
+    return { ok: false, reason: "只有待指派的案件可以指派審查員。" };
+  }
   const check = assignReviewerToMember(leader.id, member.id, item.reviewWorkGroupId, users);
   if (!check.ok) return check;
   const reviewerIndex = item.approvalSteps.findIndex((step) => step.role === "審查員");
@@ -388,6 +493,99 @@ export function assignCaseReviewer(
     ],
   };
   return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
+ * 廢止案直送行政審查（純函式，v2 廢止案專用，Q3）：
+ * 廢止案不需分派組員——組長在「待組長分派」收到案件後，以此動作直接送行政審查，
+ * 狀態改「審核中」，第一關（執行幹事）即開放。assignCaseReviewer 對廢止案不適用。
+ * 只限提出案的負責小組組長（leaderIds 任一）或管理員。
+ */
+export function startAbolishAdminReview(
+  item: ReviewCase,
+  leader: { id: string; name: string; isAdmin?: boolean },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
+  if (flowVersion !== "v2" || item.kind !== "廢止") {
+    return { ok: false, reason: "此動作只適用於新流程（v2）的廢止案。" };
+  }
+  if (item.status !== "待組長分派") {
+    return { ok: false, reason: `只有待組長分派的廢止案可以直接送行政審查（目前狀態：${item.status}）。` };
+  }
+  if (!leader.isAdmin && !item.leaderIds.includes(leader.id)) {
+    return { ok: false, reason: "只有負責小組的組長可以收案並送行政審查。" };
+  }
+  const now = new Date().toISOString();
+  const next: ReviewCase = {
+    ...item,
+    status: "審核中",
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(leader, "組長收案，直接送行政審查", "廢止案不需分派組員"),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
+ * 送組長（純函式，v2 專用，Q1）：
+ * 狀態「待完成內容」→「待組長分派」，收案對象為案內 leaderIds（負責小組組長）。
+ * - 只限 v1 以外的 v2 案件；v1 案件建案即為待指派，不走此動作。
+ * - 只限提出人本人或管理員送出。
+ * - readiness 有傳時以它為準（UI 路先以 reviewFormWizard.isReviewFormReadyForLeader
+ *   算出完整判定：適用關 100% 才算完成；非衛教類民眾簽名不適用不計入；
+ *   廢止案只要廢止理由有填即算完成）；未傳時只做案內最小檢查
+ *   （廢止看廢止理由；其餘看申請必填欄＋確認事項逐項皆已勾選或標不適用；
+ *   無模板對照時，未列入 formChecklist 的確認項目檢查不到——完整判定請走
+ *   isReviewFormReadyForLeader）。
+ */
+export function submitCaseToLeader(
+  item: ReviewCase,
+  actor: { id: string; name: string; isAdmin?: boolean },
+  readiness?: { ready: boolean; reasons: string[] },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
+  if (flowVersion !== "v2") {
+    return { ok: false, reason: "舊流程（v1）案件建案即為待指派，不需送組長。" };
+  }
+  if (item.status !== "待完成內容") {
+    return { ok: false, reason: `只有待完成內容的案件可以送組長（目前狀態：${item.status}）。` };
+  }
+  if (actor.id !== item.submittedBy && !actor.isAdmin) {
+    return { ok: false, reason: "只有提出人或管理員可以送組長。" };
+  }
+  const check = readiness ?? minimalFormReadiness(item);
+  if (!check.ready) {
+    return { ok: false, reason: `審查表內容尚未完成，無法送組長：${check.reasons.join("；")}` };
+  }
+  const now = new Date().toISOString();
+  const next: ReviewCase = {
+    ...item,
+    status: "待組長分派",
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(actor, "送組長（待組長分派）", "審查表內容已完成，請組長分派組員審核"),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/** 案內最小完成檢查（無模板對照時用；完整判定見 reviewFormWizard.isReviewFormReadyForLeader）。 */
+function minimalFormReadiness(item: ReviewCase): { ready: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (item.kind === "廢止") {
+    if (!item.abolishReason.trim()) reasons.push("請填寫廢止理由");
+    return { ready: reasons.length === 0, reasons };
+  }
+  if (!item.targetCode.trim()) reasons.push("編號未填");
+  if (!item.targetName.trim()) reasons.push("主題未填");
+  if (!item.impactScope.trim()) reasons.push("影響範圍未填");
+  if (item.kind === "修訂" && !item.revisionContent.trim()) reasons.push("請填寫修訂內容與理由");
+  const unresolved = item.formChecklist.filter((row) => !row.checked && !row.notApplicable);
+  if (unresolved.length > 0) reasons.push(`確認事項尚有 ${unresolved.length} 項未勾選或標不適用`);
+  return { ready: reasons.length === 0, reasons };
 }
 
 /** 具名指派某一關的審查人（專家關用；只在該關待審時可改，沿用文件指派規則）。 */
@@ -428,7 +626,7 @@ export function currentCaseStepIndex(item: ReviewCase): number {
 
 /**
  * 更新審核表確認事項／民眾簽名（純函式，wizard 第 2／3 關用）：
- * - 僅案件待指派／審核中可改；已結案（核准生效／退回）不可再改。
+ * - 僅案件待指派／待完成內容／待組長分派／審核中可改；已結案（核准生效／退回）不可再改。
  * - 民眾簽名 signedAt 一律以當日寫入（呼叫端傳入的日期一律覆寫，不可手改為過去日期）；
  *   有簽名時 signerName 必填，否則擋下。
  * - 實際寫入由呼叫端沿用 saveReviewCase（merge）執行，本函式只算、不寫庫。
@@ -441,7 +639,7 @@ export function updateReviewFormState(
   },
   actor: { id: string; name: string },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
-  if (item.status !== "待指派" && item.status !== "審核中") {
+  if (!(REVIEW_CASE_EDITABLE_STATUSES as readonly string[]).includes(item.status)) {
     return { ok: false, reason: "案件已結案，審核表內容不可再修改。" };
   }
   const now = new Date().toISOString();
@@ -502,8 +700,8 @@ export function updateReviewFormState(
  * - 五欄全開（D1 預設值）：修訂內容／審閱說明／廢止理由／影響範圍／替代文件；
  *   targetCode／targetName／targetVersion／revisionDiff 不開放改
  *   （revisionDiff 由呼叫端依 C1 在儲存時重算，見 MyReviewPage.saveSubmission）。
- * - 窗口沿用 canEditForm（D2 預設值）：提出人或管理員，且案件待指派／審核中；
- *   已結案（核准生效／退回）不可改（D5：退回案維持終端狀態）。
+ * - 窗口沿用 canEditForm（D2 預設值）：提出人或管理員，且案件待指派／待完成內容／
+ *   待組長分派／審核中；已結案（核准生效／退回）不可改（D5：退回案維持終端狀態）。
  * - 必填重檢：修訂案 revisionContent、廢止案 abolishReason 不可改為空
  *   （對齊 buildReviewCaseForDoc 提出時檢核）。
  * - 已核准的關不重走（D3 預設值 (a)）：只留 history／稽核紀錄；
@@ -521,7 +719,7 @@ export function updateReviewCaseSubmission(
   },
   actor: { id: string; name: string; isAdmin?: boolean },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
-  if (item.status !== "待指派" && item.status !== "審核中") {
+  if (!(REVIEW_CASE_EDITABLE_STATUSES as readonly string[]).includes(item.status)) {
     return { ok: false, reason: "案件已結案，審核表內容不可再修改。" };
   }
   if (actor.id !== item.submittedBy && !actor.isAdmin) {
@@ -565,7 +763,8 @@ export function updateReviewCaseSubmission(
 /**
  * 本關可否由某人決定（沿用文件 canDecideStep，含兩段閘門、自審阻擋、
  * scope 組別限定與審查員關收緊）：
- * - 案件須在審核中（待指派時無人可審，須先由組長指派審查員）；
+ * - 案件須在審核中（v1 待指派／v2 待完成內容／待組長分派時無人可審，
+ *   須先由組長指派審查員）；
  * - 審查員關只認被指派者一人；無指派時無人可審（舊案無 scope 時維持現況）。
  */
 export function canDecideCaseStep(
@@ -575,6 +774,13 @@ export function canDecideCaseStep(
   scope?: ApprovalScope,
 ): { ok: boolean; reason: string } {
   if (item.status !== "審核中") {
+    const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
+    if (flowVersion === "v2" && item.status === "待完成內容") {
+      return { ok: false, reason: "案件尚未送組長：請先完成審查表內容並送組長，組長分派後才開放審核。" };
+    }
+    if (flowVersion === "v2" && item.status === "待組長分派") {
+      return { ok: false, reason: "案件待組長分派，請組長先指派審查員。" };
+    }
     return {
       ok: false,
       reason: item.status === "待指派" ? "案件待指派，請組長先指派審查員。" : "案件不在審核中，無法審核。",
@@ -591,9 +797,11 @@ export function canDecideCaseStep(
   return canDecideStep(pseudo, index, actor, scope);
 }
 
-/** 核准生效後對目標主檔的套用動作（由呼叫端執行，本檔只算、不寫主檔）。 */
+/** 核准生效後對目標主檔的套用動作（由呼叫端執行，本檔只算、不寫主檔）。
+ * type "create"＝制定案：初版列正式（見 buildCreateEffect／applyCreateEffectToDoc）。
+ * 注意：MyReviewPage.applyEffect 目前沒有 create 分支，UI 路須先補上。 */
 export interface ReviewCaseEffect {
-  type: "review" | "revision" | "abolish";
+  type: "review" | "revision" | "abolish" | "create";
   targetKind: ReviewCaseTargetKind;
   targetId: string;
   targetCode: string;
@@ -698,7 +906,14 @@ export function decideCaseStep(
   };
   if (!allApproved) return { ok: true, reason: "", reviewCase: next };
   const effect: ReviewCaseEffect = {
-    type: item.kind === "審閱" ? "review" : item.kind === "修訂" ? "revision" : "abolish",
+    type:
+      item.kind === "審閱"
+        ? "review"
+        : item.kind === "修訂"
+          ? "revision"
+          : item.kind === "廢止"
+            ? "abolish"
+            : "create",
     targetKind: item.targetKind,
     targetId: item.targetId,
     targetCode: item.targetCode,
@@ -708,6 +923,59 @@ export function decideCaseStep(
     approvedAt: now.slice(0, 10),
   };
   return { ok: true, reason: "", reviewCase: next, effect };
+}
+
+/**
+ * 制定案核准生效的 effect（純函式；decideCaseStep 全部核准時亦回傳同型 effect，
+ * 本函式供呼叫端在需要時獨立建出，例如重算／補套用時）。
+ * 制定不升版：初版版號即目標版號（例 v1.0），生效只改狀態為正式＋制定日期。
+ */
+export function buildCreateEffect(
+  item: ReviewCase,
+  approvedAt: string = new Date().toISOString().slice(0, 10),
+): ReviewCaseEffect {
+  return {
+    type: "create",
+    targetKind: item.targetKind,
+    targetId: item.targetId,
+    targetCode: item.targetCode,
+    targetName: item.targetName,
+    revisionOfVersion: "",
+    abolishReason: "",
+    approvedAt,
+  };
+}
+
+/**
+ * 制定案核准生效後，文件主檔應改的內容（純函式，由呼叫端寫入主檔）：
+ * 狀態改正式、制定日期＝核准日、版號不變、revisionOfVersion 清空、記一筆歷史。
+ * 呼叫端另須寫版本快照（saveGuidelineDocVersionSnapshot，初版全文快照），
+ * 本函式只算主檔 patch、不寫庫、不寫快照。
+ * 注意：MyReviewPage.applyEffect 目前沒有 create 分支——UI 路須補分支：
+ * 以本函式算出 next 後 saveGuidelineDoc＋寫版本快照，不可把 create effect
+ * 餵給現行的修訂分支（會誤升版）。
+ */
+export function applyCreateEffectToDoc(
+  target: GuidelineDoc,
+  effect: ReviewCaseEffect,
+  actor: { id: string; name: string },
+): GuidelineDoc {
+  return {
+    ...target,
+    status: "正式",
+    revisionOfVersion: "",
+    announceDate: target.announceDate || effect.approvedAt,
+    history: [
+      ...target.history,
+      {
+        at: new Date().toISOString(),
+        actorId: actor.id,
+        actorName: actor.name,
+        action: "制定核准，列為正式文件",
+        note: `${target.code}｜${target.name}｜${target.version}`,
+      },
+    ],
+  };
 }
 
 /**
@@ -762,14 +1030,15 @@ export function returnCaseStepToPrevious(
   return { ok: true, reason: "", reviewCase: next };
 }
 
-/** 退回後文件應恢復的狀態：修訂退回草稿（可改後重提）、審閱／廢止退回提出前狀態。 */
+/** 退回後文件應恢復的狀態：修訂／制定退回草稿（可改後重提）、審閱／廢止退回提出前狀態。 */
 export function docStatusAfterCaseReturn(item: ReviewCase): string {
-  return item.kind === "修訂" ? "草稿" : item.docStatusBefore || "正式";
+  return item.kind === "修訂" || item.kind === "制定" ? "草稿" : item.docStatusBefore || "正式";
 }
 
 /**
  * 是否輪到登入者處理（待我審核清單用）：
- * - 待指派：登入者為該案負責小組組長（多位皆可）或管理員；
+ * - 待指派（v1）／待組長分派（v2）：登入者為該案負責小組組長（多位皆可）或管理員；
+ * - 待完成內容（v2）：提出人填寫中，不列入待辦；
  * - 審核中：目前待審關卡可由登入者決定；
  * - 其餘狀態不列入。
  */
@@ -778,7 +1047,7 @@ export function isCasePendingFor(
   actor: ApprovalActor,
   scope?: ApprovalScope,
 ): boolean {
-  if (item.status === "待指派") {
+  if (item.status === "待指派" || item.status === "待組長分派") {
     return actor.isAdmin || item.leaderIds.includes(actor.id);
   }
   if (item.status === "審核中") {
@@ -791,12 +1060,13 @@ export function isCasePendingFor(
 
 /**
  * 提出審查表（純函式，指標案用）：建案＋指標狀態改送審。
+ * - 制定不走指標審查表案（第一期只做文件制定，指標制定另案）。
  * - 修訂：只有啟用中的指標可發起（指標無 startRevision／revisionOfVersion 欄位，
  *   修訂核准後只更新修訂日期、不升版）；修訂內容與理由必填。
  * - 審閱／廢止：啟用或草稿可提出；廢止理由必填，核准後狀態才改停用。
  * - 審閱核准後更新審閱日期、狀態恢復提出前狀態；廢止核准後狀態改停用，
  *   歷史區間資料保留查詢（指標停用不刪資料）。
- * 已有進行中案件（待指派／審核中）時擋下，避免同一指標重複提案。
+ * 已有進行中案件（待指派／待完成內容／待組長分派／審核中）時擋下，避免同一指標重複提案。
  */
 export function buildReviewCaseForIndicator(
   item: {
@@ -825,9 +1095,14 @@ export function buildReviewCaseForIndicator(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+    /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+    flowVersion?: ReviewFlowVersion;
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
-  if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
+  if (kind === "制定") {
+    return { ok: false, reason: "指標制定不走審查表案（第一期只做文件制定）。" };
+  }
+  if (openCases.some((c) => c.targetId === item.id && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(c.status))) {
     return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
   }
   if (kind === "修訂" && !input.revisionContent.trim()) {
@@ -865,6 +1140,7 @@ export function buildReviewCaseForIndicator(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     flowKey: templateKeyFor("護理指標", item.subCategory),
+    flowVersion: options?.flowVersion ?? "v2",
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
     actor,
   });
@@ -881,6 +1157,10 @@ export function indicatorStatusAfterCaseEffect(
   effect: ReviewCaseEffect,
   docStatusBefore: string,
 ): { status: string; lastReviewDate: string; lastRevisionDate: string } {
+  if (effect.type === "create") {
+    // 指標制定不走審查表案（buildReviewCaseForIndicator 已擋）；防禦性分支：狀態不動。
+    return { status: docStatusBefore || "啟用", lastReviewDate: "", lastRevisionDate: "" };
+  }
   if (effect.type === "review") {
     return { status: docStatusBefore || "啟用", lastReviewDate: effect.approvedAt, lastRevisionDate: "" };
   }
@@ -890,11 +1170,11 @@ export function indicatorStatusAfterCaseEffect(
   return { status: docStatusBefore || "啟用", lastReviewDate: "", lastRevisionDate: effect.approvedAt };
 }
 
-/** 某目標的進行中案件（待指派／審核中），有則擋重複提案、文件清單顯示追蹤提示。 */
+/** 某目標的進行中案件（待指派／待完成內容／待組長分派／審核中），有則擋重複提案、文件清單顯示追蹤提示。 */
 export function openReviewCaseForTarget(targetId: string, cases: ReviewCase[]): ReviewCase | null {
   return (
     cases.find(
-      (item) => item.targetId === targetId && (item.status === "待指派" || item.status === "審核中"),
+      (item) => item.targetId === targetId && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(item.status),
     ) ?? null
   );
 }
@@ -985,10 +1265,11 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
   const targetKind = asString(data.targetKind);
   return {
     id,
-    kind: kind === "修訂" || kind === "廢止" ? (kind as ReviewCaseKind) : "審閱",
-    status: (["待指派", "審核中", "核准生效", "退回"] as readonly string[]).includes(status)
+    kind: kind === "修訂" || kind === "廢止" || kind === "制定" ? (kind as ReviewCaseKind) : "審閱",
+    status: (["待指派", "待完成內容", "待組長分派", "審核中", "核准生效", "退回"] as readonly string[]).includes(status)
       ? (status as ReviewCaseStatus)
       : "待指派",
+    flowVersion: asString(data.flowVersion) === "v2" ? "v2" : "v1",
     targetKind: targetKind === "指標" ? "指標" : "文件",
     targetId: asString(data.targetId),
     targetCode: asString(data.targetCode),

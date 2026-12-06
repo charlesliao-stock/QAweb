@@ -152,7 +152,7 @@ check("六關順序：申請單位填寫→確認事項→民眾簽名→專業�
 
 /* ---------------- 2. 進度計算：不適用排除在分母之外 ---------------- */
 
-check("新案進度結構：申請 100%、確認 0%、非衛教民眾簽名 null、專業 0/2、行政 0/4、公告 null", () => {
+check("新案進度結構：申請 100%、確認 0%、非衛教民眾簽名 null、專業 0/2、行政 0/3、公告 null", () => {
   const { reviewCase } = makeCase("修訂");
   const { progress } = progressOf(reviewCase, "照護標準", "專科");
   const byId = Object.fromEntries(progress.steps.map((s) => [s.id, s]));
@@ -160,7 +160,7 @@ check("新案進度結構：申請 100%、確認 0%、非衛教民眾簽名 null
   assert(byId.confirm.pct === 0 && byId.confirm.total === 7, `確認未勾選應為 0%／7 項，實為 ${byId.confirm.pct}%／${byId.confirm.total} 項`);
   assert(byId.public.pct === null, "非衛教教材的民眾簽名關應為 null（不適用）");
   assert(byId.professional.pct === 0 && byId.professional.total === 2, "專業審查應為 0%／2 關");
-  assert(byId.admin.pct === 0 && byId.admin.total === 4, "行政審查應為 0%／4 關");
+  assert(byId.admin.pct === 0 && byId.admin.total === 3, "行政審查應為 0%／3 關（v2：執行幹事→召集人→副主任）");
   assert(byId.publish.pct === null, "公告關不計入總進度分母，應為 null");
   assert(progress.published === false && progress.publishable === false, "新案不應可公告／已公告");
 });
@@ -218,7 +218,7 @@ check("該段 0 關不適用：模板無專業關時專業 pct 為 null 且不�
   const { progress } = progressOf(adminOnly, "照護標準", "專科");
   const byId = Object.fromEntries(progress.steps.map((s) => [s.id, s]));
   assert(byId.professional.pct === null, "專業段 0 關應為 null");
-  assert(byId.admin.pct === 0, "行政段 0/4 應為 0%");
+  assert(byId.admin.pct === 0, "行政段 0/3 應為 0%");
   assert(progress.overall === 33, `總進度應為 (100+0+0)/3=33%，實為 ${progress.overall}%`);
 });
 
@@ -338,9 +338,9 @@ check("欄位設定轉接（documents.ts 模型，群組開關）：未傳／nul
 
 /* ---------------- 5. 簽核方式 ---------------- */
 
-check("簽核方式：專家無指派為 sign，其餘為 login；新案七階皆 login", () => {
+check("簽核方式：專家無指派為 sign，其餘為 login；新案六階皆 login", () => {
   const { reviewCase } = makeCase("修訂");
-  assert(reviewCase.approvalSteps.every((s) => lib.reviewAuthMode(s) === "login"), "新案七階皆應為 login（指定人員登入後確認）");
+  assert(reviewCase.approvalSteps.every((s) => lib.reviewAuthMode(s) === "login"), "新案六階皆應為 login（指定人員登入後確認）");
   assert(lib.reviewAuthMode({ phase: "專業審查", role: "專家", decision: "待審核" }) === "sign", "專家無指派應為 sign（簽名／打字）");
   assert(
     lib.reviewAuthMode({ phase: "專業審查", role: "專家", assigneeId: "1234", assigneeName: "王醫師", decision: "待審核" }) === "login",

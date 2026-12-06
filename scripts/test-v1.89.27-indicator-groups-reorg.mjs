@@ -272,7 +272,7 @@ function makeIndicator(over) {
   };
 }
 
-check("指標審查表案：建案待指派、targetKind=指標、負責組由 groupId 帶入", () => {
+check("指標審查表案：建案待完成內容、targetKind=指標、負責組由 groupId 帶入", () => {
   const result = lib.buildReviewCaseForIndicator(
     makeIndicator({}),
     "審閱",
@@ -284,7 +284,7 @@ check("指標審查表案：建案待指派、targetKind=指標、負責組由 g
   );
   assert(result.ok && result.reviewCase, "啟用指標提審閱應成功");
   assert(result.reviewCase.targetKind === "指標", "targetKind 應為 指標");
-  assert(result.reviewCase.status === "待指派", "新案狀態一律 待指派");
+  assert(result.reviewCase.status === "待完成內容", "新案狀態一律 待完成內容");
   assert(result.reviewCase.reviewGroupId === "g1", "負責品管組應由 groupId 帶入");
   assert(result.docStatusBefore === "啟用", "應記下提出前狀態 啟用");
 });

@@ -598,7 +598,8 @@ export function buildApprovalScope(
  * 推導規則（D6 預設值，留待使用者覆核）：
  * - 審查員：不推導（維持組長指派），留空；
  * - 督導：職稱／角色含「督導」者第一位，無人時留空待手動指定；
- * - 組長：負責小組組長名單第一位；
+ * - 組長：負責小組組長名單第一位（v2 模板已無組長關，此分支只供 v1 模板
+ *   與文件直審路徑使用；v2 的組長收案對象改由 buildApprovalScope 的 leaderIds 快照）；
  * - 執行幹事：負責品管組執行幹事第一位；
  * - 品管組召集人：負責品管組召集人第一位；
  * - 副主任：職稱／角色含「副主任」者第一位，無人時留空待手動指定；
@@ -701,10 +702,48 @@ export function stepHasCandidate(
 /* ================= 負責審核組／小組自動帶入（Q8 B） ================= */
 
 /**
+ * 負責組別後半鏈（v2，Q4；純函式，與 documents.resolveResponsibleGroup 組合用）：
+ * 文件本身綁定 ＞ 自動帶入 ＞ 留空不擋。
+ * 完整優先順序：子類設定 ＞ 類別／預設設定（documents.resolveResponsibleGroup）
+ * ＞ 文件本身綁定 ＞ autoReviewGroupForDoc 自動帶入 ＞ 留空。
+ * UI 路用法：先以 resolveResponsibleGroup(settings, templateKey, docGroup) 解析；
+ * 若回傳 source 為「文件綁定」且 docGroup 為空，改以本函式對 auto 結果取值，
+ * 或直接把 auto 結果代入 docGroup 再呼叫 resolveResponsibleGroup。
+ */
+export function fallbackResponsibleGroup(
+  docGroup: { reviewGroupId: string; reviewWorkGroupId: string },
+  autoGroup: { reviewGroupId: string; reviewWorkGroupId: string },
+): {
+  reviewGroupId: string;
+  reviewWorkGroupId: string;
+  source: "文件綁定" | "自動帶入" | "未設定";
+} {
+  const docReviewGroupId = (docGroup.reviewGroupId ?? "").trim();
+  if (docReviewGroupId) {
+    return {
+      reviewGroupId: docReviewGroupId,
+      reviewWorkGroupId: (docGroup.reviewWorkGroupId ?? "").trim(),
+      source: "文件綁定",
+    };
+  }
+  const autoReviewGroupId = (autoGroup.reviewGroupId ?? "").trim();
+  if (autoReviewGroupId) {
+    return {
+      reviewGroupId: autoReviewGroupId,
+      reviewWorkGroupId: (autoGroup.reviewWorkGroupId ?? "").trim(),
+      source: "自動帶入",
+    };
+  }
+  return { reviewGroupId: "", reviewWorkGroupId: "", source: "未設定" };
+}
+
+/**
  * 自動帶入對照規則（可讀常數）：
  * - 文件：按類別找同名品管組；無同名組時退回擬定單位所屬品管組；皆無則留空、不擋。
  * - 指標：按所屬組別（groupId）直接帶入；工作小組不自動猜，留空（組長接單後再分）。
  * - 類別→品管組的例外對照（預設空物件＝一律同名；日後管理員有例外需求時在此加一筆即可）。
+ * - v2 優先順序：本函式是負責組別解析的最後手段，只在子類／類別／預設設定
+ *   與文件本身綁定皆無時才用（見 fallbackResponsibleGroup）。
  */
 export const CATEGORY_GROUP_OVERRIDES: Record<string, string> = {};
 

@@ -376,6 +376,14 @@
     "scripts/test-v1.89.39-review-form-edit-assignee.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.40-review-flow-v2.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.40-review-flow-v2-ui.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

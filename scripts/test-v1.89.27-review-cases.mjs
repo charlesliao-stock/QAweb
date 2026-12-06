@@ -1,6 +1,8 @@
 /**
  * 審查表案斷言測試（2026-12-06，v1.89.27 第二批：審查表／派工／備註；
- * 2026-12-06 改依示意圖七階：提出申請＋審查員→督導→組長→執行幹事→召集人→副主任）：
+ * 2026-12-06 改依示意圖七階：提出申請＋審查員→督導→組長→執行幹事→召集人→副主任；
+ * 2026-12-06 審查流程改版 v2 後，本檔釘住 v1 舊流程相容路徑（LEGACY 六關＋flowVersion v1），
+ * 新案預設 v2 五關／待完成內容見 test-v1.89.39-review-flow-v2）：
  * 計畫檔 doc_indicator_reorg_impl_plan.md §3（七階依示意圖）、§4、§5、§8。
  *
  * 1. 審查表案建立：待指派、七階為提出申請＋六關審核（審查員→督導→組長→執行幹事→召集人→副主任）。
@@ -41,7 +43,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/review-cases-test.ts",
   `export { buildReviewCase, buildReviewCaseForDoc, assignCaseReviewer, assignCaseStepAssignee, canDecideCaseStep, currentCaseStepIndex, decideCaseStep, docStatusAfterCaseReturn, isCasePendingFor, openReviewCaseForTarget, REVIEW_CASE_STATUSES } from "${ROOT}/src/lib/reviewCases";\n` +
-  `export { emptyGuidelineDoc, cloneTemplateSteps, canDecideStep, reviewDueDates, DEFAULT_DOCUMENT_REVIEW_SETTINGS, addDocNote, docNoteSummary } from "${ROOT}/src/lib/documents";\n` +
+  `export { emptyGuidelineDoc, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS, canDecideStep, reviewDueDates, DEFAULT_DOCUMENT_REVIEW_SETTINGS, addDocNote, docNoteSummary } from "${ROOT}/src/lib/documents";\n` +
   `export { buildApprovalScope } from "${ROOT}/src/lib/orgStructure";\n`,
 );
 await build({
@@ -103,10 +105,11 @@ function makeCase(kind = "修訂") {
       alternativeDoc: "",
       revisionDiff: [],
     },
-    lib.cloneTemplateSteps(),
+    lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS),
     { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds },
     actor,
     [],
+    { flowVersion: "v1" },
   );
   assert(result.ok, `建案應成功（${kind}）：${result.reason}`);
   return { doc: result.doc, reviewCase: result.reviewCase };
@@ -157,18 +160,18 @@ check("提出審閱：文件改送審中，審閱案即審查表案的一種", (
 check("重複提案擋下：同一文件已有進行中案件不可再提", () => {
   const doc = makeDoc();
   const scope = scopeOf(doc);
-  const first = lib.buildReviewCaseForDoc(doc, "修訂", { revisionContent: "理由", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, []);
+  const first = lib.buildReviewCaseForDoc(doc, "修訂", { revisionContent: "理由", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v1" });
   assert(first.ok && first.reviewCase, "第一次提案應成功");
-  const second = lib.buildReviewCaseForDoc(first.doc, "審閱", { revisionContent: "", abolishReason: "", submitNote: "說明", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [first.reviewCase]);
+  const second = lib.buildReviewCaseForDoc(first.doc, "審閱", { revisionContent: "", abolishReason: "", submitNote: "說明", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [first.reviewCase], { flowVersion: "v1" });
   assert(second.ok === false && second.reason.includes("進行中"), "已有進行中案件時應擋下重複提案");
 });
 
 check("提出驗證：修訂未填理由、廢止未填理由皆擋下", () => {
   const doc = makeDoc();
   const scope = scopeOf(doc);
-  const noReason = lib.buildReviewCaseForDoc(doc, "修訂", { revisionContent: "  ", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, []);
+  const noReason = lib.buildReviewCaseForDoc(doc, "修訂", { revisionContent: "  ", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v1" });
   assert(noReason.ok === false, "修訂未填內容與理由應擋下");
-  const noAbolishReason = lib.buildReviewCaseForDoc(doc, "廢止", { revisionContent: "", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, []);
+  const noAbolishReason = lib.buildReviewCaseForDoc(doc, "廢止", { revisionContent: "", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] }, lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v1" });
   assert(noAbolishReason.ok === false, "廢止未填理由應擋下");
 });
 
