@@ -1220,14 +1220,11 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             ))}
           </div>
           <FilterPanel
-            actions={(
-              <>
-                {(keywordDraft || keyword || categoryFilter || subCategoryFilter || statusFilter || reviewGroupFilter || formalOnly || appliedSubCategory || appliedStatus || appliedReviewGroup || appliedOverdueOnly || appliedRawStatus) && (
-                  <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setSubCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedSubCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setAppliedOverdueOnly(false); setAppliedRawStatus(""); setPage(1); }}>清除篩選</button>
-                )}
-                <button type="button" className="button button-primary" onClick={() => void runSearch()} disabled={loading}>{loading ? "載入中…" : "搜尋"}</button>
-              </>
-            )}
+            actions={
+              (keywordDraft || keyword || categoryFilter || subCategoryFilter || statusFilter || reviewGroupFilter || formalOnly || appliedSubCategory || appliedStatus || appliedReviewGroup || appliedOverdueOnly || appliedRawStatus) && (
+                <button type="button" className="button button-outline" onClick={() => { setKeyword(""); setKeywordDraft(""); setCategoryFilter(""); setSubCategoryFilter(""); setStatusFilter(""); setReviewGroupFilter(""); setFormalOnly(false); setAppliedCategory(""); setAppliedSubCategory(""); setAppliedStatus(""); setAppliedReviewGroup(""); setAppliedFormalOnly(false); setAppliedOverdueOnly(false); setAppliedRawStatus(""); setPage(1); }}>清除篩選</button>
+              )
+            }
           >
             <FormSelect label="年份" value={year} onChange={(event) => setYear(Number(event.target.value))}>
               {overviewYearOptions().map((y) => (

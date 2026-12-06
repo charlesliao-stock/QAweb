@@ -209,10 +209,9 @@ export function useGroupsState(props: GroupsPageProps) {
   const [titleAddChecked, setTitleAddChecked] = useState<string[]>([]);
   const [titleBusy, setTitleBusy] = useState(false);
 
-  // ---- 群組單位管理（v1.21；v1.86.0：只在獨立頁由 memberPage 帶入） ----
-  const [managingGroupId] = useState(
-    memberPage?.kind === "group" ? memberPage.id : "",
-  );
+  // ---- 群組單位管理（v1.21；2026-12-06：品管組單位管理併入組織架構，
+  // 獨立頁已移除，managingGroupId 恆為空；相關 state 保留待後續清理） ----
+  const [managingGroupId] = useState("");
   const [groupUnitChecked, setGroupUnitChecked] = useState<string[]>([]);
   const [groupUnitAddSearch, setGroupUnitAddSearch] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);

@@ -16,9 +16,9 @@
  *    結果／CAPA；「管理」深連現有編輯頁）；審閱／修訂／廢止開審查表走 reviewCases
  *   （targetKind=指標），廢止核准後狀態改停用，歷史區間資料保留查詢。
  * 7. 匯入範本加子類／制定／修訂／審閱四欄（舊欄名作別名）；錯值清空＋警告，不擋列。
- * 8. 組織架構左選組右詳情（靜態斷言）：左側清單＋新增品管組、幹部三卡、工作小組卡
- *    （組長／組員人數）、所屬單位唯讀清單、成員與角色表（可搜尋、點人跳人員頁）、
- *    派案連動說明；六頁籤保留，幹部／呈報鏈功能不動。
+ * 8. 組織架構左選組右詳情（靜態斷言）：左側清單＋新增品管組、幹部角色表、
+ *    工作小組方塊、所屬單位矩陣、成員與角色表（可搜尋、點人跳人員頁）；
+ *    五頁籤保留（2026-12-06：單位併入組織架構），幹部／呈報鏈功能不動。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -492,35 +492,40 @@ check("待我審核：指標案核准生效套用（審閱／修訂／廢止）�
 
 /* ---------------- 12. 組織架構左選組右詳情（靜態） ---------------- */
 
-check("組織架構：左選組右詳情版式、新增品管組、所屬單位、成員與角色表、派案連動", () => {
+check("組織架構：左選組右詳情版式、新增品管組、所屬單位、成員與角色表", () => {
   const tab = readFileSync(resolve(ROOT, "src/features/groups/tabs/OrgStructureTab.tsx"), "utf8");
   assert(tab.includes('className="org-layout"'), "組織架構頁籤應為左選組右詳情版式（org-layout）");
   assert(tab.includes('className="org-side panel"'), "左側應為品管組清單（org-side）");
   assert(tab.includes("org-side-item"), "左側清單每組應可點選切換");
-  assert(tab.includes("{counts.members} 人 · {counts.workGroups} 小組"), "左側清單應附每組人數／小組數");
+  // 2026-12-06：左側說明改為「工作小組N個，成員N人」
+  assert(tab.includes("工作小組{counts.workGroups}個，成員{counts.members}人"), "左側清單應顯示「工作小組N個，成員N人」");
   assert(tab.includes("新增品管組"), "左側應有「新增品管組」按鈕");
   assert(tab.includes('setTab("groups")'), "新增品管組應切到品管組頁籤開建立表單");
   assert(tab.includes('className="org-detail"'), "右側應為詳情區（org-detail）");
-  assert(tab.includes('className="org-role-cards"'), "幹部三卡應為並排卡片（org-role-cards）");
-  assert(tab.includes("組長 {findWorkGroupLeaders(users, wg.id).length} 位"), "工作小組卡應顯示組長人數");
-  assert(tab.includes("所屬單位"), "右側應有所屬單位唯讀清單");
-  assert(tab.includes("由單位反查所屬品管組呈現"), "所屬單位應註明由 units 反查、不改單位一對多模型");
+  // 2026-12-06：幹部三卡改為角色表（OrgRoleTable），工作小組一個小組一個方塊
+  assert(tab.includes('className="panel org-block-officers"'), "幹部應為淡藍方塊");
+  assert(tab.includes("OrgRoleTable"), "幹部／工作小組應共用角色表（OrgRoleTable）");
+  assert(tab.includes('className="org-workgroup"'), "工作小組應為一個小組一個方塊");
+  assert(tab.includes("所屬單位"), "右側應有所屬單位");
+  assert(tab.includes("org-unit-matrix"), "所屬單位應為矩陣呈現");
   assert(tab.includes("成員與角色表"), "右側底部應為成員與角色表");
   assert(tab.includes("rosterSearch"), "成員與角色表應可搜尋");
   assert(tab.includes('setUserView({ kind: "edit", staffId: row.staffId })'), "點人應跳人員頁（編輯該人）");
-  assert(tab.includes("派案連動：文件／指標綁定工作小組"), "右側應有一行派案連動說明");
-  assert(tab.includes("只影響之後的新案，進行中的案件不變"), "派案連動說明應註明改組長／成員只影響新案");
+  // 2026-12-06：組織架構說明文字與派案連動說明已刪除
+  assert(!tab.includes("派案連動"), "派案連動說明應已刪除");
+  assert(!tab.includes("底層沿用人員 memberships"), "組織架構說明文字應已刪除");
   assert(!tab.includes('label="品管組"'), "上方下拉選組應已改為左側清單（不再有品管組下拉）");
   const css = readFileSync(resolve(ROOT, "src/styles/shared-components.css"), "utf8");
   assert(css.includes(".org-layout") && css.includes(".org-side-item.is-selected"), "CSS 應有 org-layout 與左選組選中態");
-  assert(css.includes(".org-role-cards"), "CSS 應有幹部三卡並排樣式");
+  assert(css.includes(".org-block-officers") && css.includes(".org-block-workgroups") && css.includes(".org-block-units"), "CSS 應有三方塊淡色樣式");
 });
 
-check("六頁籤保留：品管組／單位／人員／角色／職稱／組織架構", () => {
+check("五頁籤保留：品管組／人員／角色／職稱／組織架構（2026-12-06：單位併入組織架構）", () => {
   const page = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
-  for (const label of ["品管組", "單位", "人員", "角色", "職稱", "組織架構"]) {
-    assert(page.includes(label), `六頁籤應保留「${label}」`);
+  for (const label of ["品管組", "人員", "角色", "職稱", "組織架構"]) {
+    assert(page.includes(label), `五頁籤應保留「${label}」`);
   }
+  assert(!page.includes('tab === "units"'), "單位頁籤應已移除");
   assert(page.includes("{tab === \"org\" && <OrgStructureTab ctx={ctx} />}"), "組織架構頁籤應仍掛 OrgStructureTab");
 });
 

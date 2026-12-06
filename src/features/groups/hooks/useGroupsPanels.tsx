@@ -16,7 +16,7 @@ import type { useGroupsImporters } from "./useGroupsImporters";
 
 export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions> & ReturnType<typeof useGroupsMemberActions> & ReturnType<typeof useGroupsImporters>) {
   const { onOpenMemberPage, memberPage, onAction, onBackToGroups } = props;
-  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupNameOf, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingGroupId, groupUnits, groupUnitChecked, setGroupUnitChecked, handleGroupUnitsRemove, groupBusy, groupUnitAddSearch, setGroupUnitAddSearch, groupUnitCandidates, handleGroupUnitAdd, GROUP_UNIT_HEADER, validateGroupUnitRows, importGroupUnitRows, loadMaster, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
+  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupNameOf, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
 
   // ---- v1.55.0：職稱／角色按層級分組 ----
   // v1.88.8 補項：未點本表欄位時按層級內 order 排（上下順序即階層）；
@@ -808,108 +808,6 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
     );
   }
 
-  function renderGroupUnitPanel() {
-    if (!managingGroupId) return null;
-    const managingGroupName =
-      groups.find((g) => g.id === managingGroupId)?.name ?? "";
-    return (
-      <section className="panel data-panel">
-        <div className="panel-inset divided">
-          <MemberChecklist
-            title={`品管組「${managingGroupName}」的單位`}
-            note="加入／移除單位（改 unit.groupId）"
-            emptyText="此品管組尚無單位。"
-            items={groupUnits.map((u) => ({
-              id: u.code,
-              label: u.name,
-            }))}
-            checked={groupUnitChecked}
-            onToggle={(id, next) =>
-              setGroupUnitChecked((prev) =>
-                next
-                  ? [...prev, id]
-                  : prev.filter((x) => x !== id),
-              )
-            }
-            onToggleAll={(next) =>
-              setGroupUnitChecked(
-                next ? groupUnits.map((u) => u.code) : [],
-              )
-            }
-            onRemoveSelected={handleGroupUnitsRemove}
-            removeLabel="批次移出"
-            busy={groupBusy}
-          />
-          <div className="form-field" style={{ maxWidth: 320 }}>
-            <label className="field-label">加入單位</label>
-            <input
-              className="text-input"
-              placeholder="輸入單位代號或名稱搜尋"
-              value={groupUnitAddSearch}
-              onChange={(e) => setGroupUnitAddSearch(e.target.value)}
-            />
-          </div>
-          {groupUnitAddSearch.trim() !== "" &&
-            (groupUnitCandidates.length === 0 ? (
-              <p className="settings-note">無符合的單位。</p>
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>單位代號</th>
-                      <th>單位名稱</th>
-                      <th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {groupUnitCandidates.map((u) => (
-                      <tr key={u.code}>
-                        <td>{u.code}</td>
-                        <td>{u.name}</td>
-                        <td>
-                          <button
-                            className="text-button"
-                            disabled={groupBusy}
-                            onClick={() => handleGroupUnitAdd(u.code)}
-                          >
-                            <Plus size={13} /> 加入
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ))}
-          <div className="form-actions">
-            <BatchImporter
-              sampleBaseName={`品管組「${managingGroupName}」單位範例`}
-              sampleRows={[
-                GROUP_UNIT_HEADER,
-                ["加護病房", "加護病房", managingGroupName],
-              ]}
-              header={GROUP_UNIT_HEADER}
-              validateRows={validateGroupUnitRows}
-              importRows={importGroupUnitRows}
-              sampleNote="範本欄位：單位代號、單位名稱、所屬品管組（品管組固定為該頁品管組）；單位須已存在於單位資料。"
-              onDone={() => loadMaster()}
-              onAction={onAction}
-            />
-          </div>
-          <div className="form-actions">
-            <button
-              className="button button-outline"
-              onClick={() => onBackToGroups?.()}
-            >
-                    返回人員管理
-            </button>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
   /** v1.86.1：單位成員管理改跳獨立頁（原內嵌面板已移入 renderUnitMemberPanel）；v1.87.0：加入區移到既有成員清單上方 */
   function renderUnitMemberPanel() {
     if (!managingUnitCode) return null;
@@ -1138,7 +1036,6 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
   return {
     renderRoleMemberPanel,
     renderTitleMemberPanel,
-    renderGroupUnitPanel,
     renderTitleUnitPanel,
     renderUnitMemberPanel,
     renderLevelCreate,

@@ -69,11 +69,7 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "職稱成員管理",
       description: "管理此職稱的成員（加入即轉任此職稱）",
     },
-    "group-units": {
-      title: "品管組單位管理",
-      description: "管理此品管組的所屬單位",
-    },
-    // v1.86.1：單位成員管理獨立頁（由人員管理的單位頁籤「成員管理」按鈕跳轉進入）
+    // v1.86.1：單位成員管理獨立頁（由組織架構「所屬單位」的成員管理按鈕跳轉進入）
     "unit-members": {
       title: "單位成員管理",
       description: "管理此單位的成員（加入／移出）",

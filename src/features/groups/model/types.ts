@@ -1,14 +1,16 @@
 import type { TitleFlags, RoleScope } from "../../../lib/orgMeta";
 import type { Membership } from "../../../lib/roleIdentity";
 
-/** v1.21：組織與設定重整為五區（人員／單位／角色／職稱／群組）；組織架構為第六區（2026-12-05） */
-export type Tab = "users" | "units" | "roles" | "titles" | "groups" | "org";
+/** v1.21：組織與設定重整為五區（人員／角色／職稱／群組）；組織架構為第五區（2026-12-05）；
+ * 2026-12-06：單位管理併入組織架構的「所屬單位」，不再有獨立「單位」頁籤。 */
+export type Tab = "users" | "roles" | "titles" | "groups" | "org";
 
 export type GroupsTab = Tab;
 
-/** v1.86.0：成員／單位管理獨立頁的目標（角色／職稱／群組各一頁）；v1.86.1：單位也改跳獨立頁；v1.87.0：職稱下層（parent 為上層頁）與督導負責單位（title-units） */
+/** v1.86.0：成員管理獨立頁的目標（角色／職稱各一頁）；v1.86.1：單位也改跳獨立頁；v1.87.0：職稱下層（parent 為上層頁）與督導負責單位（title-units）；
+ * 2026-12-06：品管組單位管理（kind "group"）併入組織架構，不再有獨立入口。 */
 export interface OrgMemberTarget {
-  kind: "role" | "title" | "group" | "unit" | "title-units";
+  kind: "role" | "title" | "unit" | "title-units";
   id: string;
   /** 下層頁返回的上層頁（無＝回人員管理） */
   parent?: OrgMemberTarget;

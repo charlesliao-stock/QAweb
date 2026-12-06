@@ -19,7 +19,7 @@ import type { useGroupsUserActions } from "./useGroupsUserActions";
 
 export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions>) {
   const { onOpenMemberPage, onAction } = props;
-  const { roleRows, setEditingRoleId, managingRoleId, roleMemberChecked, setRoleBusy, users, removeRoleFromUser, setRoleMemberChecked, loadUsers, roleMeta, roleAddChecked, roleLevels, units, roleAddUnitCode, roleAddGroupId, addRoleToUser, setRoleAddChecked, setRoleAddSearch, user, setManagingRoleId, loadRoles, newRoleName, setRoleCreateError, setRoleCreateSaving, newRoleLevelId, setNewRoleName, setNewRoleLevelId, setRoleCreateOpen, editingRoleId, managingUnitCode, unitMemberChecked, setUnitBusy, setUnitMemberChecked, loadMaster, titles, setUnitAddSearch, managingTitleId, titleMemberChecked, setTitleBusy, setTitleMemberChecked, loadTitles, titleAddChecked, setTitleAddChecked, setTitleAddSearch, managingTitleUnitStaffId, titleUnitAddSearch, titleUnitAddChecked, setTitleUnitBusy, setTitleUnitAddChecked, setTitleUnitAddSearch, titleUnitChecked, setTitleUnitChecked, managingGroupId, groupUnitChecked, groups, setGroupBusy, setGroupUnitChecked, setGroupUnitAddSearch } = prev;
+  const { roleRows, setEditingRoleId, managingRoleId, roleMemberChecked, setRoleBusy, users, removeRoleFromUser, setRoleMemberChecked, loadUsers, roleMeta, roleAddChecked, roleLevels, units, roleAddUnitCode, roleAddGroupId, addRoleToUser, setRoleAddChecked, setRoleAddSearch, user, setManagingRoleId, loadRoles, newRoleName, setRoleCreateError, setRoleCreateSaving, newRoleLevelId, setNewRoleName, setNewRoleLevelId, setRoleCreateOpen, editingRoleId, managingUnitCode, unitMemberChecked, setUnitBusy, setUnitMemberChecked, loadMaster, titles, setUnitAddSearch, managingTitleId, titleMemberChecked, setTitleBusy, setTitleMemberChecked, loadTitles, titleAddChecked, setTitleAddChecked, setTitleAddSearch, managingTitleUnitStaffId, titleUnitAddSearch, titleUnitAddChecked, setTitleUnitBusy, setTitleUnitAddChecked, setTitleUnitAddSearch, titleUnitChecked, setTitleUnitChecked, groups, setGroupBusy } = prev;
 
   /** v1.57.0 A4：角色編輯改彈窗（名稱＋層級；成員管理維持內嵌面板） */
   function openRoleEdit(roleId: string) {
@@ -723,18 +723,18 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
 
   // ================= 群組單位（v1.21） =================
 
-  async function handleGroupUnitsRemove() {
-    if (!managingGroupId || groupUnitChecked.length === 0) return;
-    const group = groups.find((g) => g.id === managingGroupId);
+  async function handleGroupUnitsRemove(groupId: string, codes: string[]) {
+    if (!groupId || codes.length === 0) return;
+    const group = groups.find((g) => g.id === groupId);
     const ok = window.confirm(
-      `確定將 ${groupUnitChecked.length} 個單位移出品管組「${group?.name ?? ""}」？`,
+      `確定將 ${codes.length} 個單位移出品管組「${group?.name ?? ""}」？（僅移出所屬，單位主檔資料保留）`,
     );
     if (!ok) return;
     setGroupBusy(true);
     try {
       const me = user?.staffId ?? "";
       await commitInBatches(
-        groupUnitChecked.map(
+        codes.map(
           (code) => (b: WriteBatch) =>
             b.update(doc(getFirebaseDb(), "units", code), {
               groupId: "",
@@ -743,9 +743,8 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
         ),
       );
       onAction(
-        `已將 ${groupUnitChecked.length} 個單位移出品管組「${group?.name ?? ""}」`,
+        `已將 ${codes.length} 個單位移出品管組「${group?.name ?? ""}」`,
       );
-      setGroupUnitChecked([]);
       await loadMaster();
     } catch (error) {
       onAction(`移除失敗：${toErrorMessage(error)}`);
@@ -754,16 +753,42 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
-  async function handleGroupUnitAdd(code: string) {
-    if (!managingGroupId) return;
+  async function handleGroupUnitAdd(groupId: string, code: string) {
+    if (!groupId) return;
     setGroupBusy(true);
     try {
       await updateDoc(doc(getFirebaseDb(), "units", code), {
-        groupId: managingGroupId,
+        groupId,
         ...auditFields(user?.staffId ?? "", false),
       });
       onAction(`已將單位 ${code} 加入品管組`);
-      setGroupUnitAddSearch("");
+      await loadMaster();
+    } catch (error) {
+      onAction(`加入失敗：${toErrorMessage(error)}`);
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  /** 2026-12-06：組織架構「所屬單位」勾選加入（批次；單位主檔選取後一次加入）。 */
+  async function handleGroupUnitsAdd(groupId: string, codes: string[]) {
+    if (!groupId || codes.length === 0) return;
+    const group = groups.find((g) => g.id === groupId);
+    setGroupBusy(true);
+    try {
+      const me = user?.staffId ?? "";
+      await commitInBatches(
+        codes.map(
+          (code) => (b: WriteBatch) =>
+            b.update(doc(getFirebaseDb(), "units", code), {
+              groupId,
+              ...auditFields(me, false),
+            }),
+        ),
+      );
+      onAction(
+        `已將 ${codes.length} 個單位加入品管組「${group?.name ?? ""}」`,
+      );
       await loadMaster();
     } catch (error) {
       onAction(`加入失敗：${toErrorMessage(error)}`);
@@ -785,6 +810,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     handleTitleMembersAdd,
     handleGroupUnitsRemove,
     handleGroupUnitAdd,
+    handleGroupUnitsAdd,
     handleUnitMemberAdd,
     handleUnitMembersRemove,
     titleUnitCandidates,

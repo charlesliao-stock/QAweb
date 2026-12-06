@@ -692,11 +692,9 @@ function Shell() {
       ? "role-members"
       : memberTarget.kind === "title"
         ? "title-members"
-        : memberTarget.kind === "group"
-          ? "group-units"
-          : memberTarget.kind === "title-units"
-            ? "title-units"
-            : "unit-members"
+        : memberTarget.kind === "title-units"
+          ? "title-units"
+          : "unit-members"
     : null;
   const openMemberPage = useCallback((target: OrgMemberTarget) => {
     setMemberTarget(target);
@@ -705,11 +703,9 @@ function Shell() {
         ? "role-members"
         : target.kind === "title"
           ? "title-members"
-          : target.kind === "group"
-            ? "group-units"
-            : target.kind === "title-units"
-              ? "title-units"
-              : "unit-members",
+          : target.kind === "title-units"
+            ? "title-units"
+            : "unit-members",
     );
   }, []);
   const closeMemberPage = useCallback(() => {

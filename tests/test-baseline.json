@@ -320,6 +320,10 @@
     "scripts/test-v1.89.27-indicator-groups-reorg.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.27-org-units-merge.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

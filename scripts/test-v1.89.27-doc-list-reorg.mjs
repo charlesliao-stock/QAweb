@@ -217,7 +217,9 @@ check("七篩選接線：子類連動、狀態三種、草稿套用、搜尋按�
   assert(page.includes('"--", "送審中", "送審完成，待公告"'), "狀態選項應為 --／送審中／送審完成，待公告");
   // 七篩選統一草稿化，按搜尋才套用
   assert(page.includes("setAppliedSubCategory(values.subCategory)"), "runSearch 應一次寫入子類 applied");
-  assert(page.includes(">搜尋<") || page.includes('"搜尋"') || page.includes("載入中…") && page.includes("搜尋"), "搜尋按鈕文字應為「搜尋」");
+  // 2026-12-06：篩選列右上角的搜尋按鈕已去除，只留關鍵字欄旁的搜尋按鈕（FilterSearchField onSearch → runSearch）
+  assert(!page.includes('disabled={loading}>{loading ? "載入中…" : "搜尋"}'), "篩選列右上角不應再有搜尋按鈕");
+  assert(page.includes("onSearch={() => void runSearch()}"), "關鍵字欄旁的搜尋按鈕應保留（onSearch → runSearch）");
   // 清除篩選一併清草稿＋applied＋逾期旗標＋卡片選中態（rawStatus／overdueOnly）
   assert(page.includes("setAppliedOverdueOnly(false)") && page.includes('setAppliedRawStatus("")'), "清除篩選應一併清 overdueOnly 與 rawStatus（卡片選中態）");
   assert(page.includes("setSubCategoryFilter(\"\")"), "清除篩選應清子類草稿");

@@ -308,7 +308,10 @@ check("17. 靜態接線：頁籤／元件／rules／表單欄位", () => {
   const tab = readFileSync(resolve(ROOT, "src/features/groups/tabs/OrgStructureTab.tsx"), "utf8");
   assert(tab.includes("canEditOrgGroup"), "組織架構頁須用 canEditOrgGroup 做 Q12 B 權限判斷");
   assert(tab.includes("checkConvenerReplacement"), "組織架構頁須處理召集人取代提示");
-  assert(tab.includes("suggestOrgMigration"), "組織架構頁須顯示遷移建議");
+  // 2026-12-06：不做舊資料遷移建議功能，組織架構頁須移除遷移建議區塊
+  assert(!tab.includes("suggestOrgMigration"), "組織架構頁不應再顯示遷移建議");
+  assert(!tab.includes("舊資料遷移建議 — "), "組織架構頁不應再有遷移建議區塊");
+  assert(!tab.includes("handleConfirmMigration"), "組織架構頁不應再有遷移確認處理");
   const rules = readFileSync(resolve(ROOT, "firestore.rules"), "utf8");
   for (const name of ["convenerGroupsUpdate", "convenerWorkGroupCreate", "convenerWorkGroupDelete", "convenerMembershipUpdate"]) {
     assert(rules.includes(name), `firestore.rules 須含 ${name}`);

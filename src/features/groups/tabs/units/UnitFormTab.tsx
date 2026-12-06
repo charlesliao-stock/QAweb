@@ -2,9 +2,11 @@ import { Modal, FormSelect } from "../../../../components/ui";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 
 export function UnitFormTab({ ctx }: { ctx: GroupsCtx }) {
-  const { tab, unitView, isUnitEditing, unitForm, setUnitView, unitError, setUnitForm, groups, units, unitSaving, handleUnitSave } = ctx;
+  const { unitView, isUnitEditing, unitForm, setUnitView, unitError, setUnitForm, groups, units, unitSaving, handleUnitSave } = ctx;
 
-  return <>{tab === "units" && unitView.kind !== "list" && (
+  // 2026-12-06：單位管理併入組織架構「所屬單位」，表單不再只限「單位」頁籤，
+  // 在組織架構頁按「新增單位」／單位矩陣「編輯」時同樣彈出。
+  return <>{unitView.kind !== "list" && (
         <Modal
           title={isUnitEditing ? `編輯單位 ${unitForm.code}` : "新增單位"}
           note={isUnitEditing ? "單位代號不可變更（更名時代號不變）" : undefined}

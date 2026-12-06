@@ -4,9 +4,7 @@ import type { PageId } from "../types";
 import type { GroupsPageProps } from "./groups/model/pageProps";
 import { useGroupsCtx } from "./groups/hooks/useGroupsCtx";
 import { UserFilterBar } from "./groups/tabs/users/UserFilterBar";
-import { UnitFilterBar } from "./groups/tabs/units/UnitFilterBar";
 import { GroupImportBar } from "./groups/tabs/groups/GroupImportBar";
-import { UnitImportBar } from "./groups/tabs/units/UnitImportBar";
 import { TitleImportBar } from "./groups/tabs/titles/TitleImportBar";
 import { UserImportBar } from "./groups/tabs/users/UserImportBar";
 import { RoleImportBar } from "./groups/tabs/roles/RoleImportBar";
@@ -29,7 +27,7 @@ export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
 
 export function GroupsPage(props: GroupsPageProps) {
   const ctx = useGroupsCtx(props);
-  const { memberPage, managingRole, managingTitle, groups, workGroups, units, titleUnitSupervisor, titles, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderGroupUnitPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, groupView, openGroupCreate, setGroupView, unitView, openUnitCreate, setUnitView, titleView, openTitleCreate, setTitleView, roleCreateOpen, setRoleCreateOpen, setRoleCreateError, setNewRoleName, userView, openUserCreate, setUserView, setTab, users, roleOptions } = ctx;
+  const { memberPage, managingRole, managingTitle, groups, workGroups, units, titleUnitSupervisor, titles, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, groupView, openGroupCreate, setGroupView, titleView, openTitleCreate, setTitleView, roleCreateOpen, setRoleCreateOpen, setRoleCreateError, setNewRoleName, userView, openUserCreate, setUserView, setTab, users, roleOptions } = ctx;
 
   // v1.86.0：成員／單位管理獨立頁（App 以 PageId 切頁進入；只顯示該管理面板，不顯示頁籤與清單）
   if (memberPage) {
@@ -38,16 +36,12 @@ export function GroupsPage(props: GroupsPageProps) {
         ? "role-members"
         : memberPage.kind === "title"
           ? "title-members"
-          : memberPage.kind === "group"
-            ? "group-units"
-            : memberPage.kind === "title-units"
-              ? "title-units"
-              : "unit-members";
+          : memberPage.kind === "title-units"
+            ? "title-units"
+            : "unit-members";
     const targetMissing =
       (memberPage.kind === "role" && !managingRole) ||
       (memberPage.kind === "title" && !managingTitle) ||
-      (memberPage.kind === "group" &&
-        !groups.some((g) => g.id === memberPage.id)) ||
       (memberPage.kind === "unit" &&
         !units.some((u) => u.code === memberPage.id)) ||
       (memberPage.kind === "title-units" && !titleUnitSupervisor);
@@ -90,8 +84,6 @@ export function GroupsPage(props: GroupsPageProps) {
           renderRoleMemberPanel()
         ) : memberPage.kind === "title" ? (
           renderTitleMemberPanel()
-        ) : memberPage.kind === "group" ? (
-          renderGroupUnitPanel()
         ) : memberPage.kind === "title-units" ? (
           renderTitleUnitPanel()
         ) : (
@@ -117,16 +109,6 @@ export function GroupsPage(props: GroupsPageProps) {
           </button>
         ) : undefined;
       return back(() => setGroupView({ kind: "list" }));
-    }
-    if (tab === "units") {
-      if (unitView.kind === "list")
-        return isAdmin ? (
-          <button className="button button-primary" onClick={openUnitCreate}>
-            <Plus size={16} />
-            新增單位
-          </button>
-        ) : undefined;
-      return back(() => setUnitView({ kind: "list" }));
     }
     if (tab === "titles") {
       if (titleView.kind === "list")
@@ -185,14 +167,6 @@ export function GroupsPage(props: GroupsPageProps) {
         </button>
         <button
           role="tab"
-          aria-selected={tab === "units"}
-          className={tab === "units" ? "active" : ""}
-          onClick={() => setTab("units")}
-        >
-          單位<span>{units.length}</span>
-        </button>
-        <button
-          role="tab"
           aria-selected={tab === "users"}
           className={tab === "users" ? "active" : ""}
           onClick={() => setTab("users")}
@@ -226,11 +200,9 @@ export function GroupsPage(props: GroupsPageProps) {
       </div>
 
       <UserFilterBar ctx={ctx} />
-      <UnitFilterBar ctx={ctx} />
 
       {/* 批次上傳工具列（僅清單檢視） */}
       <GroupImportBar ctx={ctx} />
-      <UnitImportBar ctx={ctx} />
       <TitleImportBar ctx={ctx} />
       <UserImportBar ctx={ctx} />
       <RoleImportBar ctx={ctx} />

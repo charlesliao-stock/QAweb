@@ -10,7 +10,6 @@ export type PageId =
   | "groups"
   | "role-members"
   | "title-members"
-  | "group-units"
   | "unit-members"
   | "title-units"
   | "handoff"

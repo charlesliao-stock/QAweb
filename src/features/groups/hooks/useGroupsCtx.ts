@@ -22,11 +22,11 @@ export function useGroupsCtx(props: GroupsPageProps) {
   const s4 = useGroupsUserActions(props, { ...s0, ...s1, ...s2, ...s3 });
   const { openUserCreate, handleBackfillReviewers, openUserEdit, handleToggleStatus, resetMembershipAddArea, membershipAddIsCommittee, membershipAddIsUnit, toggleMembershipAddRole, handleMembershipAddOrUpdate, cancelMembershipEdit, startMembershipEdit, removeMembershipByGroup, handleUserSave } = s4;
   const s5 = useGroupsMemberActions(props, { ...s0, ...s1, ...s2, ...s3, ...s4 });
-  const { titleUnitSupervisor, handleRoleCreate, roleEditError, roleEditName, setRoleEditName, roleEditLevelId, setRoleEditLevelId, roleEditSaving, handleRoleRename } = s5;
+  const { titleUnitSupervisor, handleRoleCreate, roleEditError, roleEditName, setRoleEditName, roleEditLevelId, setRoleEditLevelId, roleEditSaving, handleRoleRename, handleGroupUnitAdd, handleGroupUnitsAdd, handleGroupUnitsRemove } = s5;
   const s6 = useGroupsImporters(props, { ...s0, ...s1, ...s2, ...s3, ...s4, ...s5 });
   const { validateGroupRows, importGroupRows, validateUnitRows, importUnitRows, validateTitleRows, importTitleRows, validateUserRows, importUserRows, validateRoleRows, importRoleRows } = s6;
   const s7 = useGroupsPanels(props, { ...s0, ...s1, ...s2, ...s3, ...s4, ...s5, ...s6 });
-  const { renderRoleMemberPanel, renderTitleMemberPanel, renderGroupUnitPanel, renderTitleUnitPanel, renderUnitMemberPanel, renderLevelCreate, titleSections, renderLevelHead, renderTitleTable, roleSections, renderRoleTable } = s7;
+  const { renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, renderLevelCreate, titleSections, renderLevelHead, renderTitleTable, roleSections, renderRoleTable } = s7;
 
   // ================= 版面 =================
 
@@ -54,7 +54,6 @@ export function useGroupsCtx(props: GroupsPageProps) {
     isAdmin,
     renderRoleMemberPanel,
     renderTitleMemberPanel,
-    renderGroupUnitPanel,
     renderTitleUnitPanel,
     renderUnitMemberPanel,
     tab,
@@ -122,6 +121,9 @@ export function useGroupsCtx(props: GroupsPageProps) {
     visibleUnits,
     openUnitEdit,
     handleUnitDelete,
+    handleGroupUnitAdd,
+    handleGroupUnitsAdd,
+    handleGroupUnitsRemove,
     titlesLoading,
     levelsLoading,
     titlesLoadError,

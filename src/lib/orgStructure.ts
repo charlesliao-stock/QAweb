@@ -31,6 +31,28 @@ export const ORG_ROLE_REVIEWER = "品管組審查員";
 /** 工作小組組員在 UI 的顯示名（底層角色名仍為品管組審查員）。 */
 export const WORKGROUP_MEMBER_LABEL = "組員／審查員";
 
+/**
+ * 組織架構角色短名（2026-12-06：幹部／工作小組表用短名顯示）：
+ * 品管組召集人→召集人、品管組副召集人→副召集人、品管組執行幹事→執行幹事、
+ * 品管組組長→組長、品管組審查員→組員；未知角色原樣回傳。
+ */
+export function orgRoleShortLabel(role: string): string {
+  switch (role) {
+    case ORG_ROLE_CONVENER:
+      return "召集人";
+    case ORG_ROLE_VICE_CONVENER:
+      return "副召集人";
+    case ORG_ROLE_OFFICER:
+      return "執行幹事";
+    case ORG_ROLE_LEADER:
+      return "組長";
+    case ORG_ROLE_REVIEWER:
+      return "組員";
+    default:
+      return role;
+  }
+}
+
 /** 品管組層級角色（組織架構頁「品管組」區）。 */
 export const GROUP_LEVEL_ROLES = [
   ORG_ROLE_CONVENER,
