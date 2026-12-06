@@ -41,6 +41,7 @@ import {
 } from "./documents";
 import {
   assignReviewerToMember,
+  stepHasCandidate,
   type ApprovalScope,
   type OrgUserInput,
 } from "./orgStructure";
@@ -102,7 +103,7 @@ export interface ReviewCase {
   leaderNames: string[];
   /** 負責品管組召集人（規則層 update 判斷用；召集人關）。 */
   convenerIds: string[];
-  /** 各關具名指派者職編（專家／審查員指派後寫入；規則層 update 判斷用）。 */
+  /** 各關具名指派者職編（建案時預設承接人、專家／審查員指派後寫入；規則層 update 判斷用）。 */
   stepAssigneeIds: string[];
   /** 修訂內容與理由（修訂案必填）。 */
   revisionContent: string;
@@ -192,9 +193,16 @@ export function buildReviewCase(args: {
   /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
   reviewFormFields?: ReviewFormFieldSettings;
   flowKey?: string;
+  /**
+   * 各關預設承接人（與 templateSteps 同順序對齊，見 orgStructure
+   * resolveStepAssigneeDefaults；模板預設值優先，見 documents.buildApprovalSteps）。
+   * 未傳時只帶模板預設值。寫入關卡後一併收進 stepAssigneeIds（規則層放行依據）。
+   */
+  stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
   actor: { id: string; name: string };
 }): ReviewCase {
   const now = new Date().toISOString();
+  const approvalSteps = buildApprovalSteps(args.templateSteps, args.stepAssigneeDefaults);
   return {
     id: newReviewCaseId(),
     kind: args.kind,
@@ -212,7 +220,13 @@ export function buildReviewCase(args: {
     leaderIds: [...args.leaderIds],
     leaderNames: [...args.leaderNames],
     convenerIds: [...args.convenerIds],
-    stepAssigneeIds: [],
+    stepAssigneeIds: [
+      ...new Set(
+        approvalSteps
+          .map((step) => step.assigneeId?.trim() ?? "")
+          .filter(Boolean),
+      ),
+    ],
     revisionContent: args.revisionContent,
     submitNote: args.submitNote,
     abolishReason: args.abolishReason,
@@ -220,7 +234,7 @@ export function buildReviewCase(args: {
     alternativeDoc: args.alternativeDoc,
     revisionOfVersion: args.revisionOfVersion,
     revisionDiff: [...args.revisionDiff],
-    approvalSteps: buildApprovalSteps(args.templateSteps),
+    approvalSteps,
     flowKey: args.flowKey ?? "",
     reviewFormFields: args.reviewFormFields ? normalizeReviewFormFields(args.reviewFormFields) : defaultReviewFormFields(),
     assignedReviewerId: "",
@@ -267,7 +281,10 @@ export function buildReviewCaseForDoc(
   scope: { leaderIds: string[]; leaderNames: string[]; convenerIds: string[] },
   actor: { id: string; name: string },
   openCases: ReviewCase[] = [],
-  options?: { reviewFormFields?: ReviewFormFieldSettings },
+  options?: {
+    reviewFormFields?: ReviewFormFieldSettings;
+    stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+  },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; doc?: GuidelineDoc } {
   if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
     return { ok: false, reason: "此文件已有進行中的審查表案，請先到「待我審核」追蹤。" };
@@ -317,6 +334,7 @@ export function buildReviewCaseForDoc(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     flowKey: templateKeyFor(item.category, item.subCategory),
+    stepAssigneeDefaults: options?.stepAssigneeDefaults,
     actor,
   });
   const nextDoc: GuidelineDoc = {
@@ -480,6 +498,71 @@ export function updateReviewFormState(
 }
 
 /**
+ * 更新審查表申請內容（純函式，wizard 第 1 關「提交後編輯」用，2026-12-06）：
+ * - 五欄全開（D1 預設值）：修訂內容／審閱說明／廢止理由／影響範圍／替代文件；
+ *   targetCode／targetName／targetVersion／revisionDiff 不開放改
+ *   （revisionDiff 由呼叫端依 C1 在儲存時重算，見 MyReviewPage.saveSubmission）。
+ * - 窗口沿用 canEditForm（D2 預設值）：提出人或管理員，且案件待指派／審核中；
+ *   已結案（核准生效／退回）不可改（D5：退回案維持終端狀態）。
+ * - 必填重檢：修訂案 revisionContent、廢止案 abolishReason 不可改為空
+ *   （對齊 buildReviewCaseForDoc 提出時檢核）。
+ * - 已核准的關不重走（D3 預設值 (a)）：只留 history／稽核紀錄；
+ *   不通知承接人（D4 預設值 (a)，只留 history／auditLogs）。
+ * - 實際寫入由呼叫端沿用 saveReviewCase（merge）執行，本函式只算、不寫庫。
+ */
+export function updateReviewCaseSubmission(
+  item: ReviewCase,
+  patch: {
+    revisionContent?: string;
+    submitNote?: string;
+    abolishReason?: string;
+    impactScope?: string;
+    alternativeDoc?: string;
+  },
+  actor: { id: string; name: string; isAdmin?: boolean },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (item.status !== "待指派" && item.status !== "審核中") {
+    return { ok: false, reason: "案件已結案，審核表內容不可再修改。" };
+  }
+  if (actor.id !== item.submittedBy && !actor.isAdmin) {
+    return { ok: false, reason: "只有提出人或管理員可以修改申請內容。" };
+  }
+  const labels = {
+    revisionContent: "修訂內容",
+    submitNote: "審閱說明",
+    abolishReason: "廢止理由",
+    impactScope: "影響範圍",
+    alternativeDoc: "替代文件",
+  } as const;
+  type SubmissionKey = keyof typeof labels;
+  const changed: string[] = [];
+  let next: ReviewCase = { ...item, updatedAt: new Date().toISOString() };
+  for (const key of Object.keys(labels) as SubmissionKey[]) {
+    if (patch[key] === undefined) continue;
+    const value = patch[key]?.trim() ?? "";
+    if (item.kind === "修訂" && key === "revisionContent" && !value) {
+      return { ok: false, reason: "請填寫修訂內容與理由。" };
+    }
+    if (item.kind === "廢止" && key === "abolishReason" && !value) {
+      return { ok: false, reason: "廢止時必須填寫理由。" };
+    }
+    if (value !== (item[key] ?? "")) {
+      next = { ...next, [key]: value };
+      changed.push(labels[key]);
+    }
+  }
+  if (changed.length === 0) return { ok: false, reason: "沒有要更新的申請內容。" };
+  next = {
+    ...next,
+    history: [
+      ...item.history,
+      historyEntry(actor, `更新申請內容（${changed.join("、")}）`, ""),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
  * 本關可否由某人決定（沿用文件 canDecideStep，含兩段閘門、自審阻擋、
  * scope 組別限定與審查員關收緊）：
  * - 案件須在審核中（待指派時無人可審，須先由組長指派審查員）；
@@ -526,6 +609,12 @@ export interface ReviewCaseEffect {
  * - 核准：記決定；全部關卡核准 → 狀態「核准生效」，回 effect（呼叫端套用主檔）。
  * - 退回：原因必填；整鏈重置、狀態改「退回」，呼叫端依 docStatusAfterCaseReturn
  *   恢復文件狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。
+ * - 送關檢查（2026-12-06，D10 預設值 (a) 硬擋）：核准時檢查下一關是否已有
+ *   確定的承接人（具名指派，或依現行資格邏輯至少有一位候選人，
+ *   見 orgStructure.stepHasCandidate；D11 舊案亦以此為準，不回填預設承接人）；
+ *   未確定時擋下核准、不寫入、不改狀態。最後一關不檢查下一關；
+ *   退回不檢查（退回是整案退回，不需要下一關有人）。
+ *   users 未傳或為空時不檢查（呼叫端未載入人員名單時不擋，避免舊呼叫端卡死）。
  * - signer（簽名模式，wizard 專家關用）：有傳時 decidedBy 記簽名人姓名
  *   （非經手人），history 註記簽核方式與經手人；簽屬日一律為送出當日（decidedAt＝now，
  *   無日期輸入欄，不可手改為過去日期）。未傳時行為完全不變。
@@ -538,6 +627,7 @@ export function decideCaseStep(
   note: string,
   scope?: ApprovalScope,
   signer?: { name: string; method: "打字簽名" | "手寫簽名" },
+  users?: OrgUserInput[],
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; effect?: ReviewCaseEffect } {
   const gate = canDecideCaseStep(item, index, actor, scope);
   if (!gate.ok) return gate;
@@ -547,6 +637,16 @@ export function decideCaseStep(
   const signerName = signer?.name.trim() ?? "";
   if (decision === "核准" && signer && !signerName) {
     return { ok: false, reason: "簽名模式須填寫簽名人姓名。" };
+  }
+  if (decision === "核准" && users && users.length > 0) {
+    const nextIndex = index + 1;
+    const nextStep = item.approvalSteps[nextIndex];
+    if (nextStep && !stepHasCandidate(nextStep, scope, users)) {
+      return {
+        ok: false,
+        reason: `下一關（${nextStep.phase}・${nextStep.role}）尚未設定承接人，請先指定承接人再核准。`,
+      };
+    }
   }
   const now = new Date().toISOString();
   const steps = item.approvalSteps.map((step, idx) =>
@@ -610,6 +710,58 @@ export function decideCaseStep(
   return { ok: true, reason: "", reviewCase: next, effect };
 }
 
+/**
+ * 退回上一關（純函式，2026-12-06，D8 預設值 (a)）：
+ * 由當前待審關（index，須為 currentCaseStepIndex）的決定者發起，把上一關
+ * （index - 1）重置為「待審核」，清除其 note／decidedBy／decidedAt
+ * （保留 assigneeId／assigneeName）；案件狀態維持「審核中」；
+ * index 之後的關維持「待審核」不變；不動文件主檔、不重置其他關。
+ * 與整案退回（decideCaseStep「退回」）的區別：不改 status、不動主檔、
+ * 不計入 returnCount／lastReturnReason（退回次數只計整案退回），
+ * 只在 history 留一筆「第 N 關退回上一關」＋原因；不通知（D4／D12 預設值）。
+ * 閘門：index > 0；案件須為「審核中」；發起人須通過 canDecideCaseStep
+ * （即當前關的決定者）；上一關須為已核准（否則無關可退）；原因必填。
+ */
+export function returnCaseStepToPrevious(
+  item: ReviewCase,
+  index: number,
+  actor: ApprovalActor,
+  note: string,
+  scope?: ApprovalScope,
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (index <= 0) return { ok: false, reason: "第一關沒有上一關可以退回。" };
+  if (index !== currentCaseStepIndex(item)) {
+    return { ok: false, reason: "只能由目前待審的關卡退回上一關。" };
+  }
+  const gate = canDecideCaseStep(item, index, actor, scope);
+  if (!gate.ok) return gate;
+  if (!note.trim()) return { ok: false, reason: "退回上一關時必須填寫原因。" };
+  const previous = item.approvalSteps[index - 1];
+  if (!previous || previous.decision !== "核准") {
+    return { ok: false, reason: "上一關尚未核准，沒有可以退回重審的關卡。" };
+  }
+  const now = new Date().toISOString();
+  const steps = item.approvalSteps.map((step, idx) => {
+    if (idx !== index - 1) return step;
+    const { note: _note, decidedBy: _by, decidedAt: _at, ...rest } = step;
+    return { ...rest, decision: "待審核" as const };
+  });
+  const next: ReviewCase = {
+    ...item,
+    approvalSteps: steps,
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(
+        actor,
+        `第 ${index + 1} 關退回上一關（第 ${index} 關重新審核）`,
+        note.trim(),
+      ),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
 /** 退回後文件應恢復的狀態：修訂退回草稿（可改後重提）、審閱／廢止退回提出前狀態。 */
 export function docStatusAfterCaseReturn(item: ReviewCase): string {
   return item.kind === "修訂" ? "草稿" : item.docStatusBefore || "正式";
@@ -670,7 +822,10 @@ export function buildReviewCaseForIndicator(
   scope: { leaderIds: string[]; leaderNames: string[]; convenerIds: string[] },
   actor: { id: string; name: string },
   openCases: ReviewCase[] = [],
-  options?: { reviewFormFields?: ReviewFormFieldSettings },
+  options?: {
+    reviewFormFields?: ReviewFormFieldSettings;
+    stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+  },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
   if (openCases.some((c) => c.targetId === item.id && (c.status === "待指派" || c.status === "審核中"))) {
     return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
@@ -710,6 +865,7 @@ export function buildReviewCaseForIndicator(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     flowKey: templateKeyFor("護理指標", item.subCategory),
+    stepAssigneeDefaults: options?.stepAssigneeDefaults,
     actor,
   });
   return { ok: true, reason: "", reviewCase, docStatusBefore: item.status };

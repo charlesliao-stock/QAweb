@@ -51,7 +51,9 @@ import {
   indicatorStatusAfterCaseEffect,
   isCasePendingFor,
   loadReviewCases,
+  returnCaseStepToPrevious,
   saveReviewCase,
+  updateReviewCaseSubmission,
   updateReviewFormState,
   type ReviewCase,
   type ReviewCaseEffect,
@@ -172,11 +174,20 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
   const [expandedId, setExpandedId] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [assignMemberId, setAssignMemberId] = useState("");
-  const [expertAssignId, setExpertAssignId] = useState("");
-  const [expertAssignName, setExpertAssignName] = useState("");
+  // 當前關承接人未定時的手動指定（管理員／執行幹事／組長用，沿用舊專家指派模式）。
+  const [stepAssignId, setStepAssignId] = useState("");
+  const [stepAssignName, setStepAssignName] = useState("");
   // 審核表 wizard（展開檢視用，一次只顯示一關；草稿為展開中案件的本地編輯態）。
   const [wizardStep, setWizardStep] = useState(0);
   const [checklistDraft, setChecklistDraft] = useState<ReviewFormChecklistItemState[]>([]);
+  // 申請內容編輯草稿（第 1 關提交後編輯用，五欄全開，D1 預設值）。
+  const [submissionDraft, setSubmissionDraft] = useState({
+    revisionContent: "",
+    submitNote: "",
+    abolishReason: "",
+    impactScope: "",
+    alternativeDoc: "",
+  });
   const [publicSigDraft, setPublicSigDraft] = useState<PublicSignatureState | null>(null);
   const [sigDrawn, setSigDrawn] = useState(false);
   const [signerName, setSignerName] = useState("");
@@ -191,6 +202,13 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     setExpandedId(item.id);
     setWizardStep(0);
     setChecklistDraft([...item.formChecklist]);
+    setSubmissionDraft({
+      revisionContent: item.revisionContent,
+      submitNote: item.submitNote,
+      abolishReason: item.abolishReason,
+      impactScope: item.impactScope,
+      alternativeDoc: item.alternativeDoc,
+    });
     setPublicSigDraft(item.publicSignature ? { ...item.publicSignature } : null);
     setSigDrawn(false);
     setSignerName("");
@@ -448,6 +466,8 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       decisionNote,
       scopeFor(item),
       signMode ? { name: signerName, method: "打字簽名" } : undefined,
+      // 送關檢查用（D10）：核准時檢查下一關是否已有確定的承接人。
+      users,
     );
     if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
     setSaving(true);
@@ -480,6 +500,38 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     }
   };
 
+  /** 退回上一關（D8 語義 (a)）：當前關決定者把案子退給上一關重審，
+   * 上一關重置待審、狀態維持審核中；不動文件主檔、不計整案退回次數。 */
+  const returnToPrevious = async (item: ReviewCase) => {
+    const index = currentCaseStepIndex(item);
+    if (index < 0) { setError("目前無待審關卡。"); return; }
+    const result = returnCaseStepToPrevious(
+      item,
+      index,
+      actor,
+      decisionNote,
+      scopeFor(item),
+    );
+    if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        "審查表退回上一關",
+        `${item.targetCode}｜第 ${index + 1} 關退回上一關（第 ${index} 關重新審核）`,
+      );
+      updateCaseLocal(result.reviewCase);
+      setDecisionNote("");
+      onAction(`已退回上一關：第 ${index} 關重新審核，案件維持審核中`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "退回上一關儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const assignReviewer = async (item: ReviewCase) => {
     const member = users.find((user) => user.staffId === assignMemberId);
     if (!member) { setError("請先選一位組員。"); return; }
@@ -499,19 +551,21 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     }
   };
 
-  const assignExpert = async (item: ReviewCase) => {
+  /** 手動指定當前關承接人（D9 預設值）：管理員／執行幹事／組長可改某一關承接人，
+   * 只在該關待審時可改；改動留 history／稽核（沿用 assignCaseStepAssignee）。 */
+  const assignStepAssignee = async (item: ReviewCase) => {
     const index = currentCaseStepIndex(item);
     if (index < 0) { setError("目前無待審關卡。"); return; }
-    const result = assignCaseStepAssignee(item, index, expertAssignId, expertAssignName, { id: actorId, name: actorName });
+    const result = assignCaseStepAssignee(item, index, stepAssignId, stepAssignName, { id: actorId, name: actorName });
     if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
     setSaving(true);
     setError("");
     try {
-      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "指派審查人", `${item.targetCode}｜第 ${index + 1} 關指派 ${expertAssignName.trim()}`);
+      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "指派審查人", `${item.targetCode}｜第 ${index + 1} 關指派 ${stepAssignName.trim()}`);
       updateCaseLocal(result.reviewCase);
-      setExpertAssignId("");
-      setExpertAssignName("");
-      onAction(`第 ${index + 1} 關已指派 ${expertAssignName.trim()}`);
+      setStepAssignId("");
+      setStepAssignName("");
+      onAction(`第 ${index + 1} 關已指派 ${stepAssignName.trim()}`);
     } catch (cause) {
       setError(toErrorMessage(cause, "指派儲存失敗，請確認權限與資料庫連線。"));
     } finally {
@@ -536,6 +590,80 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       };
       return current.map((entry) => (entry.id === id ? next : entry));
     });
+  };
+
+  /**
+   * 儲存申請內容（提交後編輯，第 1 關，D1 五欄全開／D2 沿用 canEditForm）。
+   * 修訂 diff 處理（C1）：核准生效時 applyEffect 會以「文件主檔最新內容」與
+   * 舊版快照重算 diff——但它比的是文件主檔的修訂摘要，不是案內修訂內容，
+   * 所以修訂內容有改時，須同步把文件主檔 revisionSummary 改為新內容，
+   * 並先以新內容重算案內 revisionDiff，核准時的 diff 才會與編輯後內容一致。
+   * 廢止理由則由 effect 帶進核准套用，不需同步主檔。
+   */
+  const saveSubmission = async (item: ReviewCase) => {
+    const result = updateReviewCaseSubmission(
+      item,
+      { ...submissionDraft },
+      { id: actorId, name: actorName, isAdmin },
+    );
+    if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
+    let nextCase = result.reviewCase;
+    const revisionChanged =
+      item.kind === "修訂" && submissionDraft.revisionContent.trim() !== item.revisionContent;
+    const targetDoc =
+      item.targetKind === "文件" ? docs.find((row) => row.id === item.targetId) : undefined;
+    if (revisionChanged && targetDoc) {
+      const updatedDoc: GuidelineDoc = {
+        ...targetDoc,
+        revisionSummary: submissionDraft.revisionContent.trim(),
+      };
+      const oldSnapshot = item.revisionOfVersion
+        ? await loadGuidelineDocVersionSnapshot(targetDoc.id, item.revisionOfVersion)
+        : null;
+      nextCase = {
+        ...nextCase,
+        revisionDiff: oldSnapshot
+          ? diffGuidelineDoc(oldSnapshot, updatedDoc)
+          : [`舊版 ${item.revisionOfVersion} 的快照不存在，無法比對新舊內容（請確認該版核准時是否已寫入快照）。`],
+      };
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(
+        nextCase,
+        { id: actorId, name: actorName },
+        "更新審查表申請內容",
+        `${item.targetCode}｜申請內容已更新`,
+      );
+      updateCaseLocal(nextCase);
+      setSubmissionDraft({
+        revisionContent: nextCase.revisionContent,
+        submitNote: nextCase.submitNote,
+        abolishReason: nextCase.abolishReason,
+        impactScope: nextCase.impactScope,
+        alternativeDoc: nextCase.alternativeDoc,
+      });
+      let message = "審查表申請內容已儲存";
+      if (revisionChanged && targetDoc) {
+        try {
+          const updatedDoc: GuidelineDoc = {
+            ...targetDoc,
+            revisionSummary: submissionDraft.revisionContent.trim(),
+          };
+          await saveGuidelineDoc(updatedDoc, { id: actorId, name: actorName }, "更新審查表申請內容", `${targetDoc.code}｜修訂摘要已同步更新`);
+          updateDocLocal(updatedDoc);
+          message += "（修訂對照已同步重算）";
+        } catch {
+          message += "（注意：文件主檔修訂摘要同步失敗，核准時修訂對照可能與新內容不一致，請管理員確認）";
+        }
+      }
+      onAction(message);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "申請內容儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const saveChecklist = async (item: ReviewCase) => {
@@ -664,6 +792,8 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     const canEditForm =
       (actorId === item.submittedBy || isAdmin) &&
       (item.status === "待指派" || item.status === "審核中");
+    // 手動指定某一關承接人（D9 預設值）：組長／管理員／執行幹事。
+    const canAssignStep = canEdit || item.leaderIds.includes(actorId);
     const activeProgress = progress.steps[wizardStep] ?? progress.steps[0];
     const panelClass = (stepIndex: number) =>
       `review-wizard-panel${wizardStep === stepIndex ? "" : " hidden"}`;
@@ -803,31 +933,36 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
           )}
           {item.status === "審核中" && currentStep && currentStep.phase === phase && (
             <>
-              {currentStep.role === "專家" && !currentStep.assigneeId && canEdit && (
-                <div className="approval-actions">
-                  <input
-                    className="text-input"
-                    value={expertAssignId}
-                    onChange={(event) => setExpertAssignId(event.target.value)}
-                    placeholder="專家職編"
-                    aria-label="專家職編"
-                  />
-                  <input
-                    className="text-input"
-                    value={expertAssignName}
-                    onChange={(event) => setExpertAssignName(event.target.value)}
-                    placeholder="專家姓名"
-                    aria-label="專家姓名"
-                  />
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    onClick={() => void assignExpert(item)}
-                    disabled={saving}
-                  >
-                    指定專家
-                  </button>
-                </div>
+              {!currentStep.assigneeId && canAssignStep && (
+                <>
+                  <p className="settings-note">
+                    目前第 {index + 1} 關（{currentStep.role}）尚未指定承接人：管理員／執行幹事／組長可在此手動指定一位承接人（職編＋姓名），指定後只認該人審核。
+                  </p>
+                  <div className="approval-actions">
+                    <input
+                      className="text-input"
+                      value={stepAssignId}
+                      onChange={(event) => setStepAssignId(event.target.value)}
+                      placeholder="承接人職編"
+                      aria-label="承接人職編"
+                    />
+                    <input
+                      className="text-input"
+                      value={stepAssignName}
+                      onChange={(event) => setStepAssignName(event.target.value)}
+                      placeholder="承接人姓名"
+                      aria-label="承接人姓名"
+                    />
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => void assignStepAssignee(item)}
+                      disabled={saving}
+                    >
+                      指定承接人
+                    </button>
+                  </div>
+                </>
               )}
               {gate?.ok ? (
                 <>
@@ -850,15 +985,26 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
                     </>
                   )}
                   <label className="form-field">
-                    核准意見／退回原因（退回時必填）
+                    核准意見／退回原因（退回、退回上一關時必填）
                     <textarea
                       className="text-input"
                       value={decisionNote}
                       onChange={(event) => setDecisionNote(event.target.value)}
-                      placeholder="退回時請填寫具體原因；核准可留空"
+                      placeholder="退回／退回上一關時請填寫具體原因；核准可留空"
                     />
                   </label>
                   <div className="capa-action-bar">
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        onClick={() => void returnToPrevious(item)}
+                        disabled={saving}
+                        title="把案子退給上一關重審（上一關重置待審，案件維持審核中；與「退回修改」退整案不同）"
+                      >
+                        退回上一關
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="button button-secondary"
@@ -988,7 +1134,78 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             <b>種類：</b>
             {item.kind}（{item.targetKind}）
           </p>
-          {formFields.showSubmitterAnswers ? (
+          {canEditForm ? (
+            <>
+              <p className="settings-note">
+                提交後編輯：提出人或管理員可在待指派／審核中修正申請內容（五欄全開），已核准的關不重走，修改會記入案件歷史。退回的案件不可再改，請重新提出。
+              </p>
+              <label className="form-field">
+                審閱說明
+                <textarea
+                  className="text-input"
+                  value={submissionDraft.submitNote}
+                  onChange={(event) =>
+                    setSubmissionDraft((current) => ({ ...current, submitNote: event.target.value }))
+                  }
+                  placeholder="審閱案填寫審閱說明"
+                />
+              </label>
+              <label className="form-field">
+                修訂內容與理由（修訂案必填）
+                <textarea
+                  className="text-input"
+                  value={submissionDraft.revisionContent}
+                  onChange={(event) =>
+                    setSubmissionDraft((current) => ({ ...current, revisionContent: event.target.value }))
+                  }
+                  placeholder="修訂案填寫修訂內容與理由"
+                />
+              </label>
+              <label className="form-field">
+                廢止理由（廢止案必填）
+                <textarea
+                  className="text-input"
+                  value={submissionDraft.abolishReason}
+                  onChange={(event) =>
+                    setSubmissionDraft((current) => ({ ...current, abolishReason: event.target.value }))
+                  }
+                  placeholder="廢止案填寫廢止理由"
+                />
+              </label>
+              <label className="form-field">
+                影響範圍
+                <input
+                  className="text-input"
+                  value={submissionDraft.impactScope}
+                  onChange={(event) =>
+                    setSubmissionDraft((current) => ({ ...current, impactScope: event.target.value }))
+                  }
+                  placeholder="影響範圍"
+                />
+              </label>
+              <label className="form-field">
+                替代文件（僅廢止用）
+                <input
+                  className="text-input"
+                  value={submissionDraft.alternativeDoc}
+                  onChange={(event) =>
+                    setSubmissionDraft((current) => ({ ...current, alternativeDoc: event.target.value }))
+                  }
+                  placeholder="替代文件"
+                />
+              </label>
+              <div className="capa-action-bar">
+                <button
+                  type="button"
+                  className="button button-primary"
+                  onClick={() => void saveSubmission(item)}
+                  disabled={saving}
+                >
+                  儲存申請內容
+                </button>
+              </div>
+            </>
+          ) : formFields.showSubmitterAnswers ? (
             <>
               {item.submitNote && (
                 <p>

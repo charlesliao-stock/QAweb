@@ -198,6 +198,32 @@ export function findGroupOfficers(users: OrgUserInput[], groupId: string): OrgUs
   return membersWithRole(users, groupId, ORG_ROLE_OFFICER);
 }
 
+/**
+ * 督導（2026-12-06 審查表預設承接人，D6 預設值）：
+ * 組織架構沒有「督導」membership 角色，身分只靠角色／職稱字串比對
+ * （與 canDecideStep 督導關的通用分支一致）；全院符合者全列，
+ * 預設承接人取第一位，留空待手動指定亦可。
+ */
+export function findSupervisors(users: OrgUserInput[]): OrgUserInput[] {
+  return users.filter(
+    (u) =>
+      (u.title ?? "").includes("督導") ||
+      u.memberships.some((m) => m.roles.includes("督導")),
+  );
+}
+
+/**
+ * 副主任（2026-12-06 審查表預設承接人，D6 預設值）：
+ * 同督導，職稱／角色含「副主任」者全列，預設承接人取第一位。
+ */
+export function findDeputyDirectors(users: OrgUserInput[]): OrgUserInput[] {
+  return users.filter(
+    (u) =>
+      (u.title ?? "").includes("副主任") ||
+      u.memberships.some((m) => m.roles.includes("副主任")),
+  );
+}
+
 /** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */
 export function findWorkGroupLeaders(users: OrgUserInput[], workGroupId: string): OrgUserInput[] {
   return membersWithRole(users, workGroupId, ORG_ROLE_LEADER);
@@ -526,6 +552,12 @@ export interface ApprovalScope {
   leaderIds: string[];
   /** 該案負責品管組的召集人職編。 */
   convenerIds: string[];
+  /** 該案負責品管組的執行幹事職編（2026-12-06 預設承接人推導用）。 */
+  officerIds: string[];
+  /** 職稱／角色含「督導」者職編（全院，不限品管組；D6 預設值）。 */
+  supervisorIds: string[];
+  /** 職稱／角色含「副主任」者職編（全院，不限品管組；D6 預設值）。 */
+  deputyDirectorIds: string[];
 }
 
 /**
@@ -550,7 +582,120 @@ export function buildApprovalScope(
     convenerIds: reviewGroupId
       ? findGroupConveners(users, reviewGroupId).map((u) => u.staffId)
       : [],
+    officerIds: reviewGroupId
+      ? findGroupOfficers(users, reviewGroupId).map((u) => u.staffId)
+      : [],
+    supervisorIds: findSupervisors(users).map((u) => u.staffId),
+    deputyDirectorIds: findDeputyDirectors(users).map((u) => u.staffId),
   };
+}
+
+/* ================= 每關預設承接人（2026-12-06，D6／P2） ================= */
+
+/**
+ * 依組織即時推導每關的預設承接人（與 templateSteps 同順序對齊，
+ * 供 buildApprovalSteps 的 derivedDefaults 用；模板預設值優先於此推導）。
+ * 推導規則（D6 預設值，留待使用者覆核）：
+ * - 審查員：不推導（維持組長指派），留空；
+ * - 督導：職稱／角色含「督導」者第一位，無人時留空待手動指定；
+ * - 組長：負責小組組長名單第一位；
+ * - 執行幹事：負責品管組執行幹事第一位；
+ * - 品管組召集人：負責品管組召集人第一位；
+ * - 副主任：職稱／角色含「副主任」者第一位，無人時留空待手動指定；
+ * - 其他（舊專家關等）：不推導，留空。
+ * users 為空陣列時無法推導，全留空（不擋建案，送關閘門亦不檢查，見 stepHasCandidate）。
+ */
+export function resolveStepAssigneeDefaults(
+  templateSteps: Array<{ phase: string; role: string; enabled: boolean }>,
+  args: {
+    scope?: ApprovalScope;
+    reviewGroupId?: string;
+    reviewWorkGroupId?: string;
+    users: OrgUserInput[];
+  },
+): Array<{ assigneeId: string; assigneeName: string }> {
+  const { scope, reviewGroupId, users } = args;
+  const byId = new Map(users.map((u) => [u.staffId, u]));
+  const firstOf = (ids: string[]): OrgUserInput | null => {
+    for (const id of ids) {
+      const found = byId.get(id);
+      if (found) return found;
+    }
+    return null;
+  };
+  const empty = { assigneeId: "", assigneeName: "" };
+  const asDefault = (person: OrgUserInput | null): { assigneeId: string; assigneeName: string } =>
+    person ? { assigneeId: person.staffId, assigneeName: person.name } : empty;
+  return templateSteps.map((step) => {
+    if (!step.enabled) return empty;
+    switch (step.role) {
+      case "審查員":
+        return empty;
+      case "督導":
+        return asDefault(findSupervisors(users)[0] ?? null);
+      case "組長":
+        return asDefault(firstOf(scope?.leaderIds ?? []));
+      case "執行幹事": {
+        const officers = reviewGroupId
+          ? findGroupOfficers(users, reviewGroupId)
+          : [];
+        return asDefault(officers[0] ?? firstOf(scope?.officerIds ?? []) ?? null);
+      }
+      case "品管組召集人":
+        return asDefault(firstOf(scope?.convenerIds ?? []));
+      case "副主任":
+        return asDefault(findDeputyDirectors(users)[0] ?? null);
+      default:
+        return empty;
+    }
+  });
+}
+
+/**
+ * 某關是否已有確定的承接人（送關閘門用，D10／D11）：
+ * - 有具名指派（assigneeId）即確定；
+ * - 無具名時，依現行 canDecideStep 資格邏輯判斷至少有一位候選人
+ *   （scope 名單非空，或 users 中有人符合該關角色／職稱）；
+ * - users 未傳或為空陣列時無法判斷，回 true（不擋，沿用舊案 grandfather 語義，
+ *   避免人員載入失敗時整案卡死）；管理員可決定的身分不計入候選人
+ *   （否則只要有管理員就永遠有候選人，閘門失去意義）。
+ */
+export function stepHasCandidate(
+  step: { role: string; assigneeId?: string },
+  scope?: ApprovalScope,
+  users?: OrgUserInput[],
+): boolean {
+  if (step.assigneeId?.trim()) return true;
+  if (!users || users.length === 0) return true;
+  const hasTitleOrRole = (needle: string): boolean =>
+    users.some(
+      (u) =>
+        (u.title ?? "").includes(needle) ||
+        u.memberships.some((m) => m.roles.includes(needle)),
+    );
+  switch (step.role) {
+    case "審查員":
+      // 審查員只認具名指派；無 scope（舊案未綁定）時退回角色制。
+      return scope ? false : hasTitleOrRole("品管組審查員") || hasTitleOrRole("審查員");
+    case "組長":
+      return scope ? scope.leaderIds.length > 0 : hasTitleOrRole("品管組組長") || hasTitleOrRole("組長");
+    case "品管組召集人":
+      return scope ? scope.convenerIds.length > 0 : hasTitleOrRole("品管組召集人");
+    case "執行幹事":
+      return (
+        (scope?.officerIds?.length ?? 0) > 0 ||
+        hasTitleOrRole("品管組執行幹事") ||
+        hasTitleOrRole("執行幹事")
+      );
+    case "督導":
+      return hasTitleOrRole("督導");
+    case "副主任":
+      return hasTitleOrRole("副主任");
+    case "專家":
+      return false;
+    default:
+      return hasTitleOrRole(step.role);
+  }
 }
 
 /* ================= 負責審核組／小組自動帶入（Q8 B） ================= */

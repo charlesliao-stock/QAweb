@@ -28,7 +28,7 @@ import {
 } from "../components/ui";
 import { loadRefCollection } from "../lib/refLoad";
 import { getFirebaseDb } from "../lib/firebase";
-import { doc, updateDoc } from "../lib/db";
+import { collection, doc, getDocs, limit, query, updateDoc, where } from "../lib/db";
 import { getCachedRef, SYSTEM_CONFIG_KEY } from "../lib/refCache";
 import { getDocCacheFirst } from "../lib/cacheFirst";
 import { yearOptionLabel } from "../lib/scheduling";
@@ -39,6 +39,7 @@ import { toErrorMessage } from "../lib/errors";
 import { parseMemberships } from "../lib/roleIdentity";
 import {
   buildApprovalScope,
+  resolveStepAssigneeDefaults,
   type ApprovalScope,
   type OrgUserInput,
 } from "../lib/orgStructure";
@@ -53,16 +54,19 @@ import {
 import {
   addIndicatorNote,
   countIndicatorStats,
+  deleteIndicator,
   formatIndicatorOwners,
   indicatorISODate,
   indicatorNoteSummary,
   INDICATOR_REVIEW_STATUS_OPTIONS,
   INDICATOR_SUBCATEGORIES,
   indicatorReviewStatusText,
+  isIndicatorBatchDeleteConfirmed,
   normalizeIndicatorNotes,
   effectiveThreshold,
   indicatorCodeOf,
   parseIndicatorDocId,
+  planBatchDeleteIndicators,
 } from "../lib/indicators";
 import {
   buildReviewCaseForIndicator,
@@ -158,6 +162,14 @@ export function IndicatorOverviewPage({
   const [notesEditId, setNotesEditId] = useState("");
   const [newNoteText, setNewNoteText] = useState("");
   const [notesSaving, setNotesSaving] = useState(false);
+  // v1.89.38 補遺：總覽頁批次刪除（仿指標編輯頁 v1.89.38 批次處理列；
+  // 批次刪除原只加在編輯頁，總覽頁是使用者實際看到的清單入口，故同規格補上）。
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleteText, setBatchDeleteText] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  // 批次刪除預查：開 Modal 前逐筆查 reviewRecords，id → 是否有審查資料。
+  const [batchReviewData, setBatchReviewData] = useState<Map<string, boolean>>(new Map());
   // 審查表 Modal（提出審閱／修訂／廢止三分流；負責組／小組由指標自動帶入）。
   const [reviewFormTarget, setReviewFormTarget] = useState<{
     row: OverviewRow;
@@ -514,6 +526,14 @@ export function IndicatorOverviewPage({
       "護理指標",
       row.subCategory,
     );
+    // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForIndicator 內，
+    // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
+    const stepAssigneeDefaults = resolveStepAssigneeDefaults(stepsForIndicator, {
+      scope,
+      reviewGroupId: row.groupId,
+      reviewWorkGroupId: row.reviewWorkGroupId,
+      users,
+    });
     const result = buildReviewCaseForIndicator(
       {
         id: row.id,
@@ -542,7 +562,7 @@ export function IndicatorOverviewPage({
       },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForIndicator },
+      { reviewFormFields: fieldsForIndicator, stepAssigneeDefaults },
     );
     if (!result.ok || !result.reviewCase) {
       setError(result.reason);
@@ -702,6 +722,105 @@ export function IndicatorOverviewPage({
       </button>
     </span>
   );
+
+  // v1.89.38 補遺：批次刪除勾選（總覽頁有分頁，每頁 50 筆；全選＝全選當前頁
+  // pageRows，不選看不見的其他頁列，避免誤刪。選取以 id 為 key 存於整頁
+  // state，換篩選條件不清空、跨頁保留；刪除成功後清空）。
+  const selectedIndicators = useMemo(
+    () => rows.filter((row) => selectedIds.has(row.id)),
+    [rows, selectedIds],
+  );
+  const allPageSelected =
+    pageRows.length > 0 &&
+    pageRows.every((row) => selectedIds.has(row.id));
+  const somePageSelected = pageRows.some((row) =>
+    selectedIds.has(row.id),
+  );
+  const toggleSelectAllPage = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (allPageSelected) {
+        for (const row of pageRows) next.delete(row.id);
+      } else {
+        for (const row of pageRows) next.add(row.id);
+      }
+      return next;
+    });
+  };
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // 該指標是否已有審查資料（reviewRecords 有該指標者不可刪除；與編輯頁 checkReviewData 同查詢）。
+  async function checkReviewData(id: string): Promise<boolean> {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(getFirebaseDb(), "reviewRecords"),
+          where("indicatorId", "==", id),
+          limit(1),
+        ),
+      );
+      return !snap.empty;
+    } catch {
+      return false;
+    }
+  }
+
+  // v1.89.38 補遺：批次刪除（仿編輯頁：開 Modal 前逐筆預查審查資料，Modal 內輸入「刪除」二字確認；
+  // 刪除走 src/lib/indicators.ts deleteIndicator，與編輯頁共用，連版本快照一起刪、寫稽核「批次刪除指標」）。
+  const openBatchDelete = async () => {
+    if (selectedIndicators.length === 0 || batchBusy) return;
+    setBatchDeleteText("");
+    const checks = new Map<string, boolean>();
+    for (const row of selectedIndicators) {
+      checks.set(row.id, await checkReviewData(row.id));
+    }
+    setBatchReviewData(checks);
+    setBatchDeleteOpen(true);
+  };
+
+  const confirmBatchDelete = async () => {
+    if (!user || !isIndicatorBatchDeleteConfirmed(batchDeleteText)) return;
+    const { deletable, blocked } = planBatchDeleteIndicators(
+      selectedIndicators,
+      batchReviewData,
+    );
+    if (deletable.length === 0) {
+      onAction("所選指標皆不可刪除（送審中或已有審查資料）。");
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const deletedIds: string[] = [];
+      for (const item of deletable) {
+        await deleteIndicator(
+          item,
+          { id: user.staffId, name: user.name },
+          "批次刪除指標",
+        );
+        deletedIds.push(item.id);
+      }
+      setRows((current) =>
+        current.filter((row) => !deletedIds.includes(row.id)),
+      );
+      setSelectedIds(new Set());
+      setBatchDeleteOpen(false);
+      setBatchDeleteText("");
+      onAction(
+        `批次刪除完成：刪除 ${deletedIds.length} 筆${blocked.length > 0 ? `，略過 ${blocked.length} 筆（送審中或已有審查資料）` : ""}（刪除後無法復原，稽核已寫入 auditLogs）`,
+      );
+    } catch (error) {
+      onAction(`批次刪除失敗：${toErrorMessage(error)}`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   return (
     <div>
@@ -871,11 +990,32 @@ export function IndicatorOverviewPage({
         />
       ) : (
         <>
+          {/* v1.89.38 補遺：批次刪除列（勾選後可批次刪除；仿編輯頁 v1.89.38 批次處理列；只對可寫入者顯示）。 */}
+          {canEdit && (
+            <div className="doc-batch-bar">
+              <span>已選取 {selectedIds.size} 筆</span>
+              <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
+              {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
+            </div>
+          )}
           {/* 桌機版：12 欄表格（寬度 ≥768px 顯示，見 CSS）。 */}
           <div className="table-scroll indicator-overview-table">
-            <table className="data-table">
+            <table className="data-table has-select">
               <thead>
                 <tr>
+                  {/* v1.89.38 補遺：批次刪除勾選欄（全選＝全選當前頁）。 */}
+                  {canEdit && (
+                    <th className="doc-col-select">
+                      <input
+                        type="checkbox"
+                        checked={allPageSelected}
+                        ref={(el) => { if (el) el.indeterminate = somePageSelected && !allPageSelected; }}
+                        onChange={toggleSelectAllPage}
+                        aria-label="全選當前頁"
+                        title="全選當前頁"
+                      />
+                    </th>
+                  )}
                   <th>編號</th>
                   <th>名稱</th>
                   <th>子類</th>
@@ -893,6 +1033,17 @@ export function IndicatorOverviewPage({
               <tbody>
                 {pageRows.map((row) => (
                   <tr key={row.id}>
+                    {/* v1.89.38 補遺：批次刪除勾選。 */}
+                    {canEdit && (
+                      <td className="doc-col-select" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(row.id)}
+                          onChange={() => toggleSelectOne(row.id)}
+                          aria-label={`選取 ${row.code || row.name || "指標"}`}
+                        />
+                      </td>
+                    )}
                     <td className="indicator-overview-code">
                       {indicatorCodeOf(row.id)}
                     </td>
@@ -921,6 +1072,18 @@ export function IndicatorOverviewPage({
           <div className="indicator-overview-cards">
             {pageRows.map((row) => (
               <article className="indicator-overview-card" key={row.id}>
+                {/* v1.89.38 補遺：手機卡片亦可勾選批次刪除。 */}
+                {canEdit && (
+                  <label className="indicator-overview-card-select">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(row.id)}
+                      onChange={() => toggleSelectOne(row.id)}
+                      aria-label={`選取 ${row.code || row.name || "指標"}`}
+                    />
+                    選取
+                  </label>
+                )}
                 <h3 className="indicator-overview-card-name">{row.name}</h3>
                 <dl className="indicator-overview-card-meta">
                   <div>
@@ -1132,6 +1295,7 @@ export function IndicatorOverviewPage({
             scope="指標"
             settings={settings}
             actor={{ id: actorId, name: actorName }}
+            users={users}
             onSaved={(next) => {
               setSettings(next);
               onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
@@ -1140,6 +1304,25 @@ export function IndicatorOverviewPage({
           />
         </Modal>
       )}
+
+      {/* v1.89.38 補遺：批次刪除（輸入「刪除」確認；刪除後無法復原，稽核寫入 auditLogs；仿編輯頁 v1.89.38）。 */}
+      {batchDeleteOpen && (() => {
+        const { deletable, blocked } = planBatchDeleteIndicators(selectedIndicators, batchReviewData);
+        return (
+          <Modal title="批次刪除" note="刪除後無法復原：所選指標將自清單移除，版本快照連動刪除。" onClose={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>
+            <p>可刪除 {deletable.length} 筆{blocked.length > 0 ? `，略過 ${blocked.length} 筆` : ""}。</p>
+            {deletable.length > 0 && <p><small>{deletable.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
+            {blocked.map((entry) => <p key={entry.row.id}><small>略過：{entry.row.code}（{entry.reason}）</small></p>)}
+            <label className="form-field">請輸入「刪除」以確認
+              <input className="text-input" value={batchDeleteText} onChange={(event) => setBatchDeleteText(event.target.value)} placeholder="刪除" />
+            </label>
+            <div className="capa-action-bar">
+              <button type="button" className="button button-secondary" onClick={() => { setBatchDeleteOpen(false); setBatchDeleteText(""); }}>取消</button>
+              <button type="button" className="button button-danger" onClick={() => void confirmBatchDelete()} disabled={batchBusy || deletable.length === 0 || !isIndicatorBatchDeleteConfirmed(batchDeleteText)}>{batchBusy ? "刪除中…" : `確認刪除 ${deletable.length} 筆`}</button>
+            </div>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

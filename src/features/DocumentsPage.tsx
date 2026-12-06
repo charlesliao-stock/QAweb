@@ -64,6 +64,7 @@ import { parseMemberships } from "../lib/roleIdentity";
 import {
   autoReviewGroupForDoc,
   buildApprovalScope,
+  resolveStepAssigneeDefaults,
   topLevelGroups,
   workGroupsOf,
   type OrgGroupInput,
@@ -711,6 +712,14 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     const stepsForDoc = resolveApprovalTemplateSteps(settings?.templates ?? {}, item.category, item.subCategory);
     // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
     const fieldsForDoc = resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory);
+    // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForDoc 內，
+    // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
+    const stepAssigneeDefaults = resolveStepAssigneeDefaults(stepsForDoc, {
+      scope,
+      reviewGroupId: item.reviewGroupId,
+      reviewWorkGroupId: item.reviewWorkGroupId,
+      users: reviewFormUsers,
+    });
     const result = buildReviewCaseForDoc(
       item,
       kind,
@@ -726,7 +735,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       { leaderIds: scope?.leaderIds ?? [], leaderNames, convenerIds: scope?.convenerIds ?? [] },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForDoc },
+      { reviewFormFields: fieldsForDoc, stepAssigneeDefaults },
     );
     if (!result.ok || !result.reviewCase || !result.doc) { setError(result.reason); return; }
     setReviewFormSaving(true);
@@ -2022,6 +2031,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             scope="文件"
             settings={settings}
             actor={{ id: actorId, name: actorName }}
+            users={reviewFormUsers}
             onSaved={(next) => {
               setSettings(next);
               onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");

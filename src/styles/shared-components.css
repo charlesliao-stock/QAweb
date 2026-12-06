@@ -341,6 +341,12 @@
   min-width: 36px;
   text-align: center;
 }
+/* v1.89.38 補遺：總覽表勾選欄（data-table；36px 固定，不 sticky）。 */
+.data-table.has-select .doc-col-select {
+  width: 36px;
+  min-width: 36px;
+  text-align: center;
+}
 .doc-list-table.has-select .doc-col-code {
   left: 36px;
 }
@@ -1066,6 +1072,15 @@ th[aria-sort="descending"] .th-sort .lucide {
     font-size: var(--font-subtitle);
     font-weight: 700;
     line-height: 1.4;
+  }
+  /* v1.89.38 補遺：手機卡片勾選列（批次刪除用，置於卡片名稱上方）。 */
+  .indicator-overview-card-select {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    font-size: var(--font-small);
+    color: #55676c;
   }
   /* 第 2 行基本資料：四項（品管組別／指標編號／閾值／狀態）擠在同一行，
      不換行；字體縮到 11px、間距縮小（項目間 6px、標籤與值之間 2px），

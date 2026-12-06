@@ -171,11 +171,18 @@ export interface DocumentApprovalStep {
   decidedAt?: string;
 }
 
-/** 模板的一關：開關＋順序可調，角色與段別固定（不可新增關卡名稱）。 */
+/** 模板的一關：開關＋順序可調，角色與段別固定（不可新增關卡名稱）。
+ * defaultAssigneeId／defaultAssigneeName（2026-12-06 審查表預設承接人，
+ * D1–D12 預設值實作）：該關的預設承接辦理人（一位具名，D7 一人具名制為主）；
+ * 建案時快照進 DocumentApprovalStep.assigneeId／assigneeName。
+ * 審查員關不設模板預設承接人（維持組長指派，D6），buildApprovalSteps 會忽略
+ * 審查員關的模板預設值。留空＝無模板預設，建案時改由組織即時推導補（P1＋P2）。 */
 export interface DocumentApprovalTemplateStep {
   phase: ApprovalPhase;
   role: string;
   enabled: boolean;
+  defaultAssigneeId?: string;
+  defaultAssigneeName?: string;
 }
 
 /**
@@ -380,14 +387,36 @@ export function visibleStepSignatures(
 }
 
 /** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。
- * 已取消的關卡（例 舊案模板內的專家）一律濾掉，不帶進新案。 */
+ * 已取消的關卡（例 舊案模板內的專家）一律濾掉，不帶進新案。
+ * 預設承接人（2026-12-06，D6／D7／P1＋P2）：每關的承接人優先取模板預設值
+ * （defaultAssigneeId／defaultAssigneeName，子類設定頁由管理員填）；
+ * 模板未填時取 derivedDefaults（與 templateSteps 同順序對齊，由組織即時推導補，
+ * 見 orgStructure.resolveStepAssigneeDefaults）；兩者皆無時留空，
+ * 承接人改由 canDecideStep 的角色／職稱／scope 名單制判斷。
+ * 審查員關一律不帶預設承接人（維持組長指派，D6）。 */
 export function buildApprovalSteps(
   templateSteps: DocumentApprovalTemplateStep[],
+  derivedDefaults?: Array<{ assigneeId: string; assigneeName: string }>,
 ): DocumentApprovalStep[] {
   const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
   return templateSteps
-    .filter((step) => step.enabled && allowed.has(`${step.phase}／${step.role}`))
-    .map((step) => ({ phase: step.phase, role: step.role, decision: "待審核" as const }));
+    .map((step, index) => {
+      if (!step.enabled || !allowed.has(`${step.phase}／${step.role}`)) return null;
+      const base: DocumentApprovalStep = { phase: step.phase, role: step.role, decision: "待審核" as const };
+      if (step.role === "審查員") return base;
+      const templateDefault =
+        step.defaultAssigneeId?.trim() && step.defaultAssigneeName?.trim()
+          ? { assigneeId: step.defaultAssigneeId.trim(), assigneeName: step.defaultAssigneeName.trim() }
+          : null;
+      const derived = derivedDefaults?.[index];
+      const fallback =
+        derived?.assigneeId.trim() && derived?.assigneeName.trim()
+          ? { assigneeId: derived.assigneeId.trim(), assigneeName: derived.assigneeName.trim() }
+          : null;
+      const assignee = templateDefault ?? fallback;
+      return assignee ? { ...base, ...assignee } : base;
+    })
+    .filter((step): step is DocumentApprovalStep => step !== null);
 }
 
 /**
@@ -453,7 +482,17 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
     const phase = row.phase === "行政審查" ? "行政審查" : "專業審查";
     const role = typeof row.role === "string" ? row.role : "";
     if (!role) continue;
-    steps.push({ phase, role, enabled: row.enabled !== false });
+    // 預設承接人須職編＋姓名齊全才收（缺一即視為未設定，不留半筆）。
+    const defaultAssigneeId = typeof row.defaultAssigneeId === "string" ? row.defaultAssigneeId.trim() : "";
+    const defaultAssigneeName = typeof row.defaultAssigneeName === "string" ? row.defaultAssigneeName.trim() : "";
+    steps.push({
+      phase,
+      role,
+      enabled: row.enabled !== false,
+      ...(defaultAssigneeId && defaultAssigneeName
+        ? { defaultAssigneeId, defaultAssigneeName }
+        : {}),
+    });
   }
   return steps.length > 0 ? steps : null;
 }
@@ -636,6 +675,9 @@ export interface ApprovalActor {
  * - 審查員關收緊（v1.89.27）：有綁定 scope 時，具名指派後只認被指派者一人
  *   （assigneeId）；未指派時無人可審（請組長先指派審查員）。
  *   無綁定舊檔（scope 為 undefined）維持現況（認角色名），以免舊案卡死。
+ * - 具名承接人收緊（2026-12-06，D7 一人具名制）：任一關已有 assigneeId
+ *   時，只認被指派者一人（管理員除外，先放行）；未具名時才退回角色／職稱／
+ *   scope 名單制。審查員／專家關舊行為與此一致（本來就只認被指派者）。
  * - Q4 C：同一人在同一案中若同時符合兩個以上角色（例：既是組員又是組長），
  *   不可決定任何一關（送審／指派時擋下並提示）。
  */
@@ -660,6 +702,14 @@ export function canDecideStep(
   }
   if (actor.isAdmin) return { ok: true, reason: "" };
   if (step.assigneeId && step.assigneeId === actor.id) return { ok: true, reason: "" };
+  // D7 一人具名制：此關已有具名承接人且不是你本人時，不可代審
+  // （不再退回角色／職稱／scope 名單；管理員已在上方放行）。
+  if (step.assigneeId) {
+    return {
+      ok: false,
+      reason: `此關卡已指派 ${step.assigneeName || step.assigneeId}，請由被指派者審核。`,
+    };
+  }
   // Q4 C：同一案一人一角（只在有綁定 scope 時檢查；管理員與具名指派者已先放行）。
   if (scope) {
     const dual = checkSingleRolePerCase(actor.id, caseRolesOf(actor.id, scope));

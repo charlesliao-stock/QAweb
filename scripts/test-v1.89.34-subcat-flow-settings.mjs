@@ -363,8 +363,8 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     "文件建案應解析審核表欄位設定",
   );
   assert(
-    docsPage.includes("{ reviewFormFields: fieldsForDoc }"),
-    "文件建案應快照審核表欄位設定",
+    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults }"),
+    "文件建案應快照審核表欄位設定與預設承接人",
   );
   const indPage = readFileSync(
     resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"),
@@ -376,8 +376,8 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
   );
   assert(indPage.includes("indSettingsOpen"), "指標頁應有設定入口");
   assert(
-    indPage.includes("{ reviewFormFields: fieldsForIndicator }"),
-    "指標建案應快照審核表欄位設定",
+    indPage.includes("{ reviewFormFields: fieldsForIndicator, stepAssigneeDefaults }"),
+    "指標建案應快照審核表欄位設定與預設承接人",
   );
   const comp = readFileSync(
     resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"),
