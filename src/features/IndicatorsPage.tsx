@@ -97,6 +97,7 @@ import {
   parseSingleAuditQuestionsSheet,
   parseTenStepsSheet,
   singleAuditTemplateSheets,
+  type StaffEntry,
   validateAuditRows,
   validateBasicRows,
   validateImportFileName,
@@ -3192,6 +3193,18 @@ function BatchAddDialog({
     return m;
   }, [groupMap]);
 
+  /** 人員清單（StaffEntry 形狀；指標匯入負責人姓名反查用，v1.89.37） */
+  const staffEntries = useMemo<StaffEntry[]>(
+    () =>
+      [...staffMap.values()].map((s) => ({
+        id: s.staffId,
+        name: s.name,
+        unitCode: s.unitCode,
+        title: "",
+      })),
+    [staffMap],
+  );
+
   /**
    * 批次 4 表多檔匯入：一個檔案一支指標（基本資料／10 steps／審核表設定／
    * 審查題目）。檔名須為「組別_編號_指標名稱.xlsx」，匯入時核對檔名中的
@@ -3245,6 +3258,7 @@ function BatchAddDialog({
             groupByName,
             existingCodes: codeSet,
             staffHas: (id) => staffMap.has(id),
+            staffList: staffEntries,
             staffLoaded,
           });
           // validateBasicRows 會把已存在編號判為重複；4 表匯入改以取代更新，
@@ -3411,6 +3425,7 @@ function BatchAddDialog({
         groupByName,
         existingCodes: codeSet,
         staffHas: (id) => staffMap.has(id),
+        staffList: staffEntries,
         staffLoaded,
       });
       const ok = results.filter((r) => r.ok && r.values);

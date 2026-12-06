@@ -299,11 +299,61 @@ export function parseBasicSheet(rows: string[][]): {
 }
 
 /**
- * 逐列驗證基本資料（組別名稱須存在、編號不重複、閾值規則、職編須存在）。
+ * 負責人 token 解析（v1.89.37：職編優先、姓名次之），沿用審查結果匯入的
+ * resolvePersonCell（v1.88.46）：
+ * - resolved → 職編；
+ * - ambiguous（姓名重名）→ 警告並取第一筆（候選職編列於警告供辨認）；
+ * - mismatch（姓名與職編不符）→ 警告並依職編匯入；
+ * - not-found → 警告並保留原文 token 匯入，不擋列（沿用文件匯入寬鬆行為；
+ *   清單顯示層查無人員時顯示原文，不會破版）。
+ * 回傳去重後的 owners（同一人以職編＋姓名各寫一次時只留一筆）。
+ */
+function resolveOwnerTokens(
+  tokens: string[],
+  staffList: StaffEntry[],
+): { owners: string[]; warnings: string[] } {
+  const staffById = new Map<string, StaffEntry>();
+  const staffByIdLower = new Map<string, StaffEntry>();
+  for (const s of staffList) {
+    if (!staffById.has(s.id)) staffById.set(s.id, s);
+    const lower = s.id.toLowerCase();
+    if (!staffByIdLower.has(lower)) staffByIdLower.set(lower, s);
+  }
+  const staffByName = buildStaffNameIndex(staffList);
+  const owners: string[] = [];
+  const warnings: string[] = [];
+  for (const token of tokens) {
+    const res = resolvePersonCell(token, staffById, staffByIdLower, staffByName);
+    if (res.status === "resolved") {
+      owners.push(res.empNo);
+    } else if (res.status === "ambiguous") {
+      const first = res.candidates[0];
+      owners.push(first.id);
+      warnings.push(
+        `負責人「${res.inputName}」姓名重複（對應 ${res.candidates.length} 位人員：${res.candidates.map((c) => c.id).join("、")}），已取第一位 ${first.id}`,
+      );
+    } else if (res.status === "mismatch") {
+      owners.push(res.inputEmpNo);
+      warnings.push(
+        `負責人「${res.inputName}（${res.inputEmpNo}）」姓名與職編不符，已依職編 ${res.inputEmpNo} 匯入`,
+      );
+    } else {
+      // not-found：警告並保留原文匯入，不擋列。
+      owners.push(token);
+      warnings.push(`負責人「${token}」在人員名單內查無此人，已保留原文匯入`);
+    }
+  }
+  return { owners: [...new Set(owners)], warnings };
+}
+
+/**
+ * 逐列驗證基本資料（組別名稱須存在、編號不重複、閾值規則、負責人須存在）。
  * v1.21：編號唯一改為 (groupId, code)（複合文件 ID），existingCodes 為
  * 複合 ID 集合；不同組別同編號不再報錯。
  * v1.89.27：子類／三日期為選填——子類不在結構類／過程類／結果類時清空＋警告
  * （不擋列，比照文件子類匯入）；日期無法解析時清空＋警告（不擋列）。
+ * v1.89.37：負責人職編優先、姓名次之（staffList 有傳才啟用姓名反查；
+ * 未傳維持舊 staffHas 行為）。詳見 resolveOwnerTokens。
  */
 export function validateBasicRows(
   data: BasicImportRowInput[],
@@ -312,6 +362,8 @@ export function validateBasicRows(
     existingCodes: Set<string>;
     staffHas: (id: string) => boolean;
     staffLoaded: boolean;
+    /** 人員清單（有傳才啟用負責人姓名反查；未傳維持舊行為）。 */
+    staffList?: StaffEntry[];
   },
 ): BasicImportRowResult[] {
   const seen = new Set<string>();
@@ -339,13 +391,20 @@ export function validateBasicRows(
       const thErr = validateBasicThreshold(threshold);
       if (thErr) errors.push(thErr);
     }
-    const owners = splitOwners(r.ownersRaw);
+    let owners = splitOwners(r.ownersRaw);
     if (owners.length === 0) {
       errors.push("負責人未填");
     } else if (ctx.staffLoaded) {
-      const unknown = owners.filter((id) => !ctx.staffHas(id));
-      if (unknown.length > 0)
-        errors.push(`負責人職編不存在：${unknown.join("、")}`);
+      if (ctx.staffList) {
+        // v1.89.37：職編優先、姓名次之；重名／查無皆警告、不擋列。
+        const resolved = resolveOwnerTokens(owners, ctx.staffList);
+        owners = resolved.owners;
+        warnings.push(...resolved.warnings);
+      } else {
+        const unknown = owners.filter((id) => !ctx.staffHas(id));
+        if (unknown.length > 0)
+          errors.push(`負責人職編不存在：${unknown.join("、")}`);
+      }
     }
     // 子類／三日期（選填）：錯值清空＋警告，不擋列。
     const subCategoryRaw = (r.subCategoryRaw ?? "").trim();

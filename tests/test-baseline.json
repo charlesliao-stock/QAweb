@@ -360,6 +360,10 @@
     "scripts/test-v1.89.34-indicator-batch-dates.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.37-indicator-owner-import.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }
