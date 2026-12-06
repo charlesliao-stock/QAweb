@@ -96,6 +96,8 @@ async function main() {
     await setDoc(doc(db, "users", "3333333"), { staffId: "3333333", roles: [], name: "審查員B", unitCode: "U2" });
     await setDoc(doc(db, "users", "4444444"), { staffId: "4444444", roles: ["督導"], name: "督導A", titleUnitCodes: ["U1"] });
     await setDoc(doc(db, "users", "admin"), { staffId: "admin", roles: ["系統管理員"], name: "管理員" });
+    await setDoc(doc(db, "users", "5555555"), { staffId: "5555555", roles: ["品管執行幹事"], name: "舊名幹事" });
+    await setDoc(doc(db, "users", "6666666"), { staffId: "6666666", roles: ["品管組執行幹事"], name: "新名幹事" });
     await setDoc(doc(db, "reviewQuotaGroups", "g1"), {
       quotaGroupId: "g1",
       slotIds: ["g1__slot__1", "g1__slot__2"],
@@ -132,12 +134,16 @@ async function main() {
   const ctxMgr = testEnv.authenticatedContext("1111111", { email: "1111111@kmuh.org.tw", staffId: "1111111" });
   const ctxSup = testEnv.authenticatedContext("4444444", { email: "4444444@kmuh.org.tw", staffId: "4444444" });
   const ctxAdmin = testEnv.authenticatedContext("admin", { email: "admin@kmuh.org.tw", staffId: "admin" });
+  const ctxGanOld = testEnv.authenticatedContext("5555555", { email: "5555555@kmuh.org.tw", staffId: "5555555" });
+  const ctxGanNew = testEnv.authenticatedContext("6666666", { email: "6666666@kmuh.org.tw", staffId: "6666666" });
   const dbU = unauth.firestore();
   const dbA = ctxA.firestore();
   const dbB = ctxB.firestore();
   const dbM = ctxMgr.firestore();
   const dbSup = ctxSup.firestore();
   const dbAdmin = ctxAdmin.firestore();
+  const dbGanOld = ctxGanOld.firestore();
+  const dbGanNew = ctxGanNew.firestore();
 
   console.log("== 未登入 ==");
   await check("未登入建 reviewTasks 應擋", assertFails(setDoc(doc(dbU, "reviewTasks", "x1"), baseTask())));
@@ -290,6 +296,13 @@ async function main() {
   await check("原 writer 改 capa 應放行", assertSucceeds(updateDoc(doc(dbB, "capa", "capaOwner"), { title: "修正" })));
   await check("督導改他人 capa 應放行", assertSucceeds(updateDoc(doc(dbSup, "capa", "capaOther"), { title: "督導修正" })));
   await check("排程管理者改他人 capa 應放行", assertSucceeds(updateDoc(doc(dbM, "capa", "capaOther"), { title: "管理者修正" })));
+
+  console.log("== guidelineDocs／versions：幹事新舊名並認（2026-12-06，I1）==");
+  await check("舊名幹事寫文件主檔應放行", assertSucceeds(setDoc(doc(dbGanOld, "guidelineDocs", "g-old"), { name: "舊名檔" })));
+  await check("舊名幹事寫文件版本子集合應放行", assertSucceeds(setDoc(doc(dbGanOld, "guidelineDocs", "g-old", "versions", "v1.0__覆蓋前-20261206-031448"), { v: 1 })));
+  await check("新名幹事寫文件版本子集合應放行", assertSucceeds(setDoc(doc(dbGanNew, "guidelineDocs", "g-new", "versions", "v1"), { v: 1 })));
+  await check("管理員寫文件版本子集合應放行", assertSucceeds(setDoc(doc(dbAdmin, "guidelineDocs", "g-adm", "versions", "v1"), { v: 1 })));
+  await check("一般審查員寫文件版本子集合應擋", assertFails(setDoc(doc(dbA, "guidelineDocs", "g-no", "versions", "v1"), { v: 1 })));
 
   console.log("== 管理員全權 ==");
   await check("管理員建他人 reviewTasks 應放行", assertSucceeds(setDoc(doc(dbAdmin, "reviewTasks", "t-admin"), baseTask({ reviewerId: "3333333" }))));

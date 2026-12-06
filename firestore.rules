@@ -138,8 +138,12 @@ service cloud.firestore {
         && request.resource.data.get('scheduleEndMonth', null) == resource.data.get('scheduleEndMonth', null);
     }
 
+    // 幹事新舊名並認（2026-12-06，I1）：v1.55 已把舊名「品管執行幹事」遷為
+    // 新名「品管組執行幹事」，但 Supabase is_ganshi() 自 v1.89.26 起新舊並認，
+    // Firestore 這裡只認新名，只持舊名者寫 Firestore 會被擋、寫 Supabase 會過。
+    // 與 Supabase 對齊，兩名並認；舊名持有者清零後可再收掉舊名。
     function isGanShi() {
-      return hasRole('品管組執行幹事') || isAdmin();
+      return hasRole('品管組執行幹事') || hasRole('品管執行幹事') || isAdmin();
     }
 
     // 組織架構（2026-12-05，Q12 B）：召集人可改自己組。

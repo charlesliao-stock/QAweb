@@ -27,6 +27,14 @@
 --     （convenerIds）；刪除限管理員。督導／副主任關無具名指派，規則層無法以
 --     職稱比對（沿用 Q12 B 殘留模式，UI 層 canDecideCaseStep 擋下）。
 --     注意：本檔改完須手動到 Supabase SQL Editor 重跑才生效（無自動部署）。
+--   * 2026-12-06 查核（3.xlsx 覆蓋前快照 QA403 案）：本檔已含
+--     guidelineDocs/%/versions → 'ganshi' 映射（v1.89.17）與 is_ganshi() 新舊名＋
+--     is_admin() 並認（v1.89.26），管理員寫 versions 在程式面應放行；本案最可能
+--     是線上未重跑本檔（舊版無 versions 映射）或 Supabase docs 表缺 users/admin
+--     列／roles 缺「系統管理員」。本檔全檔冪等（create or replace／drop if exists／
+--     create if not exists；tombstone 清理重跑結果相同），可整份重跑。
+--     回歸測試見 supabase/tests/03-rls-test.sql「本案回歸」段
+--     （管理員寫 versions、覆蓋前快照鍵、col_kind 映射）。
 
 create schema if not exists app;
 

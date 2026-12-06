@@ -97,10 +97,19 @@ select test.check('幹事可寫文件版本子集合', test.as_user('gan', test.
 select test.check('新名幹事可寫 guidelineDocs', test.as_user('gan2', test.op('set','guidelineDocs','g2',10,'{"name":"x"}')), 'ok');
 select test.check('新名幹事可寫文件版本子集合', test.as_user('gan2', test.op('set','guidelineDocs/g2/versions','v1',10,'{"v":1}')), 'ok');
 select test.check('新名幹事可寫 indicators', test.as_user('gan2', test.op('set','indicators','i3',10,'{"name":"x"}')), 'ok');
+-- 本案回歸（2026-12-06，3.xlsx 覆蓋前快照 QA403）：管理員寫 versions 必須放行，
+-- 含覆蓋前快照鍵格式 {版次}__覆蓋前-YYYYMMDD-HHmmss；且 col_kind 須把 versions 歸為 ganshi
+--（若線上 03-rls.sql 早於 v1.89.17、無 versions 映射，col_kind 回 unknown、全擋）。
+select test.check('col_kind：文件 versions 歸 ganshi', app.col_kind('guidelineDocs/g1/versions'), 'ganshi');
+select test.check('col_kind：指標 versions 歸 ganshi', app.col_kind('indicators/i1/versions'), 'ganshi');
+select test.check('管理員可寫文件版本子集合', test.as_user('admin', test.op('set','guidelineDocs/g1/versions','v1',10,'{"v":1}')), 'ok');
+select test.check('管理員可寫覆蓋前快照鍵', test.as_user('admin', test.op('set','guidelineDocs/g1/versions','v1.0__覆蓋前-20261206-031448',10,'{"v":1}')), 'ok');
+select test.check('管理員可寫文件主檔', test.as_user('admin', test.op('set','guidelineDocs','g9',10,'{"name":"x"}')), 'ok');
+select test.check('管理員可寫指標版本子集合', test.as_user('admin', test.op('set','indicators/i1/versions','v1',10,'{"v":1}')), 'ok');
 select test.check('幹事可寫定期修審案', test.as_user('gan', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'ok');
-select test.check('非幹事不能寫定期修審案', test.as_user('nurse', test.op('set','guidelineDocReviews','r1',10,'{"docId":"g1"}')), 'err:QA403');
+select test.check('非幹事不能寫定期修審案', test.as_user('nurse', test.op('set','guidelineDocReviews','r2',11,'{"docId":"g1"}')), 'err:QA403');
 select test.check('本人可建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x1',10,'{"staffId":"nurse"}')), 'ok');
-select test.check('他人不可代建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x1',10,'{"staffId":"other"}')), 'err:QA403');
+select test.check('他人不可代建閱讀簽收', test.as_user('nurse', test.op('set','guidelineDocReceipts','x2',11,'{"staffId":"other"}')), 'err:QA403');
 select test.check('未知集合一律拒絕', test.as_user('admin', test.op('set','mystery','m1',10,'{}')), 'err:QA403');
 select test.check('reviewSummaries 用戶端不可寫（連管理員）', test.as_user('admin', test.op('set','reviewSummaries','s1',10,'{}')), 'err:QA403');
 
