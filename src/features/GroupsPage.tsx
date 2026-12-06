@@ -1,20 +1,13 @@
-import { ChevronLeft, Plus, X } from "lucide-react";
+import { ChevronLeft, RefreshCw } from "lucide-react";
 import { EmptyState, PageHeading } from "../components/ui";
 import type { PageId } from "../types";
 import type { GroupsPageProps } from "./groups/model/pageProps";
 import { useGroupsCtx } from "./groups/hooks/useGroupsCtx";
-import { UserFilterBar } from "./groups/tabs/users/UserFilterBar";
-import { GroupImportBar } from "./groups/tabs/groups/GroupImportBar";
-import { TitleImportBar } from "./groups/tabs/titles/TitleImportBar";
-import { UserImportBar } from "./groups/tabs/users/UserImportBar";
-import { RoleImportBar } from "./groups/tabs/roles/RoleImportBar";
-import { GroupsTabSwitch } from "./groups/tabs/GroupsTabSwitch";
 import { OrgStructureTab } from "./groups/tabs/OrgStructureTab";
+import { PeopleTab } from "./groups/tabs/PeopleTab";
 import { GroupFormTab } from "./groups/tabs/groups/GroupFormTab";
 import { UnitFormTab } from "./groups/tabs/units/UnitFormTab";
-import { TitleFormTab } from "./groups/tabs/titles/TitleFormTab";
 import { UserFormTab } from "./groups/tabs/users/UserFormTab";
-import { RoleEditDialog } from "./groups/tabs/roles/RoleEditDialog";
 export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
 
 // ================= 主頁 =================
@@ -23,11 +16,15 @@ export { type GroupsTab, type OrgMemberTarget } from "./groups/model/types";
  * v1.28 階段 4：users 全量讀取走參考資料共用快取（getCachedRefCollection）。
  * v1.27.2 的 usersInflight（只去重、不留快取）由它取代：進行中去重＋命中後
  * 跨頁共用；自己寫入後由 db.ts 統一出口自動失效，存檔後的 loadUsers 會重查。
+ *
+ * 示意圖「品管組與人員」頁（2026-12-06）：上方只有「品管組／人員」兩個子頁籤，
+ * 品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽（一人多列）。
+ * 角色／職稱管理不在此頁（入口待定案，程式與資料保留，成員管理獨立頁亦保留）。
  */
 
 export function GroupsPage(props: GroupsPageProps) {
   const ctx = useGroupsCtx(props);
-  const { memberPage, managingRole, managingTitle, groups, workGroups, units, titleUnitSupervisor, titles, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, groupView, openGroupCreate, setGroupView, titleView, openTitleCreate, setTitleView, roleCreateOpen, setRoleCreateOpen, setRoleCreateError, setNewRoleName, userView, openUserCreate, setUserView, setTab, users, roleOptions } = ctx;
+  const { memberPage, managingRole, managingTitle, units, titles, titleUnitSupervisor, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, tab, setTab, loadMaster, loadUsers } = ctx;
 
   // v1.86.0：成員／單位管理獨立頁（App 以 PageId 切頁進入；只顯示該管理面板，不顯示頁籤與清單）
   if (memberPage) {
@@ -93,68 +90,24 @@ export function GroupsPage(props: GroupsPageProps) {
     );
   }
 
-  const headingAction = (() => {
-    const back = (reset: () => void) => (
-      <button className="button button-outline" onClick={reset}>
-        <X size={15} />
-        返回清單
-      </button>
-    );
-    if (tab === "groups") {
-      if (groupView.kind === "list")
-        return isAdmin ? (
-          <button className="button button-primary" onClick={openGroupCreate}>
-            <Plus size={16} />
-            新增品管組
-          </button>
-        ) : undefined;
-      return back(() => setGroupView({ kind: "list" }));
-    }
-    if (tab === "titles") {
-      if (titleView.kind === "list")
-        return isAdmin ? (
-          <button className="button button-primary" onClick={openTitleCreate}>
-            <Plus size={16} />
-            新增職稱
-          </button>
-        ) : undefined;
-      return back(() => setTitleView({ kind: "list" }));
-    }
-    if (tab === "roles") {
-      if (roleCreateOpen)
-        return back(() => {
-          setRoleCreateOpen(false);
-          setRoleCreateError("");
-        });
-      return isAdmin ? (
-        <button
-          className="button button-primary"
-          onClick={() => {
-            setNewRoleName("");
-            setRoleCreateError("");
-            setRoleCreateOpen(true);
-          }}
-        >
-          <Plus size={16} /> 新增角色
-        </button>
-      ) : undefined;
-    }
-    if (tab === "users") {
-      if (userView.kind === "list")
-        return isAdmin ? (
-          <button className="button button-primary" onClick={openUserCreate}>
-            <Plus size={16} />
-            新增人員
-          </button>
-        ) : undefined;
-      return back(() => setUserView({ kind: "list" }));
-    }
-    return undefined;
-  })();
-
   return (
     <>
-      <PageHeading page="groups" action={headingAction} />
+      <PageHeading
+        page="groups"
+        action={
+          <button
+            type="button"
+            className="button button-outline"
+            onClick={() => {
+              void loadMaster();
+              void loadUsers();
+            }}
+          >
+            <RefreshCw size={15} />
+            重新整理
+          </button>
+        }
+      />
 
       <div className="admin-tabs" role="tablist" aria-label="品管組與人員分類">
         <button
@@ -163,7 +116,7 @@ export function GroupsPage(props: GroupsPageProps) {
           className={tab === "groups" ? "active" : ""}
           onClick={() => setTab("groups")}
         >
-          品管組<span>{groups.length}</span>
+          品管組
         </button>
         <button
           role="tab"
@@ -171,51 +124,15 @@ export function GroupsPage(props: GroupsPageProps) {
           className={tab === "users" ? "active" : ""}
           onClick={() => setTab("users")}
         >
-          人員{isAdmin && <span>{users.length}</span>}
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "roles"}
-          className={tab === "roles" ? "active" : ""}
-          onClick={() => setTab("roles")}
-        >
-          角色<span>{roleOptions.length}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "titles"}
-          className={tab === "titles" ? "active" : ""}
-          onClick={() => setTab("titles")}
-        >
-          職稱<span>{titles.length}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "org"}
-          className={tab === "org" ? "active" : ""}
-          onClick={() => setTab("org")}
-        >
-          組織架構<span>{workGroups.length}</span>
+          人員
         </button>
       </div>
 
-      <UserFilterBar ctx={ctx} />
-
-      {/* 批次上傳工具列（僅清單檢視） */}
-      <GroupImportBar ctx={ctx} />
-      <TitleImportBar ctx={ctx} />
-      <UserImportBar ctx={ctx} />
-      <RoleImportBar ctx={ctx} />
-
-      <GroupsTabSwitch ctx={ctx} />
-
-      {tab === "org" && <OrgStructureTab ctx={ctx} />}
+      {tab === "groups" ? <OrgStructureTab ctx={ctx} /> : <PeopleTab ctx={ctx} />}
 
       <GroupFormTab ctx={ctx} />
       <UnitFormTab ctx={ctx} />
-      <TitleFormTab ctx={ctx} />
       <UserFormTab ctx={ctx} />
-      <RoleEditDialog ctx={ctx} />
     </>
   );
 }

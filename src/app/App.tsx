@@ -121,12 +121,14 @@ const NAV_GROUPS = [
     items: [
       // 文件管理：文件是基礎，指標依文件制定，審查用指標，故列於指標管理之前。
       { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
-      // v1.89.27：待我審核（審查表案待辦，沿用文件管理權限）。
-      { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
       // 指標管理（原指標總覽）：五項功能的整合入口；
       // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
       { id: "overview", label: "指標管理", kind: "overview" as BottomNavIconKind },
+      // 品管組與人員（示意圖導覽順序：總覽／文件管理／指標管理／品管組與人員／待我審核）。
+      { id: "groups", label: "品管組與人員", kind: "groups" as BottomNavIconKind },
+      // v1.89.27：待我審核（審查表案待辦，沿用文件管理權限）。
+      { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
       { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
@@ -138,7 +140,6 @@ const NAV_GROUPS = [
   {
     label: "組織與設定",
     items: [
-      { id: "groups", label: "品管組與人員", kind: "groups" as BottomNavIconKind },
       { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
       { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
     ],
@@ -1060,7 +1061,7 @@ function Shell() {
                     onBackToOverview={backToOverview}
                   />
                 )}
-                {page === "documents" && <DocumentsPage onAction={notify} />}
+                {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={() => setPage("my-review")} />}
                 {page === "my-review" && <MyReviewPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage

@@ -57,8 +57,8 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "追蹤各項品質指標的趨勢與達標狀況",
     },
     groups: {
-      title: "人員管理",
-      description: "品管組、單位、職稱與人員主檔維護（含批次上傳）",
+      title: "品管組與人員",
+      description: "維護品管組、幹部、工作小組與所屬單位",
     },
     // v1.86.0：成員／單位管理獨立頁（由人員管理的成員管理／單位管理按鈕跳轉進入）
     "role-members": {
@@ -393,6 +393,8 @@ export interface RowActionMenuItem {
   label: string;
   disabled?: boolean;
   title?: string;
+  /** 危險操作（例 廢止）：紅字顯示。 */
+  danger?: boolean;
   /** 分組標題（v1.89.27：指標清單「更多功能」分組用；同組連續項目只在第一項前顯示一次標題）。 */
   group?: string;
   onSelect: () => void;
@@ -482,7 +484,7 @@ export function RowActionMenu({
                   <button
                     type="button"
                     role="menuitem"
-                    className="row-action-menu-item"
+                    className={`row-action-menu-item${item.danger ? " danger" : ""}`}
                     disabled={item.disabled}
                     title={item.title ?? (item.disabled ? "" : undefined)}
                     onClick={() => {

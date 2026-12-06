@@ -2,7 +2,8 @@
  * 待我審核（v1.89.27 第二批，計畫 §4；第三批接指標案生效套用）：
  * 列出輪到登入者這一關的審查表案（依 approvalSteps 待審關卡＋指派／scope 比對），
  * 可通過／退回（退回須填原因）、看審查表、組長可在此指派審查員。
- * 七階沿用現有模板（專家×2→督導→審查員→組長→召集人→副主任），不改順序。
+ * 七階＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
+ * 執行幹事→召集人→副主任），以 DEFAULT_APPROVAL_TEMPLATE_STEPS 為準。
  * 核准生效後由本頁把 effect 套用到目標文件／指標（文件：審閱→更新審閱日期；
  * 修訂→升版列正式＋寫版本快照；廢止→改廢止。指標：審閱→更新審閱日期；
  * 修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）；退回時恢復狀態。
@@ -404,7 +405,7 @@ export function MyReviewPage({ onAction }: { onAction: (message: string) => void
                 ))}
               </>
             )}
-            <h3>七階進度（共 {item.approvalSteps.length} 關）</h3>
+            <h3>七階進度（提出申請＋共 {item.approvalSteps.length} 關審核）</h3>
             <div className="capa-approval-list">
               {item.approvalSteps.map((step, stepIndex) => (
                 <div className="capa-approval-row" key={`${step.phase}-${step.role}-${stepIndex}`}>

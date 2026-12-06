@@ -1,13 +1,19 @@
 /**
- * 組織架構頁籤（2026-12-05，Q1–Q13 定案實作；2026-12-06 改版）：
+ * 組織架構（示意圖「品管組與人員」頁，2026-12-06）：
  *
- * - 2026-12-06：單位管理併入「三、所屬單位」（不再有獨立單位頁籤／入口，
- *   也不做舊資料遷移建議；舊單位資料保留不刪、不自動遷移）。
- * - 右側三方塊：幹部（淡藍）／工作小組（淡綠）／所屬單位（淡黃），
- *   皆可編輯（新增／勾選刪除），角色表比照角色設定 UI，
- *   欄位為角色、單位、職編、人名；新增人員時指定角色。
- * - 每品管組可設召集人（一位，Q1 A）、副召集人／執行幹事（多位）；
- *   可新增多個工作小組（groups 文件加 parentGroupId，Q5 A），每組設組長／組員（多位）。
+ * - 上方兩個子頁籤「品管組／人員」由 GroupsPage 呈現；本頁為「品管組」頁籤內容：
+ *   左窄右寬兩欄——左「品管組清單」＋「新增品管組」，右「組織架構」＋三方塊。
+ * - 左側每組名稱下為「工作小組 N 個，成員 N 人」，下方註「共 N 個品管組」；
+ *   無獨立單位頁籤、無舊資料遷移建議。
+ * - 右側表頭為「組織架構」＋所選組名徽章＋「編輯品管組」按鈕，無說明文字。
+ * - 三方塊：一、幹部（淡藍 #eef4fb／#c3d9ef）：欄位選取／角色／單位／職編／人名／操作
+ *   （編輯／刪除），右上「＋新增人員（指定角色）」「刪除選取」，新增指定召集人／
+ *   副召集人／執行幹事。二、工作小組（淡綠 #eaf5ee／#bfe0cc）：一個小組一個白色子方塊，
+ *   同欄位與編輯方式，右上「編輯小組」「＋新增人員（組長／組員）」「刪除選取」「刪除小組」，
+ *   區塊右上「＋新增工作小組」。三、所屬單位（淡黃 #fdf6e1／#ecd9a4）：承接原單位管理，
+ *   單位來源為單位主檔，矩陣每格 200px 勾選卡片、不列人數，右上為單位搜尋輸入框、
+ *   「＋新增單位」「匯入單位」「刪除選取」，下方註單位來源與「已選取 N 個單位」；
+ *   同一單位可加入多個品管組（units 以 groupIds 陣列記錄所屬）。
  * - 底層沿用 memberships＋角色名（Q6 A），不另建 convenerIds 等欄位：
  *   此頁的設定操作＝改寫目標人員 users 文件的 memberships（同步 groupIds／roles 衍生欄）。
  * - 權限（Q12 B）：系統管理員可改全部；召集人只可改自己組（其他組唯讀）；其餘人唯讀。
@@ -16,8 +22,8 @@
  * - 角色清單一人多列（Q11 B）。
  * - 呈報鏈通知與逾期提醒本次不做（TODO 見 orgStructure.ts）。
  */
-import { useEffect, useId, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { Pencil, Plus } from "lucide-react";
 import { EmptyState, SectionTitle } from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
 import { getFirebaseDb } from "../../../lib/firebase";
@@ -40,16 +46,12 @@ import {
   ORG_ROLE_LEADER,
   ORG_ROLE_REVIEWER,
   WORKGROUP_MEMBER_LABEL,
-  REPORT_CHAIN_LEVELS,
   addRoleToMembership,
   buildOrgRoleRows,
   canEditOrgGroup,
   checkConvenerReplacement,
-  normalizeReportChain,
   orgRoleShortLabel,
   removeRoleFromMembership,
-  resolveReportChain,
-  validateReportChain,
   workGroupsOf,
   type OrgGroupInput,
   type OrgRoleRow,
@@ -131,6 +133,17 @@ function PersonPicker({
 
 /* ================= 角色表（幹部／工作小組共用；比照角色設定 UI） ================= */
 
+/** 角色表工具列 API：示意圖把標題與「新增人員／刪除選取」放在同一列
+ *（工作小組還併入「編輯小組／刪除小組」），由呼叫端以 toolbar 決定整列內容。 */
+type OrgRoleTableToolbarApi = {
+  /** 新增表單是否展開 */
+  addOpen: boolean;
+  onToggleAdd: () => void;
+  /** 已勾選筆數 */
+  selectedCount: number;
+  onDeleteSelected: () => void;
+};
+
 type OrgRoleTableRow = Pick<
   OrgRoleRow,
   "staffId" | "name" | "unitCode" | "unitName" | "role"
@@ -142,6 +155,8 @@ function OrgRoleTable({
   users,
   editable,
   busy,
+  addLabel,
+  toolbar,
   onAdd,
   onChangeRole,
   onRemoveOne,
@@ -152,6 +167,10 @@ function OrgRoleTable({
   users: UserRow[];
   editable: boolean;
   busy: boolean;
+  /** 預設工具列的新增按鈕文字（示意圖：幹部「＋新增人員（指定角色）」、
+   * 小組「＋新增人員（組長／組員）」；有傳 toolbar 時由 toolbar 自行呈現）。 */
+  addLabel: string;
+  toolbar?: (api: OrgRoleTableToolbarApi) => ReactNode;
   onAdd: (staffId: string, role: string) => void;
   onChangeRole: (staffId: string, oldRole: string, newRole: string) => void;
   onRemoveOne: (staffId: string, role: string) => void;
@@ -159,6 +178,9 @@ function OrgRoleTable({
 }) {
   const [checked, setChecked] = useState<string[]>([]);
   const [addRole, setAddRole] = useState(roleOptions[0]?.value ?? "");
+  const [addOpen, setAddOpen] = useState(false);
+  /** 正在逐筆編輯角色的列（操作欄「編輯」點後進入；選新角色即儲存）。 */
+  const [editingKey, setEditingKey] = useState<string | null>(null);
   const addRoleId = useId();
   const rowKey = (row: OrgRoleTableRow) => `${row.staffId}|${row.role}`;
   const allChecked = rows.length > 0 && rows.every((r) => checked.includes(rowKey(r)));
@@ -167,119 +189,61 @@ function OrgRoleTable({
     .filter((r) => r.role === addRole)
     .map((r) => r.staffId);
 
+  // 勾選只保留仍存在的列（批次移除成功、資料重載後自動清除；未變動時回傳
+  // 原陣列，避免 effect 每次渲染都觸發重渲染）。
+  useEffect(() => {
+    const keys = new Set(rows.map(rowKey));
+    setChecked((prev) => {
+      const next = prev.filter((k) => keys.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [rows]);
+
+  function deleteSelected() {
+    const items = checked
+      .map((key) => {
+        const [staffId, role] = key.split("|");
+        return { staffId, role };
+      })
+      .filter((item) => item.staffId && item.role);
+    if (items.length === 0) return;
+    onRemoveSelected(items);
+  }
+
+  const toolbarApi: OrgRoleTableToolbarApi = {
+    addOpen,
+    onToggleAdd: () => setAddOpen((v) => !v),
+    selectedCount: checked.length,
+    onDeleteSelected: deleteSelected,
+  };
+
   return (
     <div>
-      {rows.length === 0 ? (
-        <p className="org-role-empty">尚未設定</p>
+      {toolbar ? (
+        toolbar(toolbarApi)
       ) : (
-        <>
-          <div className="table-scroll">
-            <table className="permission-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 36 }}>
-                    <input
-                      type="checkbox"
-                      checked={allChecked}
-                      disabled={!editable || busy}
-                      onChange={(event) =>
-                        setChecked(
-                          event.target.checked ? rows.map(rowKey) : [],
-                        )
-                      }
-                      aria-label="全選"
-                    />
-                  </th>
-                  <th>角色</th>
-                  <th>單位</th>
-                  <th>職編</th>
-                  <th>人名</th>
-                  {editable && <th>操作</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={rowKey(row)}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={checked.includes(rowKey(row))}
-                        disabled={!editable || busy}
-                        onChange={(event) =>
-                          setChecked((prev) =>
-                            event.target.checked
-                              ? [...prev, rowKey(row)]
-                              : prev.filter((x) => x !== rowKey(row)),
-                          )
-                        }
-                        aria-label={`選擇 ${row.staffId} 的${orgRoleShortLabel(row.role)}`}
-                      />
-                    </td>
-                    <td>
-                      {editable ? (
-                        <select
-                          className="text-input org-role-select"
-                          value={row.role}
-                          disabled={busy}
-                          onChange={(event) =>
-                            onChangeRole(row.staffId, row.role, event.target.value)
-                          }
-                          aria-label={`${maskName(row.name)}的角色`}
-                        >
-                          {roleOptions.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        orgRoleShortLabel(row.role)
-                      )}
-                    </td>
-                    <td>{row.unitName || row.unitCode || "—"}</td>
-                    <td>{row.staffId}</td>
-                    <td>{maskName(row.name)}</td>
-                    {editable && (
-                      <td>
-                        <button
-                          type="button"
-                          className="text-button"
-                          disabled={busy}
-                          onClick={() => onRemoveOne(row.staffId, row.role)}
-                        >
-                          移除
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        editable && (
+          <div className="orgblock-tools">
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={busy}
+              onClick={() => setAddOpen((v) => !v)}
+            >
+              {addLabel}
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={checked.length === 0 || busy}
+              onClick={deleteSelected}
+            >
+              刪除選取
+            </button>
           </div>
-          {editable && (
-            <div className="form-actions">
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={checked.length === 0 || busy}
-                onClick={() => {
-                  const items = checked
-                    .map((key) => {
-                      const [staffId, role] = key.split("|");
-                      return { staffId, role };
-                    })
-                    .filter((item) => item.staffId && item.role);
-                  onRemoveSelected(items);
-                  setChecked([]);
-                }}
-              >
-                移除所選（{checked.length}）
-              </button>
-            </div>
-          )}
-        </>
+        )
       )}
-      {editable && (
+      {editable && addOpen && (
         <div className="org-add-row">
           <label className="field-label" htmlFor={addRoleId}>
             新增人員（先選角色，再輸入職編或姓名點選加入）
@@ -308,6 +272,120 @@ function OrgRoleTable({
           </span>
         </div>
       )}
+      {rows.length === 0 ? (
+        <p className="org-role-empty">尚無人員，點右上「新增人員」加入。</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="permission-table">
+            <thead>
+              <tr>
+                <th style={{ width: 72 }}>
+                  <input
+                    type="checkbox"
+                    checked={allChecked}
+                    disabled={!editable || busy}
+                    onChange={(event) =>
+                      setChecked(
+                        event.target.checked ? rows.map(rowKey) : [],
+                      )
+                    }
+                    aria-label="全選"
+                  />
+                  選取
+                </th>
+                <th>角色</th>
+                <th>單位</th>
+                <th>職編</th>
+                <th>人名</th>
+                {editable && <th>操作</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const key = rowKey(row);
+                const editing = editingKey === key;
+                return (
+                  <tr key={key}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={checked.includes(key)}
+                        disabled={!editable || busy}
+                        onChange={(event) =>
+                          setChecked((prev) =>
+                            event.target.checked
+                              ? [...prev, key]
+                              : prev.filter((x) => x !== key),
+                          )
+                        }
+                        aria-label={`選擇 ${row.staffId} 的${orgRoleShortLabel(row.role)}`}
+                      />
+                    </td>
+                    <td>
+                      {editing ? (
+                        <select
+                          className="text-input org-role-select"
+                          value={row.role}
+                          disabled={busy}
+                          onChange={(event) => {
+                            onChangeRole(row.staffId, row.role, event.target.value);
+                            setEditingKey(null);
+                          }}
+                          aria-label={`${maskName(row.name)}的角色`}
+                        >
+                          {roleOptions.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        orgRoleShortLabel(row.role)
+                      )}
+                    </td>
+                    <td>{row.unitName || row.unitCode || "—"}</td>
+                    <td>{row.staffId}</td>
+                    <td>{maskName(row.name)}</td>
+                    {editable && (
+                      <td>
+                        {editing ? (
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => setEditingKey(null)}
+                          >
+                            取消
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={busy}
+                              onClick={() => setEditingKey(key)}
+                            >
+                              編輯
+                            </button>{" "}
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={busy}
+                              onClick={() => onRemoveOne(row.staffId, row.role)}
+                            >
+                              刪除
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -319,8 +397,8 @@ function OrgUnitMatrix({
   units,
   editable,
   busy,
-  onAddUnits,
   onRemoveUnits,
+  onToggleUnit,
   onCreateUnit,
   onEditUnit,
   onOpenUnitMembers,
@@ -333,8 +411,8 @@ function OrgUnitMatrix({
   units: UnitRow[];
   editable: boolean;
   busy: boolean;
-  onAddUnits: (groupId: string, codes: string[]) => void;
   onRemoveUnits: (groupId: string, codes: string[]) => void;
+  onToggleUnit: (groupId: string, code: string, member: boolean) => void;
   onCreateUnit: () => void;
   onEditUnit: (code: string) => void;
   onOpenUnitMembers: (code: string) => void;
@@ -343,211 +421,145 @@ function OrgUnitMatrix({
   loadMaster: () => Promise<void> | void;
   onAction: (message: string) => void;
 }) {
-  const [checked, setChecked] = useState<string[]>([]);
-  const [addSearch, setAddSearch] = useState("");
-  const [addChecked, setAddChecked] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
 
-  const selectedUnits = useMemo(
+  // 示意圖：矩陣列出單位主檔全部單位，勾選＝加入此組（同一單位可加入多個品管組）。
+  const memberUnits = useMemo(
     () =>
       units
-        .filter((u) => u.groupId === groupId)
+        .filter((u) => u.groupIds.includes(groupId))
         .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant")),
     [units, groupId],
   );
-  // 勾選只保留仍屬此組的單位（移出後自動清除；取消確認時保留）。
-  useEffect(() => {
-    setChecked((prev) =>
-      prev.filter((code) => selectedUnits.some((u) => u.code === code)),
+  const memberCodes = useMemo(
+    () => new Set(memberUnits.map((u) => u.code)),
+    [memberUnits],
+  );
+  const visibleUnits = useMemo(() => {
+    const kw = search.trim().toLowerCase();
+    const all = [...units].sort((a, b) =>
+      a.name.localeCompare(b.name, "zh-Hant"),
     );
-  }, [selectedUnits]);
-
-  const candidates = useMemo(() => {
-    const kw = addSearch.trim().toLowerCase();
-    if (!kw) return [];
-    return units
-      .filter(
-        (u) =>
-          u.groupId !== groupId &&
-          (u.code.toLowerCase().includes(kw) ||
-            u.name.toLowerCase().includes(kw)),
-      )
-      .slice(0, 20);
-  }, [units, groupId, addSearch]);
+    if (!kw) return all;
+    return all.filter(
+      (u) =>
+        u.code.toLowerCase().includes(kw) ||
+        u.name.toLowerCase().includes(kw),
+    );
+  }, [units, search]);
 
   return (
     <div>
-      {selectedUnits.length === 0 ? (
-        <p className="org-role-empty">尚無所屬單位。</p>
+      <div className="orgblock-head">
+        <h3>三、所屬單位</h3>
+        <div className="orgblock-tools">
+          <span className="org-unit-search">
+            <input
+              className="text-input"
+              type="search"
+              value={search}
+              disabled={busy}
+              placeholder="搜尋單位…"
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="搜尋單位"
+            />
+          </span>
+          {editable && (
+            <>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                disabled={busy}
+                onClick={onCreateUnit}
+              >
+                ＋新增單位
+              </button>
+              <BatchImporter
+                sampleBaseName="單位範例"
+                sampleRows={UNIT_SAMPLE}
+                header={UNIT_HEADER}
+                validateRows={validateUnitRows}
+                importRows={importUnitRows}
+                uploadLabel="匯入單位"
+                small
+                onDone={() => loadMaster()}
+                onAction={onAction}
+              />
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                disabled={memberUnits.length === 0 || busy}
+                onClick={() =>
+                  onRemoveUnits(
+                    groupId,
+                    memberUnits.map((u) => u.code),
+                  )
+                }
+              >
+                刪除選取
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {units.length === 0 ? (
+        <p className="org-role-empty">尚無單位，請新增或匯入單位。</p>
+      ) : visibleUnits.length === 0 ? (
+        <p className="org-role-empty">無符合的單位。</p>
       ) : (
-        <>
-          <div className="org-unit-matrix">
-            {selectedUnits.map((u) => (
-              <div key={u.code} className="org-unit-cell">
+        <div className="org-unit-matrix">
+          {visibleUnits.map((u) => {
+            const member = memberCodes.has(u.code);
+            return (
+              <div
+                key={u.code}
+                className={`org-unit-cell${member ? " on" : ""}`}
+              >
                 <label className="org-unit-cell-main">
                   <input
                     type="checkbox"
-                    checked={checked.includes(u.code)}
+                    checked={member}
                     disabled={!editable || busy}
                     onChange={(event) =>
-                      setChecked((prev) =>
-                        event.target.checked
-                          ? [...prev, u.code]
-                          : prev.filter((x) => x !== u.code),
-                      )
+                      void onToggleUnit(groupId, u.code, event.target.checked)
                     }
-                    aria-label={`選擇 ${u.name}`}
+                    aria-label={`${member ? "移出" : "加入"} ${u.name}`}
                   />
                   <span className="org-unit-cell-text">
                     <span className="org-unit-cell-name">{u.name}</span>
-                    <span className="org-unit-cell-code">{u.code}</span>
                   </span>
                 </label>
-                <span className="org-unit-cell-actions">
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={!editable || busy}
-                    onClick={() => onEditUnit(u.code)}
-                  >
-                    編輯
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={!editable || busy}
-                    onClick={() => onOpenUnitMembers(u.code)}
-                  >
-                    成員管理
-                  </button>
-                </span>
+                {member && editable && (
+                  <span className="org-unit-cell-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => onEditUnit(u.code)}
+                    >
+                      編輯
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => onOpenUnitMembers(u.code)}
+                    >
+                      成員管理
+                    </button>
+                  </span>
+                )}
               </div>
-            ))}
-          </div>
-          {editable && (
-            <div className="form-actions">
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={checked.length === 0 || busy}
-                onClick={() => onRemoveUnits(groupId, [...checked])}
-              >
-                移出所選（{checked.length}）
-              </button>
-            </div>
-          )}
-        </>
+            );
+          })}
+        </div>
       )}
-      {editable && (
-        <>
-          <div className="form-field" style={{ maxWidth: 320 }}>
-            <label className="field-label">加入單位（由單位主檔選取）</label>
-            <input
-              className="text-input"
-              value={addSearch}
-              disabled={busy}
-              placeholder="輸入單位代號或名稱搜尋"
-              onChange={(event) => setAddSearch(event.target.value)}
-              aria-label="搜尋單位加入"
-            />
-          </div>
-          {addSearch.trim() !== "" &&
-            (candidates.length === 0 ? (
-              <p className="settings-note">
-                無符合的單位（已屬此組者不列出）。
-              </p>
-            ) : (
-              <>
-                <div className="table-scroll">
-                  <table className="permission-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 36 }}>
-                          <input
-                            type="checkbox"
-                            checked={
-                              candidates.length > 0 &&
-                              candidates.every((u) =>
-                                addChecked.includes(u.code),
-                              )
-                            }
-                            onChange={(event) =>
-                              setAddChecked(
-                                event.target.checked
-                                  ? candidates.map((u) => u.code)
-                                  : [],
-                              )
-                            }
-                            aria-label="全選"
-                          />
-                        </th>
-                        <th>單位代號</th>
-                        <th>單位名稱</th>
-                        <th>目前所屬品管組</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {candidates.map((u) => (
-                        <tr key={u.code}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={addChecked.includes(u.code)}
-                              onChange={(event) =>
-                                setAddChecked((prev) =>
-                                  event.target.checked
-                                    ? [...prev, u.code]
-                                    : prev.filter((x) => x !== u.code),
-                                )
-                              }
-                              aria-label={`選擇 ${u.code}`}
-                            />
-                          </td>
-                          <td>{u.code}</td>
-                          <td>{u.name}</td>
-                          <td>{u.groupName || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    disabled={addChecked.length === 0 || busy}
-                    onClick={() => {
-                      onAddUnits(groupId, [...addChecked]);
-                      setAddChecked([]);
-                      setAddSearch("");
-                    }}
-                  >
-                    加入所選（{addChecked.length}）
-                  </button>
-                </div>
-              </>
-            ))}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="button button-outline"
-              disabled={busy}
-              onClick={onCreateUnit}
-            >
-              新增單位
-            </button>
-            <BatchImporter
-              sampleBaseName="單位範例"
-              sampleRows={UNIT_SAMPLE}
-              header={UNIT_HEADER}
-              validateRows={validateUnitRows}
-              importRows={importUnitRows}
-              sampleNote="範本欄位：單位代號、單位名稱、所屬品管組；匯入後再於上方搜尋勾選加入此品管組。"
-              onDone={() => loadMaster()}
-              onAction={onAction}
-            />
-          </div>
-        </>
-      )}
+      <div className="unitfoot">
+        <span>
+          單位來源：單位主檔中所列單位，可直接勾選加入，或匯入後選取；同一單位可加入多個品管組。
+        </span>
+        <span>已選取 {memberUnits.length} 個單位</span>
+      </div>
     </div>
   );
 }
@@ -571,24 +583,23 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     masterLoading,
     masterLoadError,
     openGroupCreate,
+    openGroupEdit,
     openUnitCreate,
     openUnitEdit,
-    setTab,
-    setUserView,
     setUnitForm,
     validateUnitRows,
     importUnitRows,
-    handleGroupUnitsAdd,
     handleGroupUnitsRemove,
+    handleGroupUnitToggle,
   } = ctx;
 
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [newWorkGroupName, setNewWorkGroupName] = useState("");
+  const [showAddWorkGroup, setShowAddWorkGroup] = useState(false);
   const [renameDraft, setRenameDraft] = useState<Record<string, string>>({});
-  const [chainDraft, setChainDraft] = useState<Record<string, string[]>>({});
-  const [rosterSearch, setRosterSearch] = useState("");
+  const [editingWorkGroupId, setEditingWorkGroupId] = useState<string | null>(null);
 
   // 人員清單是角色清單與指派挑選的來源；管理員掛載時已預載，非管理員在此補載。
   useEffect(() => {
@@ -615,23 +626,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     [groups, workGroups],
   );
 
-  const rosterRows = useMemo(() => {
-    if (!selectedGroup) return [];
-    const rows = buildOrgRoleRows(users, orgGroups, units).filter(
-      (r) => r.groupId === selectedGroup.id,
-    );
-    const kw = rosterSearch.trim().toLowerCase();
-    if (!kw) return rows;
-    return rows.filter(
-      (r) =>
-        r.name.toLowerCase().includes(kw) ||
-        r.staffId.toLowerCase().includes(kw) ||
-        r.roleLabel.toLowerCase().includes(kw) ||
-        r.workGroupName.toLowerCase().includes(kw),
-    );
-  }, [users, orgGroups, units, selectedGroup, rosterSearch]);
-
-  // 本組組織角色列（不經下方搜尋框篩選）：幹部＝品管組層級列，工作小組＝各小組列。
+  // 本組組織角色列：幹部＝品管組層級列，工作小組＝各小組列。
   const orgRows = useMemo(
     () =>
       selectedGroup
@@ -745,7 +740,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     }
   }
 
-  /** 逐筆改角色（角色欄下拉）：改為召集人時沿用 Q1 A 取代確認。 */
+  /** 逐筆改角色（操作欄「編輯」後在角色欄下拉）：改為召集人時沿用 Q1 A 取代確認。 */
   async function handleChangeOrgRole(
     groupId: string,
     staffId: string,
@@ -855,6 +850,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
         ...auditFields(user.staffId, true),
       });
       setNewWorkGroupName("");
+      setShowAddWorkGroup(false);
       await loadMaster();
       onAction(`已新增工作小組「${name}」（所屬品管組：${selectedGroup.name}）`);
     } catch (cause) {
@@ -927,30 +923,6 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     setUnitForm((prev) => ({ ...prev, groupId: selectedGroup.id }));
   }
 
-  async function handleSaveReportChain(group: GroupRow) {
-    if (!user) return;
-    const chain = chainDraft[group.id] ?? normalizeReportChain(group.reportChain);
-    const check = validateReportChain(chain);
-    if (!check.ok) {
-      setError(check.reason);
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await updateDoc(doc(getFirebaseDb(), "groups", group.id), {
-        reportChain: chain,
-        ...auditFields(user.staffId, false),
-      });
-      await loadMaster();
-      onAction(`「${group.name}」呈報鏈已儲存：${chain.join(" → ")}`);
-    } catch (cause) {
-      setError(`儲存呈報鏈失敗：${toErrorMessage(cause)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (masterLoading) {
     return (
       <section className="panel">
@@ -972,31 +944,25 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     return <EmptyState title="尚無品管組" description="請先在「品管組」頁籤新增品管組，再設定組織架構。" />;
   }
 
-  const chainForSelected =
-    chainDraft[selectedGroup?.id ?? ""] ??
-    normalizeReportChain(selectedGroup?.reportChain);
-
   return (
     <div className="org-layout">
       {/* 左側品管組清單（點選切換，附每組小組數／成員數）＋新增品管組按鈕。 */}
       <aside className="org-side panel" aria-label="品管組清單">
         <SectionTitle
-          title="品管組"
-          note="點左邊組別，右邊整組攤開。"
+          title="品管組清單"
+          action={
+            isAdmin ? (
+              <button
+                type="button"
+                className="button button-primary button-sm"
+                onClick={openGroupCreate}
+              >
+                <Plus size={15} />
+                新增品管組
+              </button>
+            ) : undefined
+          }
         />
-        {isAdmin && (
-          <button
-            type="button"
-            className="button button-primary button-sm org-side-add"
-            onClick={() => {
-              setTab("groups");
-              openGroupCreate();
-            }}
-          >
-            <Plus size={15} />
-            新增品管組
-          </button>
-        )}
         <ul className="org-side-list">
           {groups.map((g) => {
             const counts = groupCounts.get(g.id) ?? { members: 0, workGroups: 0 };
@@ -1017,11 +983,29 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
             );
           })}
         </ul>
+        <p className="org-count">共 {groups.length} 個品管組</p>
       </aside>
 
       <div className="org-detail">
-      <section className="panel">
-        <SectionTitle title="組織架構" />
+        <div className="org-detail-head">
+          <h2>
+            組織架構{" "}
+            {selectedGroup && (
+              <span className="gname-chip">{selectedGroup.name}</span>
+            )}
+          </h2>
+          {selectedGroup && canEditSelected && (
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={busy}
+              onClick={() => openGroupEdit(selectedGroup.id)}
+            >
+              <Pencil size={14} />
+              編輯品管組
+            </button>
+          )}
+        </div>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1037,241 +1021,215 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
             目前為唯讀：只有系統管理員、或此組召集人可修改此組組織架構。
           </p>
         )}
-      </section>
 
-      {selectedGroup && (
-        <section className="panel org-block-officers">
-          <SectionTitle
-            title={`一、幹部 — ${selectedGroup.name}`}
-            note="新增時指定角色；召集人只設一位，選第二位時會提示取代現任者。"
-          />
-          <OrgRoleTable
-            rows={officerRows}
-            roleOptions={OFFICER_ROLE_OPTIONS}
-            users={users}
-            editable={canEditSelected}
-            busy={busy}
-            onAdd={(staffId, role) => void handleAddRole(selectedGroup.id, role, staffId)}
-            onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(selectedGroup.id, staffId, oldRole, newRole)}
-            onRemoveOne={(staffId, role) => void handleRemoveRole(selectedGroup.id, role, staffId)}
-            onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(selectedGroup.id, items)}
-          />
-        </section>
-      )}
-
-      {selectedGroup && (
-        <section className="panel org-block-workgroups">
-          <SectionTitle
-            title={`二、工作小組 — ${selectedGroup.name}`}
-            note="一個工作小組一個方塊；在方塊內新增組長、組員。"
-          />
-          {selectedWorkGroups.length === 0 ? (
-            <p className="org-role-empty">尚無工作小組，請新增。</p>
-          ) : (
-            selectedWorkGroups.map((wg) => (
-              <div key={wg.id} className="org-workgroup">
-                <div className="org-workgroup-head">
-                  <input
-                    className="text-input"
-                    value={renameDraft[wg.id] ?? wg.name}
-                    disabled={!canEditSelected || busy}
-                    onChange={(event) =>
-                      setRenameDraft((cur) => ({ ...cur, [wg.id]: event.target.value }))
-                    }
-                    aria-label="工作小組名稱"
-                  />
+        {selectedGroup && (
+          <section className="panel org-block-officers">
+            <OrgRoleTable
+              rows={officerRows}
+              roleOptions={OFFICER_ROLE_OPTIONS}
+              users={users}
+              editable={canEditSelected}
+              busy={busy}
+              addLabel="＋新增人員（指定角色）"
+              toolbar={(api) => (
+                <div className="orgblock-head">
+                  <h3>一、幹部</h3>
                   {canEditSelected && (
-                    <>
+                    <div className="orgblock-tools">
                       <button
                         type="button"
                         className="button button-outline button-sm"
-                        disabled={busy || (renameDraft[wg.id] ?? wg.name).trim() === wg.name}
-                        onClick={() => void handleRenameWorkGroup(wg)}
+                        disabled={busy}
+                        onClick={api.onToggleAdd}
                       >
-                        更名
+                        ＋新增人員（指定角色）
                       </button>
                       <button
                         type="button"
-                        className="button button-ghost button-sm"
-                        disabled={busy}
-                        onClick={() => void handleDeleteWorkGroup(wg)}
+                        className="button button-outline button-sm"
+                        disabled={api.selectedCount === 0 || busy}
+                        onClick={api.onDeleteSelected}
                       >
-                        刪除
+                        刪除選取
                       </button>
-                    </>
+                    </div>
                   )}
                 </div>
-                <p className="org-role-hint">
-                  呈報鏈：{resolveReportChain(selectedGroup, wg).join(" → ")}
-                </p>
-                <OrgRoleTable
-                  rows={orgRows.filter((r) => r.workGroupId === wg.id)}
-                  roleOptions={WORKGROUP_ROLE_OPTIONS}
-                  users={users}
-                  editable={canEditSelected}
-                  busy={busy}
-                  onAdd={(staffId, role) => void handleAddRole(wg.id, role, staffId)}
-                  onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(wg.id, staffId, oldRole, newRole)}
-                  onRemoveOne={(staffId, role) => void handleRemoveRole(wg.id, role, staffId)}
-                  onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(wg.id, items)}
-                />
-              </div>
-            ))
-          )}
-          {canEditSelected && (
-            <div className="org-role-row">
-              <div className="org-role-head">
-                <b>新增工作小組</b>
-              </div>
-              <span className="org-picker">
-                <input
-                  className="text-input"
-                  value={newWorkGroupName}
-                  disabled={busy}
-                  placeholder="例如 審查第一小組"
-                  onChange={(event) => setNewWorkGroupName(event.target.value)}
-                  aria-label="新工作小組名稱"
-                />
-                <button
-                  type="button"
-                  className="button button-primary button-sm"
-                  disabled={busy || !newWorkGroupName.trim()}
-                  onClick={() => void handleCreateWorkGroup()}
-                >
-                  新增
-                </button>
-              </span>
-            </div>
-          )}
-        </section>
-      )}
-
-      {selectedGroup && (
-        <section className="panel org-block-units">
-          <SectionTitle
-            title={`三、所屬單位 — ${selectedGroup.name}`}
-            note="單位來源為單位主檔：搜尋勾選加入，或匯入後再選取；不列人數。"
-          />
-          <OrgUnitMatrix
-            groupId={selectedGroup.id}
-            units={units}
-            editable={canEditSelected}
-            busy={busy}
-            onAddUnits={(gid, codes) => void handleGroupUnitsAdd(gid, codes)}
-            onRemoveUnits={(gid, codes) => void handleGroupUnitsRemove(gid, codes)}
-            onCreateUnit={handleCreateUnitForGroup}
-            onEditUnit={(code) => openUnitEdit(code)}
-            onOpenUnitMembers={(code) =>
-              onOpenMemberPage?.({ kind: "unit", id: code })
-            }
-            validateUnitRows={validateUnitRows}
-            importUnitRows={importUnitRows}
-            loadMaster={loadMaster}
-            onAction={onAction}
-          />
-        </section>
-      )}
-
-      {selectedGroup && (
-        <section className="panel">
-          <SectionTitle
-            title={`呈報鏈設定 — ${selectedGroup.name}`}
-            note="預設組員 → 組長 → 品管組召集人 → 副主任（Q13 B）；每組可設定（開關各層，順序固定為預設順序）。通知與逾期提醒本次不做，設定與找人邏輯已完整。"
-          />
-          <div className="org-chain">
-            {REPORT_CHAIN_LEVELS.map((level) => {
-              const checked = chainForSelected.includes(level);
-              return (
-                <label key={level} className="org-chain-item">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={!canEditSelected || busy}
-                    onChange={(event) => {
-                      const next = event.target.checked
-                        ? [...REPORT_CHAIN_LEVELS].filter(
-                            (l) => chainForSelected.includes(l) || l === level,
-                          )
-                        : chainForSelected.filter((l) => l !== level);
-                      setChainDraft((cur) => ({ ...cur, [selectedGroup.id]: next }));
-                    }}
-                  />
-                  {level}
-                </label>
-              );
-            })}
-          </div>
-          {canEditSelected && (
-            <button
-              type="button"
-              className="button button-primary button-sm"
-              disabled={busy}
-              onClick={() => void handleSaveReportChain(selectedGroup)}
-            >
-              儲存呈報鏈
-            </button>
-          )}
-          <p className="org-role-hint">
-            目前生效：{resolveReportChain(selectedGroup).join(" → ")}
-          </p>
-        </section>
-      )}
-
-      <section className="panel data-panel list-panel">
-        <SectionTitle
-          title={`成員與角色表${selectedGroup ? ` — ${selectedGroup.name}` : ""}`}
-          note="一人兼多組時一人多列（Q11 B）。「組長」有三種：角色「品管組組長」（工作小組組長）、職稱「組長」、七關關卡名「組長」，此表只列角色。點姓名可跳到人員頁。"
-        />
-        <div className="form-field">
-          <label className="field-label">搜尋成員</label>
-          <input
-            className="text-input"
-            value={rosterSearch}
-            onChange={(event) => setRosterSearch(event.target.value)}
-            placeholder="輸入姓名、職編、角色或工作小組搜尋"
-            aria-label="搜尋成員"
-          />
-        </div>
-        {rosterRows.length === 0 ? (
-          <p className="org-role-empty">尚無組織架構角色資料。</p>
-        ) : (
-          <div className="table-scroll">
-            <table className="permission-table">
-              <thead>
-                <tr>
-                  <th>姓名</th>
-                  <th>職編</th>
-                  <th>單位</th>
-                  <th>角色</th>
-                  <th>工作小組</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rosterRows.map((row) => (
-                  <tr key={`${row.staffId}-${row.groupId}-${row.workGroupId}-${row.role}`}>
-                    <td>
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() => {
-                          setTab("users");
-                          setUserView({ kind: "edit", staffId: row.staffId });
-                        }}
-                      >
-                        {maskName(row.name)}
-                      </button>
-                    </td>
-                    <td>{row.staffId}</td>
-                    <td>{row.unitName || "—"}</td>
-                    <td>{row.roleLabel}</td>
-                    <td>{row.workGroupName || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              )}
+              onAdd={(staffId, role) => void handleAddRole(selectedGroup.id, role, staffId)}
+              onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(selectedGroup.id, staffId, oldRole, newRole)}
+              onRemoveOne={(staffId, role) => void handleRemoveRole(selectedGroup.id, role, staffId)}
+              onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(selectedGroup.id, items)}
+            />
+          </section>
         )}
-      </section>
+
+        {selectedGroup && (
+          <section className="panel org-block-workgroups">
+            <div className="orgblock-head">
+              <h3>二、工作小組</h3>
+              {canEditSelected && (
+                <div className="orgblock-tools">
+                  <button
+                    type="button"
+                    className="button button-outline button-sm"
+                    disabled={busy}
+                    onClick={() => setShowAddWorkGroup((v) => !v)}
+                  >
+                    ＋新增工作小組
+                  </button>
+                </div>
+              )}
+            </div>
+            {canEditSelected && showAddWorkGroup && (
+              <div className="org-add-row">
+                <span className="org-picker">
+                  <input
+                    className="text-input"
+                    value={newWorkGroupName}
+                    disabled={busy}
+                    placeholder="例如 審查第一小組"
+                    onChange={(event) => setNewWorkGroupName(event.target.value)}
+                    aria-label="新工作小組名稱"
+                  />
+                  <button
+                    type="button"
+                    className="button button-primary button-sm"
+                    disabled={busy || !newWorkGroupName.trim()}
+                    onClick={() => void handleCreateWorkGroup()}
+                  >
+                    新增
+                  </button>
+                </span>
+              </div>
+            )}
+            {selectedWorkGroups.length === 0 ? (
+              <p className="org-role-empty">尚無工作小組，點右上「新增工作小組」建立。</p>
+            ) : (
+              selectedWorkGroups.map((wg) => (
+                <div key={wg.id} className="org-workgroup">
+                  <OrgRoleTable
+                    rows={orgRows.filter((r) => r.workGroupId === wg.id)}
+                    roleOptions={WORKGROUP_ROLE_OPTIONS}
+                    users={users}
+                    editable={canEditSelected}
+                    busy={busy}
+                    addLabel="＋新增人員（組長／組員）"
+                    toolbar={(api) =>
+                      editingWorkGroupId === wg.id ? (
+                        <div className="org-workgroup-head">
+                          <input
+                            className="text-input"
+                            value={renameDraft[wg.id] ?? wg.name}
+                            disabled={busy}
+                            onChange={(event) =>
+                              setRenameDraft((cur) => ({ ...cur, [wg.id]: event.target.value }))
+                            }
+                            aria-label="工作小組名稱"
+                          />
+                          <div className="orgblock-tools">
+                            <button
+                              type="button"
+                              className="button button-primary button-sm"
+                              disabled={busy || (renameDraft[wg.id] ?? wg.name).trim() === wg.name}
+                              onClick={() => {
+                                void handleRenameWorkGroup(wg);
+                                setEditingWorkGroupId(null);
+                              }}
+                            >
+                              儲存
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-outline button-sm"
+                              disabled={busy}
+                              onClick={() => {
+                                setRenameDraft((cur) => {
+                                  const next = { ...cur };
+                                  delete next[wg.id];
+                                  return next;
+                                });
+                                setEditingWorkGroupId(null);
+                              }}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="org-workgroup-head">
+                          <h4>{wg.name}</h4>
+                          {canEditSelected && (
+                            <div className="orgblock-tools">
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                disabled={busy}
+                                onClick={() => setEditingWorkGroupId(wg.id)}
+                              >
+                                編輯小組
+                              </button>
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                disabled={busy}
+                                onClick={api.onToggleAdd}
+                              >
+                                ＋新增人員（組長／組員）
+                              </button>
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                disabled={api.selectedCount === 0 || busy}
+                                onClick={api.onDeleteSelected}
+                              >
+                                刪除選取
+                              </button>
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                disabled={busy}
+                                onClick={() => void handleDeleteWorkGroup(wg)}
+                              >
+                                刪除小組
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    }
+                    onAdd={(staffId, role) => void handleAddRole(wg.id, role, staffId)}
+                    onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(wg.id, staffId, oldRole, newRole)}
+                    onRemoveOne={(staffId, role) => void handleRemoveRole(wg.id, role, staffId)}
+                    onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(wg.id, items)}
+                  />
+                </div>
+              ))
+            )}
+          </section>
+        )}
+
+        {selectedGroup && (
+          <section className="panel org-block-units">
+            <OrgUnitMatrix
+              groupId={selectedGroup.id}
+              units={units}
+              editable={canEditSelected}
+              busy={busy}
+              onRemoveUnits={(gid, codes) => void handleGroupUnitsRemove(gid, codes)}
+              onToggleUnit={(gid, code, member) => void handleGroupUnitToggle(gid, code, member)}
+              onCreateUnit={handleCreateUnitForGroup}
+              onEditUnit={(code) => openUnitEdit(code)}
+              onOpenUnitMembers={(code) =>
+                onOpenMemberPage?.({ kind: "unit", id: code })
+              }
+              validateUnitRows={validateUnitRows}
+              importUnitRows={importUnitRows}
+              loadMaster={loadMaster}
+              onAction={onAction}
+            />
+          </section>
+        )}
       </div>
     </div>
   );

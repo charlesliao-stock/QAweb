@@ -80,10 +80,17 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     if (!user) return;
     try {
       const db = getFirebaseDb();
-      const unitSnap = await getDocs(
-        query(collection(db, "units"), where("groupId", "==", row.id), limit(1)),
-      );
-      if (!unitSnap.empty) {
+      // 示意圖：同一單位可加入多個品管組（groupIds 陣列）；舊資料只有
+      // groupId，兩種寫法都要查到才放行刪除。
+      const [byPrimary, byArray] = await Promise.all([
+        getDocs(
+          query(collection(db, "units"), where("groupId", "==", row.id), limit(1)),
+        ),
+        getDocs(
+          query(collection(db, "units"), where("groupIds", "array-contains", row.id), limit(1)),
+        ),
+      ]);
+      if (!byPrimary.empty || !byArray.empty) {
         onAction(`品管組「${row.name}」尚有單位歸屬，無法刪除（請先將單位移出）`);
         return;
       }
@@ -163,9 +170,20 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     setUnitSaving(true);
     try {
       const db = getFirebaseDb();
+      // 示意圖：同一單位可加入多個品管組。表單的「所屬品管組」為主要所屬：
+      // 存檔時將其排到 groupIds 首位、其餘既有所屬保留；未選則沿用既有所屬。
+      const prevGroupIds =
+        view.kind === "edit"
+          ? (units.find((u) => u.code === view.code)?.groupIds ?? [])
+          : [];
+      const formGroupId = unitForm.groupId.trim();
+      const nextGroupIds = formGroupId
+        ? [formGroupId, ...prevGroupIds.filter((g) => g !== formGroupId)]
+        : prevGroupIds;
       const payload = {
         name: unitForm.name.trim(),
-        groupId: unitForm.groupId,
+        groupId: nextGroupIds[0] ?? "",
+        groupIds: nextGroupIds,
         mergedFromUnitCodes,
         ...auditFields(user.staffId, false),
       };

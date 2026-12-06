@@ -17,8 +17,9 @@
  *   （targetKind=指標），廢止核准後狀態改停用，歷史區間資料保留查詢。
  * 7. 匯入範本加子類／制定／修訂／審閱四欄（舊欄名作別名）；錯值清空＋警告，不擋列。
  * 8. 組織架構左選組右詳情（靜態斷言）：左側清單＋新增品管組、幹部角色表、
- *    工作小組方塊、所屬單位矩陣、成員與角色表（可搜尋、點人跳人員頁）；
- *    五頁籤保留（2026-12-06：單位併入組織架構），幹部／呈報鏈功能不動。
+ *    工作小組方塊、所屬單位矩陣；成員與角色表移至人員頁籤（可搜尋、點人編輯）；
+ *    兩個子頁籤（品管組／人員，示意圖 2026-12-06），呈報鏈設定區塊移除（資料與
+ *    lib 邏輯保留，設定入口待定案）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -417,7 +418,10 @@ check("指標管理頁：12 欄順序、統計卡、六篩選草稿化、搜尋�
   assert(page.includes("countIndicatorStats"), "統計卡計數應走 countIndicatorStats");
   assert(page.includes("groupDraft") && page.includes("statusDraft") && page.includes("subCategoryDraft"), "品管組／狀態／子類篩選應草稿化");
   assert(page.includes("setSubCategoryFilter"), "子類篩選應有 applied");
-  assert(page.includes('"搜尋"'), "應有「搜尋」按鈕（按搜尋才套用）");
+  // v1.89.29：篩選列右上角「搜尋」按鈕已去除（與文件管理 v1.89.28 同版式）；
+  // 唯一搜尋按鈕是關鍵字旁 FilterSearchField 的長方形按鈕（onSearch=runSearch）。
+  assert(!page.includes('{loading ? "載入中…" : "搜尋"}'), "篩選列右上角不應再有「搜尋」按鈕");
+  assert(page.includes("onSearch={runSearch}"), "關鍵字旁「搜尋」按鈕應保留（FilterSearchField onSearch=runSearch）");
   assert(page.includes("清除篩選") && page.includes("setAppliedOverdueOnly(false)"), "清除篩選應一併清逾期旗標");
   assert(page.includes('label="品管組"') && page.includes('label="子類"'), "篩選列應有品管組與子類下拉");
   assert(page.includes("INDICATOR_REVIEW_STATUS_OPTIONS"), "狀態下拉應為 INDICATOR_REVIEW_STATUS_OPTIONS");
@@ -492,15 +496,16 @@ check("待我審核：指標案核准生效套用（審閱／修訂／廢止）�
 
 /* ---------------- 12. 組織架構左選組右詳情（靜態） ---------------- */
 
-check("組織架構：左選組右詳情版式、新增品管組、所屬單位、成員與角色表", () => {
+check("組織架構：左選組右詳情版式、新增品管組、所屬單位", () => {
   const tab = readFileSync(resolve(ROOT, "src/features/groups/tabs/OrgStructureTab.tsx"), "utf8");
   assert(tab.includes('className="org-layout"'), "組織架構頁籤應為左選組右詳情版式（org-layout）");
   assert(tab.includes('className="org-side panel"'), "左側應為品管組清單（org-side）");
   assert(tab.includes("org-side-item"), "左側清單每組應可點選切換");
-  // 2026-12-06：左側說明改為「工作小組N個，成員N人」
+  // 2026-12-06：左側說明改為「工作小組N個，成員N人」，下方註「共 N 個品管組」
   assert(tab.includes("工作小組{counts.workGroups}個，成員{counts.members}人"), "左側清單應顯示「工作小組N個，成員N人」");
+  assert(tab.includes("共 {groups.length} 個品管組"), "左側下方應註「共 N 個品管組」");
   assert(tab.includes("新增品管組"), "左側應有「新增品管組」按鈕");
-  assert(tab.includes('setTab("groups")'), "新增品管組應切到品管組頁籤開建立表單");
+  assert(tab.includes("openGroupCreate"), "新增品管組應開建立表單");
   assert(tab.includes('className="org-detail"'), "右側應為詳情區（org-detail）");
   // 2026-12-06：幹部三卡改為角色表（OrgRoleTable），工作小組一個小組一個方塊
   assert(tab.includes('className="panel org-block-officers"'), "幹部應為淡藍方塊");
@@ -508,9 +513,11 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位�
   assert(tab.includes('className="org-workgroup"'), "工作小組應為一個小組一個方塊");
   assert(tab.includes("所屬單位"), "右側應有所屬單位");
   assert(tab.includes("org-unit-matrix"), "所屬單位應為矩陣呈現");
-  assert(tab.includes("成員與角色表"), "右側底部應為成員與角色表");
-  assert(tab.includes("rosterSearch"), "成員與角色表應可搜尋");
-  assert(tab.includes('setUserView({ kind: "edit", staffId: row.staffId })'), "點人應跳人員頁（編輯該人）");
+  // 示意圖：成員與角色表移至人員頁籤，呈報鏈設定區塊移除
+  assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁籤");
+  assert(!tab.includes("呈報鏈設定"), "呈報鏈設定區塊應已移除");
+  assert(tab.includes("gname-chip"), "右側表頭應有組名徽章");
+  assert(tab.includes("編輯品管組"), "右側表頭應有「編輯品管組」按鈕");
   // 2026-12-06：組織架構說明文字與派案連動說明已刪除
   assert(!tab.includes("派案連動"), "派案連動說明應已刪除");
   assert(!tab.includes("底層沿用人員 memberships"), "組織架構說明文字應已刪除");
@@ -518,15 +525,22 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位�
   const css = readFileSync(resolve(ROOT, "src/styles/shared-components.css"), "utf8");
   assert(css.includes(".org-layout") && css.includes(".org-side-item.is-selected"), "CSS 應有 org-layout 與左選組選中態");
   assert(css.includes(".org-block-officers") && css.includes(".org-block-workgroups") && css.includes(".org-block-units"), "CSS 應有三方塊淡色樣式");
+  // 人員頁籤：全員清單與角色總覽（一人多列），可搜尋、點人編輯
+  const people = readFileSync(resolve(ROOT, "src/features/groups/tabs/PeopleTab.tsx"), "utf8");
+  assert(people.includes("成員與角色表") || people.includes("全員清單與角色總覽"), "人員頁籤應為全員清單與角色總覽");
+  assert(people.includes("openUserEdit"), "人員頁籤點人應可編輯該人");
 });
 
-check("五頁籤保留：品管組／人員／角色／職稱／組織架構（2026-12-06：單位併入組織架構）", () => {
+check("兩個子頁籤：品管組／人員（示意圖 2026-12-06；角色／職稱頁籤移除）", () => {
   const page = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
-  for (const label of ["品管組", "人員", "角色", "職稱", "組織架構"]) {
-    assert(page.includes(label), `五頁籤應保留「${label}」`);
-  }
+  assert(page.includes('tab === "groups"'), "應保留「品管組」頁籤");
+  assert(page.includes('tab === "users"'), "應保留「人員」頁籤");
+  assert(!page.includes('tab === "roles"'), "角色頁籤應已移除");
+  assert(!page.includes('tab === "titles"'), "職稱頁籤應已移除");
+  assert(!page.includes('tab === "org"'), "組織架構不應再是獨立頁籤");
   assert(!page.includes('tab === "units"'), "單位頁籤應已移除");
-  assert(page.includes("{tab === \"org\" && <OrgStructureTab ctx={ctx} />}"), "組織架構頁籤應仍掛 OrgStructureTab");
+  assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁籤應掛組織架構");
+  assert(page.includes("<PeopleTab ctx={ctx} />"), "人員頁籤應掛全員清單與角色總覽");
 });
 
 /* ---------------- 13. 規則層與雙寫層 ---------------- */

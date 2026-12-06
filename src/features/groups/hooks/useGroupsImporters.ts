@@ -151,18 +151,30 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
         if (r.action === "update") updated += 1;
         else created += 1;
         const ref = doc(getFirebaseDb(), "units", v.code);
+        // 示意圖：同一單位可加入多個品管組。匯入的「所屬品管組」為主要所屬：
+        // 更新時將其排到 groupIds 首位、其餘既有所屬保留；新增時 groupIds 只有它。
+        const prevGroupIds =
+          units.find((u) => u.code === v.code)?.groupIds ?? [];
+        const nextGroupIds = (gid: string | null) =>
+          gid ? [gid, ...prevGroupIds.filter((g) => g !== gid)] : prevGroupIds;
         if (r.action === "update") {
           const patch: Record<string, any> = {
             ...auditFields(me, false),
           };
           if (v.name !== null) patch.name = v.name;
-          if (v.groupId !== null) patch.groupId = v.groupId;
+          if (v.groupId !== null) {
+            const ids = nextGroupIds(v.groupId);
+            patch.groupId = ids[0] ?? "";
+            patch.groupIds = ids;
+          }
           return (b: WriteBatch) => b.update(ref, patch);
         }
+        const createIds = v.groupId ? [v.groupId] : [];
         return (b: WriteBatch) =>
           b.set(ref, {
             name: v.name ?? "",
-            groupId: v.groupId ?? "",
+            groupId: createIds[0] ?? "",
+            groupIds: createIds,
             ...auditFields(me, true),
           });
       });

@@ -18,6 +18,8 @@ export function BatchImporter({
   postImportNote,
   onDone,
   onAction,
+  uploadLabel,
+  small,
 }: {
   sampleBaseName: string;
   sampleRows: string[][];
@@ -29,6 +31,10 @@ export function BatchImporter({
   postImportNote?: string;
   onDone: () => void | Promise<void>;
   onAction: (message: string) => void;
+  /** 上傳按鈕文字（預設「批次上傳」；示意圖「三、所屬單位」右上為「匯入單位」）。 */
+  uploadLabel?: string;
+  /** 按鈕改小尺寸（示意圖工具列與其他小按鈕並排時用）。 */
+  small?: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
@@ -112,7 +118,7 @@ export function BatchImporter({
   return (
     <>
       <button
-        className="button button-outline"
+        className={`button button-outline${small ? " button-sm" : ""}`}
         onClick={() => {
           // v1.28 階段 5：downloadTemplate 為 async；xlsx 元件載入失敗時退回 CSV，提示使用者
           void downloadTemplate(sampleRows, "範本", sampleBaseName).then(
@@ -127,12 +133,12 @@ export function BatchImporter({
         下載範例檔
       </button>
       <button
-        className="button button-outline"
+        className={`button button-outline${small ? " button-sm" : ""}`}
         onClick={handlePick}
         disabled={readingFile || importing}
       >
         <Upload size={14} />
-        批次上傳
+        {uploadLabel ?? "批次上傳"}
       </button>
       {sampleNote && <p className="settings-note batch-sample-note">{sampleNote}</p>}
       <input

@@ -342,7 +342,22 @@
   background: var(--row-hover, #fcfdfd);
 }
 .doc-list-notes-text {
-  margin-bottom: 4px;
+  margin-bottom: 0;
+}
+/* 備註格：最後一筆文字＋旁邊鉛筆按鈕同一列（文字過長省略）。 */
+.doc-list-notes-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.doc-list-notes-cell .doc-list-notes-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.doc-list-notes-cell .icon-button {
+  flex: none;
+  width: 30px;
+  height: 30px;
 }
 
 /* 文件管理清單「修審排程」顏色（2026-12-06；class 由 reviewScheduleClass 回傳，
@@ -893,6 +908,12 @@ th[aria-sort="descending"] .th-sort .lucide {
   color: var(--muted);
   cursor: not-allowed;
 }
+.row-action-menu-item.danger {
+  color: #c81e1e;
+}
+.row-action-menu-item.danger:hover:not(:disabled) {
+  background: #fdf0f0;
+}
 .row-action-menu-group-wrap {
   display: block;
 }
@@ -1068,39 +1089,113 @@ th[aria-sort="descending"] .th-sort .lucide {
   }
 }
 
-/* 組織架構三方塊淡色區分（2026-12-06）：一、幹部淡藍／二、工作小組淡綠／三、所屬單位淡黃。 */
+/* 組織架構三方塊淡色區分（示意圖「品管組與人員」頁）：一、幹部淡藍／二、工作小組淡綠／三、所屬單位淡黃。 */
 .org-block-officers {
-  background: #eef4ff;
-  border-color: #c3d6f2;
+  background: #eef4fb;
+  border-color: #c3d9ef;
 }
 .org-block-workgroups {
-  background: #edf7ef;
-  border-color: #bfe0c6;
+  background: #eaf5ee;
+  border-color: #bfe0cc;
 }
 .org-block-units {
-  background: #fff8e1;
-  border-color: #ecd9a0;
+  background: #fdf6e1;
+  border-color: #ecd9a4;
 }
-/* 工作小組方塊：名稱列橫排、方塊之間分隔線。 */
+/* 工作小組方塊：一個小組一個白色子方塊。 */
 .org-workgroup {
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-  margin-top: 14px;
+  background: #fff;
+  border: 1px solid #bfe0cc;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
 }
-.org-workgroup:first-of-type {
-  border-top: none;
-  padding-top: 0;
-  margin-top: 0;
+.org-workgroup:last-child {
+  margin-bottom: 0;
 }
 .org-workgroup-head {
   display: flex;
   gap: 8px;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
 }
 .org-workgroup-head .text-input {
   flex: 1 1 auto;
   min-width: 0;
   margin-bottom: 0;
+}
+/* 組織架構表頭：標題＋組名徽章＋編輯按鈕同一列（示意圖）。 */
+.org-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.org-detail-head h2 {
+  margin: 0;
+  font-size: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gname-chip {
+  font-size: 12.5px;
+  font-weight: 700;
+  background: #e6f2ef;
+  color: #1f6b5c;
+  border-radius: 999px;
+  padding: 3px 12px;
+}
+/* 方塊表頭：標題＋右上工具列同一列（示意圖）。 */
+.orgblock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.orgblock-head h3 {
+  margin: 0;
+}
+.orgblock-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.orgblock-tools .button {
+  white-space: nowrap;
+}
+/* 左側品管組清單總數註。 */
+.org-count {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: var(--font-small);
+}
+/* 所屬單位搜尋輸入框（示意圖右上為輸入框，非按鈕）。 */
+.org-unit-search .text-input {
+  width: 200px;
+  margin-bottom: 0;
+}
+/* 所屬單位頁尾：單位來源說明＋已選取數。 */
+.unitfoot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: var(--font-small);
+}
+/* 單位矩陣：已加入的卡片以綠框標示。 */
+.org-unit-cell.on {
+  border-color: #2e7d6f;
+  background: #f2f9fa;
 }
 /* 角色表：角色下拉與新增列。 */
 .org-role-select {

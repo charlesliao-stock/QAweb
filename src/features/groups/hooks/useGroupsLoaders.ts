@@ -14,7 +14,7 @@ import type { useGroupsDerived } from "./useGroupsDerived";
 
 export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived>) {
   const { onAction, onTabChange } = props;
-  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setWorkGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab, users } = prev;
+  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setWorkGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab } = prev;
 
   const usersLoadedRef = useRef(false);
 
@@ -117,12 +117,27 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
       const unitList: UnitRow[] = usnap.docs
         .map((d) => {
           const data = d.data();
+          // 示意圖：同一單位可加入多個品管組。groupIds 為主（舊資料只有
+          // groupId 時由其衍生）；groupId 為主要所屬（groupIds[0]），其餘
+          // 跨組歸屬（派案／分析等）仍以此主要所屬回推，不動既有邏輯。
+          const groupIds: string[] = Array.isArray(data.groupIds)
+            ? data.groupIds.map(String).filter(Boolean)
+            : [];
           const groupId =
-            typeof data.groupId === "string" ? data.groupId : "";
+            typeof data.groupId === "string" && data.groupId
+              ? data.groupId
+              : (groupIds[0] ?? "");
+          const allGroupIds =
+            groupIds.length > 0
+              ? groupIds
+              : groupId
+                ? [groupId]
+                : [];
           return {
             code: d.id,
             name: typeof data.name === "string" ? data.name : "",
             groupId,
+            groupIds: allGroupIds,
             mergedFromUnitCodes: Array.isArray(data.mergedFromUnitCodes)
               ? data.mergedFromUnitCodes.map(String).filter(Boolean)
               : [],
@@ -134,8 +149,8 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
 
       const unitCountByGroup = new Map<string, number>();
       unitList.forEach((u) => {
-        if (u.groupId) {
-          unitCountByGroup.set(u.groupId, (unitCountByGroup.get(u.groupId) ?? 0) + 1);
+        for (const gid of u.groupIds) {
+          unitCountByGroup.set(gid, (unitCountByGroup.get(gid) ?? 0) + 1);
         }
       });
 
@@ -447,12 +462,6 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
       loadUsers();
     }
   }, [tab, isAdmin, loadUsers]);
-
-  useEffect(() => {
-    if (tab === "roles" && isAdmin && users.length === 0) {
-      loadUsers();
-    }
-  }, [tab, isAdmin, users.length, loadUsers]);
 
   // v1.86.0：頁籤切換時回報 App，獨立頁返回時回到原本頁籤（掛載時亦回報 initialTab）
   useEffect(() => {

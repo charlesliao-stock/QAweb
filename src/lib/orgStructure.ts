@@ -7,7 +7,7 @@
  * 工作小組本身是 groups 文件，以 parentGroupId 指向品管組（Q5 A），不跨組（Q2 A）。
  *
  * 本檔全部是純函式（不讀寫 Firestore），供組織架構頁、文件／指標綁定、
- * 七關送審組別限定共用；呈報鏈通知與逾期提醒本次不做（見 TODO 註解）。
+ * 六關送審組別限定共用；呈報鏈通知與逾期提醒本次不做（見 TODO 註解）。
  */
 
 import {
@@ -23,7 +23,7 @@ export const ORG_ROLE_CONVENER = "品管組召集人";
 export const ORG_ROLE_VICE_CONVENER = "品管組副召集人";
 /** 品管組執行幹事（多位） */
 export const ORG_ROLE_OFFICER = "品管組執行幹事";
-/** 品管組組長＝工作小組組長（多位平行，Q3 B）。注意與職稱「組長」、七關關卡名「組長」區分。 */
+/** 品管組組長＝工作小組組長（多位平行，Q3 B）。注意與職稱「組長」、六關關卡名「組長」區分。 */
 export const ORG_ROLE_LEADER = "品管組組長";
 /** 品管組審查員＝工作小組組員（多位）。「組員」不是系統角色，底層沿用此角色名。 */
 export const ORG_ROLE_REVIEWER = "品管組審查員";
@@ -87,8 +87,8 @@ export const REPORT_CHAIN_LEVELS: string[] = [...DEFAULT_REPORT_CHAIN];
 
 /**
  * 呈報層級 → 找人用的角色／職稱名對照：
- * - 「組員」層對應品管組審查員角色（Q9 B：組員＝七關審查員關）；
- * - 「組長」層對應品管組組長角色（Q9 B：小組組長＝七關組長關）；
+ * - 「組員」層對應品管組審查員角色（Q9 B：組員＝六關審查員關）；
+ * - 「組長」層對應品管組組長角色（Q9 B：小組組長＝六關組長關）；
  * - 「副主任」是職稱，以人員 title 含「副主任」認定（非角色名）。
  */
 export const REPORT_CHAIN_ROLE_MAP: Record<string, string> = {
@@ -513,7 +513,7 @@ export function caseRolesOf(
   return roles;
 }
 
-/* ================= 七關送審組別限定（Q9 B） ================= */
+/* ================= 六關送審組別限定（Q9 B） ================= */
 
 export interface ApprovalScope {
   /** 該案負責小組的組員職編（memberships 含品管組審查員且 groupId＝reviewWorkGroupId 者）。 */
@@ -525,7 +525,7 @@ export interface ApprovalScope {
 }
 
 /**
- * 由文件／指標的綁定欄位建七關送審 scope：
+ * 由文件／指標的綁定欄位建六關送審 scope：
  * - 有綁定（reviewGroupId 或 reviewWorkGroupId 有值）時回 scope；
  * - 無綁定（舊檔兩欄皆空）時回 undefined，canDecideStep 維持現況（認角色名），以免舊案卡死。
  */

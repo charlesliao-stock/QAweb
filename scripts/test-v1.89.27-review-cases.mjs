@@ -1,8 +1,9 @@
 /**
- * 審查表案斷言測試（2026-12-06，v1.89.27 第二批：審查表／派工／備註）：
- * 計畫檔 doc_indicator_reorg_impl_plan.md §3（七階維持現有，不改）、§4、§5、§8。
+ * 審查表案斷言測試（2026-12-06，v1.89.27 第二批：審查表／派工／備註；
+ * 2026-12-06 改依示意圖七階：提出申請＋審查員→督導→組長→執行幹事→召集人→副主任）：
+ * 計畫檔 doc_indicator_reorg_impl_plan.md §3（七階依示意圖）、§4、§5、§8。
  *
- * 1. 審查表案建立：待指派、七階沿用現有模板（專家×2→督導→審查員→組長→召集人→副主任）。
+ * 1. 審查表案建立：待指派、七階為提出申請＋六關審核（審查員→督導→組長→執行幹事→召集人→副主任）。
  * 2. 提出三分流：修訂／廢止／審閱送出後文件只改送審中（廢止不直接生效），重複提案擋下。
  * 3. 待指派→指派→審核中：組長指派一位組員（Q10 A），指派前審查員關不開放。
  * 4. 審查員關收緊：有指派只認 assigneeId、無指派無人可審；無綁定舊檔維持現況。
@@ -113,14 +114,14 @@ function makeCase(kind = "修訂") {
 
 /* ---------------- 1. 審查表案建立 ---------------- */
 
-check("審查表案建立：狀態待指派、七階沿用現有模板七關不改順序", () => {
+check("審查表案建立：狀態待指派、七階為提出申請＋六關審核（示意圖順序）", () => {
   const { reviewCase } = makeCase("修訂");
   assert(reviewCase.status === "待指派", `新案狀態應為待指派，實為 ${reviewCase.status}`);
-  assert(reviewCase.approvalSteps.length === 7, `七階應為 7 關，實為 ${reviewCase.approvalSteps.length}`);
+  assert(reviewCase.approvalSteps.length === 6, `七階應為提出申請＋6 關審核，實為 ${reviewCase.approvalSteps.length} 關`);
   assert(
     JSON.stringify(reviewCase.approvalSteps.map((s) => s.role)) ===
-      JSON.stringify(["專家", "專家", "督導", "審查員", "組長", "品管組召集人", "副主任"]),
-    "七階順序應為 專家×2→督導→審查員→組長→召集人→副主任（不改順序、不刪專家關、不加執行幹事關）",
+      JSON.stringify(["審查員", "督導", "組長", "執行幹事", "品管組召集人", "副主任"]),
+    "六關順序應為 審查員→督導→組長→執行幹事→召集人→副主任（示意圖第 2–7 階）",
   );
   assert(reviewCase.approvalSteps.every((s) => s.decision === "待審核"), "新案各關皆應為待審核");
   assert(reviewCase.targetCode === "TEST-001" && reviewCase.targetName === "測試文件", "對象應帶文件編號＋名稱");
@@ -218,21 +219,20 @@ check("審查員關收緊（文件 canDecideStep）：有指派只認 assigneeId
     reviewGroupId: "g-ward",
     reviewWorkGroupId: "g-ward-w1",
     approvalSteps: [
-      { phase: "專業審查", role: "專家", decision: "核准" },
-      { phase: "專業審查", role: "專家", decision: "核准" },
-      { phase: "專業審查", role: "督導", decision: "核准" },
-      { phase: "行政審查", role: "審查員", decision: "待審核" },
+      { phase: "專業審查", role: "審查員", decision: "待審核" },
+      { phase: "專業審查", role: "督導", decision: "待審核" },
       { phase: "行政審查", role: "組長", decision: "待審核" },
+      { phase: "行政審查", role: "執行幹事", decision: "待審核" },
       { phase: "行政審查", role: "品管組召集人", decision: "待審核" },
       { phase: "行政審查", role: "副主任", decision: "待審核" },
     ],
   };
   const scope = scopeOf(doc);
-  const noAssignee = lib.canDecideStep(doc, 3, actorOf("1006"), scope);
+  const noAssignee = lib.canDecideStep(doc, 0, actorOf("1006"), scope);
   assert(noAssignee.ok === false && noAssignee.reason.includes("尚未指派"), `無指派時無人可審（組員亦不可），實為 ${JSON.stringify(noAssignee)}`);
-  const assigned = { ...doc, approvalSteps: doc.approvalSteps.map((s, i) => (i === 3 ? { ...s, assigneeId: "1006", assigneeName: "趙組員" } : s)) };
-  assert(lib.canDecideStep(assigned, 3, actorOf("1006"), scope).ok === true, "有指派時被指派者可審");
-  const other = lib.canDecideStep(assigned, 3, actorOf("1007"), scope);
+  const assigned = { ...doc, approvalSteps: doc.approvalSteps.map((s, i) => (i === 0 ? { ...s, assigneeId: "1006", assigneeName: "趙組員" } : s)) };
+  assert(lib.canDecideStep(assigned, 0, actorOf("1006"), scope).ok === true, "有指派時被指派者可審");
+  const other = lib.canDecideStep(assigned, 0, actorOf("1007"), scope);
   assert(other.ok === false && other.reason.includes("已指派"), "有指派時其他組員不可審");
 });
 
@@ -251,17 +251,16 @@ check("審查員關收緊：無綁定舊檔維持現況（認角色名），以�
     reviewGroupId: "",
     reviewWorkGroupId: "",
     approvalSteps: [
-      { phase: "專業審查", role: "專家", decision: "核准" },
-      { phase: "專業審查", role: "專家", decision: "核准" },
-      { phase: "專業審查", role: "督導", decision: "核准" },
-      { phase: "行政審查", role: "審查員", decision: "待審核" },
+      { phase: "專業審查", role: "審查員", decision: "待審核" },
+      { phase: "專業審查", role: "督導", decision: "待審核" },
       { phase: "行政審查", role: "組長", decision: "待審核" },
+      { phase: "行政審查", role: "執行幹事", decision: "待審核" },
       { phase: "行政審查", role: "品管組召集人", decision: "待審核" },
       { phase: "行政審查", role: "副主任", decision: "待審核" },
     ],
   };
   assert(lib.buildApprovalScope(doc, users) === undefined, "無綁定 scope 須為 undefined");
-  const legacy = lib.canDecideStep(doc, 3, actorOf("1008", { roles: ["審查員"] }), undefined);
+  const legacy = lib.canDecideStep(doc, 0, actorOf("1008", { roles: ["審查員"] }), undefined);
   assert(legacy.ok === true, "舊檔無綁定時認角色名應可審（維持現況）");
 });
 
@@ -284,21 +283,16 @@ function assignedCase(kind = "修訂") {
 function approveAll(reviewCase) {
   const scope = scopeOf(makeDoc());
   let current = reviewCase;
-  // 專家兩關須先具名指派
-  for (const [index, expertId] of [[0, "2001"], [1, "2002"]]) {
-    const assigned = lib.assignCaseStepAssignee(current, index, expertId, `專家${expertId}`, actor);
-    assert(assigned.ok, `專家指派應成功：${assigned.reason}`);
-    current = assigned.reviewCase;
-    const decided = lib.decideCaseStep(current, index, actorOf(expertId), "核准", "", scope);
-    assert(decided.ok, `專家核准應成功：${decided.reason}`);
-    current = decided.reviewCase;
-  }
+  // 第 1 關審查員已由組長指派（assignedCase），被指派者核准
+  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope);
+  assert(first.ok, `審查員核准應成功：${first.reason}`);
+  current = first.reviewCase;
   const steps = [
-    [2, actorOf("1011", { title: "督導" })],
-    [3, actorOf("1006")],
-    [4, actorOf("1004")],
-    [5, actorOf("1001")],
-    [6, actorOf("1012", { title: "副主任" })],
+    [1, actorOf("1011", { title: "督導" })],
+    [2, actorOf("1004")],
+    [3, actorOf("1013", { roles: ["品管組執行幹事"] })],
+    [4, actorOf("1001")],
+    [5, actorOf("1012", { title: "副主任" })],
   ];
   let effect;
   for (const [index, stepActor] of steps) {
@@ -316,7 +310,7 @@ check("七階走完：全部核准→核准生效＋修訂 effect（核准後才
   assert(effect && effect.type === "revision", "修訂案 effect 應為 revision");
   assert(effect.revisionOfVersion === "v1.0", "effect 應帶舊版版號供升版");
   assert(effect.approvedAt !== "", "effect 應帶核准日");
-  assert(current.approvalSteps.every((s) => s.decision === "核准"), "七關皆應為核准");
+  assert(current.approvalSteps.every((s) => s.decision === "核准"), "六關皆應為核准");
 });
 
 check("七階走完：審閱案 effect 為 review（核准後更新審閱日期）", () => {
@@ -334,18 +328,12 @@ check("七階走完：廢止案 effect 為 abolish（核准後才改廢止）", 
 check("退回：原因必填、整鏈重置、文件狀態恢復（修訂退回草稿）", () => {
   const scope = scopeOf(makeDoc());
   let current = assignedCase("修訂");
-  const assigned = lib.assignCaseStepAssignee(current, 0, "2001", "林專家", actor);
-  assert(assigned.ok, "專家指派應成功");
-  current = assigned.reviewCase;
-  const approved = lib.decideCaseStep(current, 0, actorOf("2001"), "核准", "", scope);
-  assert(approved.ok, "專家核准應成功");
+  const approved = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope);
+  assert(approved.ok, "審查員核准應成功");
   current = approved.reviewCase;
-  const assigned2 = lib.assignCaseStepAssignee(current, 1, "2002", "錢專家", actor);
-  assert(assigned2.ok, "第二位專家指派應成功");
-  current = assigned2.reviewCase;
-  const noReason = lib.decideCaseStep(current, 1, actorOf("2002"), "退回", "", scope);
+  const noReason = lib.decideCaseStep(current, 1, actorOf("1011", { title: "督導" }), "退回", "", scope);
   assert(noReason.ok === false && noReason.reason.includes("原因"), "退回未填原因應擋下");
-  const returned = lib.decideCaseStep(current, 1, actorOf("2002"), "退回", "內容不完整", scope);
+  const returned = lib.decideCaseStep(current, 1, actorOf("1011", { title: "督導" }), "退回", "內容不完整", scope);
   assert(returned.ok, `退回應成功：${returned.reason}`);
   assert(returned.reviewCase.status === "退回", "退回後狀態應為退回");
   assert(returned.reviewCase.approvalSteps.every((s) => s.decision === "待審核"), "退回後整鏈應重置為待審核");
@@ -358,14 +346,11 @@ check("退回：原因必填、整鏈重置、文件狀態恢復（修訂退回�
 check("待我審核輪到誰：審核中只列目前待審關卡可決定者", () => {
   const scope = scopeOf(makeDoc());
   const current = assignedCase("修訂");
-  // 目前第 1 關為專家（未指派）：組員／組長皆不輪到，管理員可
-  assert(lib.isCasePendingFor(current, actorOf("1006"), scope) === false, "專家關未指派時組員不輪到");
-  assert(lib.isCasePendingFor(current, actorOf("1004"), scope) === false, "專家關未指派時組長不輪到");
+  // 目前第 1 關為審查員（已指派給 1006）：只有被指派者輪到，組長／其他組員不輪到，管理員可
+  assert(lib.isCasePendingFor(current, actorOf("1006"), scope) === true, "被指派的審查員應輪到");
+  assert(lib.isCasePendingFor(current, actorOf("1007"), scope) === false, "未被指派的組員不輪到");
+  assert(lib.isCasePendingFor(current, actorOf("1004"), scope) === false, "組長在審查員關不輪到");
   assert(lib.isCasePendingFor(current, actorOf("0001", { isAdmin: true }), scope) === true, "管理員可決定任何關卡");
-  // 指派專家後輪到該專家
-  const assigned = lib.assignCaseStepAssignee(current, 0, "2001", "林專家", actor);
-  assert(lib.isCasePendingFor(assigned.reviewCase, actorOf("2001"), scope) === true, "指派後輪到該專家");
-  assert(lib.isCasePendingFor(assigned.reviewCase, actorOf("2002"), scope) === false, "未被指派的專家不輪到");
 });
 
 check("進行中案件查詢：openReviewCaseForTarget 只找待指派／審核中", () => {
@@ -447,10 +432,12 @@ check("規則層接線：firestore.rules 與 Supabase RLS 皆認 reviewCases", (
   assert(rls.includes("when 'reviewCases' then app.is_admin() or app.is_ganshi()"), "RLS 更新應限管理員／幹事／提出人／組長／指派者");
 });
 
-check("七階模板未動：DEFAULT_APPROVAL_TEMPLATE_STEPS 仍為現有七關", () => {
+check("七階模板已改依示意圖：預設六關＋執行幹事關、無專家關", () => {
   const src = readFileSync(resolve(ROOT, "src/lib/documents.ts"), "utf8");
-  assert(src.includes('{ phase: "專業審查", role: "專家", enabled: true }'), "專家關應保留");
-  assert(!src.includes("執行幹事\", enabled"), "不應新增執行幹事關");
+  assert(!src.includes('{ phase: "專業審查", role: "專家", enabled: true }'), "新案不應再有專家關");
+  assert(src.includes('{ phase: "行政審查", role: "執行幹事", enabled: true }'), "應新增執行幹事關");
+  assert(src.includes('"副主任核准生效"'), "審查順序應含副主任核准生效（七階第 7 階）");
+  assert(src.includes('"執行幹事檢核"'), "審查順序應含執行幹事檢核（七階第 5 階）");
 });
 
 console.log(`\nPASS ${pass} checks`);

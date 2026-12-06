@@ -723,6 +723,17 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
 
   // ================= 群組單位（v1.21） =================
 
+  // 示意圖：同一單位可加入多個品管組。單位主檔以 groupIds 陣列記錄所屬
+  // 品管組；groupId 為主要所屬（groupIds[0]），其餘跨組歸屬邏輯不動。
+  function groupIdsAfter(
+    code: string,
+    change: (prev: string[]) => string[],
+  ): { groupIds: string[]; groupId: string } {
+    const prev = units.find((u) => u.code === code)?.groupIds ?? [];
+    const groupIds = change([...prev]);
+    return { groupIds, groupId: groupIds[0] ?? "" };
+  }
+
   async function handleGroupUnitsRemove(groupId: string, codes: string[]) {
     if (!groupId || codes.length === 0) return;
     const group = groups.find((g) => g.id === groupId);
@@ -737,7 +748,9 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
         codes.map(
           (code) => (b: WriteBatch) =>
             b.update(doc(getFirebaseDb(), "units", code), {
-              groupId: "",
+              ...groupIdsAfter(code, (prev) =>
+                prev.filter((g) => g !== groupId),
+              ),
               ...auditFields(me, false),
             }),
         ),
@@ -758,7 +771,9 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     setGroupBusy(true);
     try {
       await updateDoc(doc(getFirebaseDb(), "units", code), {
-        groupId,
+        ...groupIdsAfter(code, (prev) =>
+          prev.includes(groupId) ? prev : [...prev, groupId],
+        ),
         ...auditFields(user?.staffId ?? "", false),
       });
       onAction(`已將單位 ${code} 加入品管組`);
@@ -781,7 +796,9 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
         codes.map(
           (code) => (b: WriteBatch) =>
             b.update(doc(getFirebaseDb(), "units", code), {
-              groupId,
+              ...groupIdsAfter(code, (prev) =>
+                prev.includes(groupId) ? prev : [...prev, groupId],
+              ),
               ...auditFields(me, false),
             }),
         ),
@@ -792,6 +809,35 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
       await loadMaster();
     } catch (error) {
       onAction(`加入失敗：${toErrorMessage(error)}`);
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  /** 所屬單位矩陣單格勾選切換（示意圖：點格即加入／移出，不逐格確認；
+   * 批次「刪除選取」仍走 handleGroupUnitsRemove 的確認流程）。 */
+  async function handleGroupUnitToggle(
+    groupId: string,
+    code: string,
+    member: boolean,
+  ) {
+    if (!groupId || !code) return;
+    setGroupBusy(true);
+    try {
+      const me = user?.staffId ?? "";
+      await updateDoc(doc(getFirebaseDb(), "units", code), {
+        ...groupIdsAfter(code, (prev) =>
+          member
+            ? prev.includes(groupId)
+              ? prev
+              : [...prev, groupId]
+            : prev.filter((g) => g !== groupId),
+        ),
+        ...auditFields(me, false),
+      });
+      await loadMaster();
+    } catch (error) {
+      onAction(`單位歸屬切換失敗：${toErrorMessage(error)}`);
     } finally {
       setGroupBusy(false);
     }
@@ -811,6 +857,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     handleGroupUnitsRemove,
     handleGroupUnitAdd,
     handleGroupUnitsAdd,
+    handleGroupUnitToggle,
     handleUnitMemberAdd,
     handleUnitMembersRemove,
     titleUnitCandidates,

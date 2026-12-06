@@ -68,9 +68,9 @@ function makeDoc(over = {}) {
   const now = new Date(2026, 11, 5);
   assert("(1) R=2026 → D=0.9167 → 預設2027年審閱", L.reviewScheduleText("2026-03-01", now) === "預設2027年審閱");
   assert("(1) 同年 1 月與 12 月修訂結果相同（只看年份）", L.reviewScheduleText("2026-01-05", now) === L.reviewScheduleText("2026-12-01", now));
-  assert("(1) R=2025 → D=1.9167 → 預設2026–2027年審閱", L.reviewScheduleText("2025-06-15", now) === "預設2026–2027年審閱");
+  assert("(1) R=2025 → D=1.9167 → 預設2026-2027年審閱", L.reviewScheduleText("2025-06-15", now) === "預設2026-2027年審閱");
   assert("(1) R=2024 → D=2.9167 → 預設2026年審閱，2027年須修訂", L.reviewScheduleText("2024-01-15", now) === "預設2026年審閱，2027年須修訂");
-  assert("(1) R=2023 → D=3.9167 → 預設2026年必須修訂", L.reviewScheduleText("2023-12-31", now) === "預設2026年必須修訂");
+  assert("(1) R=2023 → D=3.9167 → 2026年必須修訂", L.reviewScheduleText("2023-12-31", now) === "2026年必須修訂");
   assert("(1) R=2022 → D=4.9167 → 2026年10月必須完成修訂", L.reviewScheduleText("2022-05-01", now) === "2026年10月必須完成修訂");
   assert("(1) 修訂日期缺失回空白", L.reviewScheduleText("", now) === "");
   assert("(1) 修訂日期無效回空白", L.reviewScheduleText("不是日期", now) === "");
@@ -160,13 +160,14 @@ function makeDoc(over = {}) {
   assert("(5) 批次新增按鈕原地不動（仍在 filter-panel-end、仍叫 onBatchCreateIndicator）", overview.includes("onBatchCreateIndicator?.()") && overview.includes("批次新增"));
 
   const docs = read("src/features/DocumentsPage.tsx");
-  assert("(5) 文件篩選器有年份／年別（類別之前）", docs.includes('label="年份"') && docs.includes('label="年別"') && docs.indexOf('label="年份"') < docs.indexOf('label="文件類別"'));
+  // (5) 文件篩選器有年份／年別（類別之前）
+  assert("(5) 文件篩選器有年份／年別（類別之前）", docs.includes('label="年份"') && docs.includes('label="年別"') && docs.indexOf('label="年份"') < docs.indexOf('label="類別"'));
   assert("(5) 文件篩選器年別 disabled（跟隨系統設定）", docs.includes('label="年別"') && docs.includes("title=\"年別跟隨系統管理「統計週期」設定\""));
   for (const h of ["編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "修審排程", "狀態", "備註", "操作"]) {
     assert(`(5) 文件清單有「${h}」欄`, docs.includes(`label="${h}"`) || docs.includes(`<th>${h}</th>`) || docs.includes(`>${h}</th>`));
   }
   assert("(5) 文件清單舊表頭已移除（主題／名稱、下次審閱日、更新時間、版次）", !docs.includes('SortTh label="主題／名稱"') && !docs.includes('SortTh label="下次審閱日"') && !docs.includes('SortTh label="更新時間"') && !docs.includes('SortTh label="版次"'));
-  assert("(5) 文件清單用 reviewScheduleText／documentReviewStatusText", docs.includes("reviewScheduleText(item.lastRevisionDate)") && docs.includes("documentReviewStatusText(item)"));
+  assert("(5) 文件清單用 reviewScheduleText／documentReviewStatusText", docs.includes("reviewScheduleText(item.lastRevisionDate)") && docs.includes("documentReviewStatusText(item, openCase?.approvalSteps)"));
   assert("(5) v1.89.27 文件清單備註改多筆（最後一筆＋新增備註 Modal）、操作用 RowActionMenu", docs.includes("docNoteSummary(item)") && docs.includes("新增備註") && docs.includes("<RowActionMenu"));
   assert("(5) 文件批次匯入區不動", docs.includes("展開批次匯入（紙本／Word）"));
 }

@@ -2,8 +2,11 @@ import type { TitleFlags, RoleScope } from "../../../lib/orgMeta";
 import type { Membership } from "../../../lib/roleIdentity";
 
 /** v1.21：組織與設定重整為五區（人員／角色／職稱／群組）；組織架構為第五區（2026-12-05）；
- * 2026-12-06：單位管理併入組織架構的「所屬單位」，不再有獨立「單位」頁籤。 */
-export type Tab = "users" | "roles" | "titles" | "groups" | "org";
+ * 2026-12-06：單位管理併入組織架構的「所屬單位」，不再有獨立「單位」頁籤。
+ * 示意圖（2026-12-06）：品管組與人員頁只有「品管組／人員」兩個子頁籤，
+ * 品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽；
+ * 角色／職稱管理不在此頁（入口待定案，程式與資料保留）。 */
+export type Tab = "groups" | "users";
 
 export type GroupsTab = Tab;
 
@@ -32,7 +35,11 @@ export interface GroupRow {
 export interface UnitRow {
   code: string;
   name: string;
+  /** 主要所屬品管組（示意圖：同一單位可加入多個品管組；groupId 為 groupIds[0]，
+   * 其餘需跨組歸屬者仍以此欄位回推，見 useGroupsLoaders）。 */
   groupId: string;
+  /** 所屬品管組 id 清單（多組歸屬；舊資料只有 groupId 時由其衍生）。 */
+  groupIds: string[];
   mergedFromUnitCodes: string[];
   groupName: string;
   memberCount: number | null;

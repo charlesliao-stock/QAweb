@@ -84,9 +84,9 @@ function makeDoc(over) {
 
 check("修審排程五段文字：中間三段含「預設」前綴，首段與空白段不加", () => {
   assert(lib.reviewScheduleText("2022-05-15", NOW) === "2026年10月必須完成修訂", "D>=4 不加預設");
-  assert(lib.reviewScheduleText("2023-08-10", NOW) === "預設2026年必須修訂", "D>=3+7/12 應為「預設2026年必須修訂」");
+  assert(lib.reviewScheduleText("2023-08-10", NOW) === "2026年必須修訂", "D>=3+7/12 應為「2026年必須修訂」（示意圖此段不加預設）");
   assert(lib.reviewScheduleText("2024-06-15", NOW) === "預設2026年審閱，2027年須修訂", "D>=2+7/12 應為「預設2026年審閱，2027年須修訂」");
-  assert(lib.reviewScheduleText("2025-09-01", NOW) === "預設2026–2027年審閱", "D>=1+7/12 應為「預設2026–2027年審閱」");
+  assert(lib.reviewScheduleText("2025-09-01", NOW) === "預設2026-2027年審閱", "D>=1+7/12 應為「預設2026-2027年審閱」（示意圖用連字號）");
   assert(lib.reviewScheduleText("2026-03-15", NOW) === "預設2027年審閱", "D>=7/12 應為「預設2027年審閱」");
   assert(lib.reviewScheduleText("", NOW) === "", "無修訂日期回空白");
   assert(lib.reviewScheduleText("不是日期", NOW) === "", "無效日期回空白");
@@ -220,6 +220,21 @@ check("七篩選接線：子類連動、狀態三種、草稿套用、搜尋按�
   // 2026-12-06：篩選列右上角的搜尋按鈕已去除，只留關鍵字欄旁的搜尋按鈕（FilterSearchField onSearch → runSearch）
   assert(!page.includes('disabled={loading}>{loading ? "載入中…" : "搜尋"}'), "篩選列右上角不應再有搜尋按鈕");
   assert(page.includes("onSearch={() => void runSearch()}"), "關鍵字欄旁的搜尋按鈕應保留（onSearch → runSearch）");
+  // 篩選標籤依示意圖：類別／品管組；狀態 -- 顯示為「--尚未送審」（值仍為 --）
+  assert(page.includes('label="類別"'), "類別篩選標籤應為「類別」");
+  assert(page.includes('label="品管組"'), "品管組篩選標籤應為「品管組」");
+  assert(page.includes('item === "--" ? "--尚未送審" : item'), "狀態 -- 選項應顯示為「--尚未送審」");
+  // 狀態藥丸：送審中藍藥丸、送審完成待公告綠藥丸、-- 灰字；審查表案進行中以案內關卡找待審者
+  assert(page.includes('className="capa-pill blue"'), "送審中狀態應為藍藥丸");
+  assert(page.includes('className="capa-pill green"'), "送審完成，待公告狀態應為綠藥丸");
+  assert(page.includes("documentReviewStatusText(item, openCase?.approvalSteps)"), "狀態文字應以審查表案內關卡為準");
+  // 廢止為紅字操作；送審中列點審閱／修訂／廢止先彈提示、導向待我審核
+  assert(page.includes("pendingCasePrompt"), "送審中重提應先彈提示（pendingCasePrompt）");
+  assert(page.includes("onGoToReview"), "提示應可導向待我審核（onGoToReview）");
+  assert(page.includes("danger: true"), "廢止操作應為紅字（danger）");
+  assert(!page.includes('label: "先到「待我審核」追蹤"'), "不應再有停用的假追蹤選項");
+  // 備註鉛筆按鈕（示意圖）：清單備註旁為鉛筆 icon 按鈕
+  assert(page.includes("<Pencil size={14} />"), "備註旁應為鉛筆按鈕");
   // 清除篩選一併清草稿＋applied＋逾期旗標＋卡片選中態（rawStatus／overdueOnly）
   assert(page.includes("setAppliedOverdueOnly(false)") && page.includes('setAppliedRawStatus("")'), "清除篩選應一併清 overdueOnly 與 rawStatus（卡片選中態）");
   assert(page.includes("setSubCategoryFilter(\"\")"), "清除篩選應清子類草稿");

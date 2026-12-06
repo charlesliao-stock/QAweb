@@ -65,26 +65,26 @@ function makeDoc(over = {}) {
 {
   const fresh = makeDoc();
   const p0 = L.approvalChecklistProgress(fresh);
-  assert("(a) 七關模板剛送審：0／7、公告未填", p0.approved === 0 && p0.total === 7 && p0.announced === false && p0.done === 0 && p0.totalWithAnnounce === 8);
+  assert("(a) 六關模板剛送審：0／6、公告未填", p0.approved === 0 && p0.total === 6 && p0.announced === false && p0.done === 0 && p0.totalWithAnnounce === 7);
   const three = makeDoc({
     approvalSteps: fresh.approvalSteps.map((s, i) => (i < 3 ? { ...s, decision: "核准" } : s)),
   });
   const p3 = L.approvalChecklistProgress(three);
-  assert("(a) 核准 3 關：3／7、公告未填不算完成", p3.approved === 3 && p3.total === 7 && p3.announced === false && p3.done === 3);
+  assert("(a) 核准 3 關：3／6、公告未填不算完成", p3.approved === 3 && p3.total === 6 && p3.announced === false && p3.done === 3);
   const all = makeDoc({
     status: "正式",
     approvalSteps: fresh.approvalSteps.map((s) => ({ ...s, decision: "核准" })),
     announceDate: "2026-12-05",
   });
   const pAll = L.approvalChecklistProgress(all);
-  assert("(a) 全部核准＋公告日已填：7／7、共 8／8 項", pAll.approved === 7 && pAll.total === 7 && pAll.announced === true && pAll.done === 8 && pAll.totalWithAnnounce === 8);
+  assert("(a) 全部核准＋公告日已填：6／6、共 7／7 項", pAll.approved === 6 && pAll.total === 6 && pAll.announced === true && pAll.done === 7 && pAll.totalWithAnnounce === 7);
   const allNoAnnounce = makeDoc({
     status: "送審中",
     approvalSteps: fresh.approvalSteps.map((s) => ({ ...s, decision: "核准" })),
     announceDate: "",
   });
   const pNoAnn = L.approvalChecklistProgress(allNoAnnounce);
-  assert("(a) 全部核准但公告日未填：公告不算完成（7／8）", pNoAnn.done === 7 && pNoAnn.announced === false);
+  assert("(a) 全部核准但公告日未填：公告不算完成（6／7）", pNoAnn.done === 6 && pNoAnn.announced === false);
   const draft = makeDoc({ status: "草稿", approvalSteps: [] });
   const pDraft = L.approvalChecklistProgress(draft);
   assert("(a) 草稿未送審：0／0 關", pDraft.approved === 0 && pDraft.total === 0);

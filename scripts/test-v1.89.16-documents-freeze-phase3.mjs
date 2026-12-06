@@ -142,11 +142,10 @@ check("計分變更等同改版：三個計分開關任一翻轉即 true，皆�
 });
 
 const submitter = { id: "U1", name: "送審者", roles: ["護理長"], title: "護理長", isAdmin: false };
-const expert1 = { id: "E1", name: "專家甲", roles: [], title: "", isAdmin: false };
-const expert2 = { id: "E2", name: "專家乙", roles: [], title: "", isAdmin: false };
 const supervisor = { id: "S1", name: "督導", roles: [], title: "護理部督導", isAdmin: false };
 const reviewer = { id: "R1", name: "審查員", roles: [], title: "", isAdmin: false };
 const leader = { id: "L1", name: "組長", roles: ["品管組組長"], title: "組長", isAdmin: false };
+const officer = { id: "O1", name: "執行幹事", roles: ["品管組執行幹事"], title: "", isAdmin: false };
 const convener = { id: "C1", name: "召集人", roles: ["品管組召集人"], title: "", isAdmin: false };
 const deputy = { id: "D1", name: "副主任", roles: [], title: "護理部副主任", isAdmin: false };
 
@@ -175,12 +174,12 @@ function submitOk(doc) {
   return result.doc;
 }
 
-/** 依序核准全部七關（專家／審查員須先具名指派）。 */
+/** 依序核准全部六關（審查員須先具名指派）。 */
 function approveAll(doc) {
   let current = doc;
-  const actors = [expert1, expert2, supervisor, reviewer, leader, convener, deputy];
-  const assignees = { 0: expert1, 1: expert2, 3: reviewer };
-  for (let index = 0; index < 7; index++) {
+  const actors = [reviewer, supervisor, leader, officer, convener, deputy];
+  const assignees = { 0: reviewer };
+  for (let index = 0; index < 6; index++) {
     const assignee = assignees[index];
     if (assignee) {
       const assigned = lib.assignApprovalStepAssignee(current, index, assignee.id, assignee.name, submitter);

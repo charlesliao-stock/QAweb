@@ -27,7 +27,7 @@
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import "./capa/capa.css";
 import {
   EmptyState,
@@ -171,7 +171,7 @@ function subCategoriesFromText(text: Record<string, string>): Record<string, str
   return out;
 }
 
-export function DocumentsPage({ onAction }: { onAction: (message: string) => void }) {
+export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: string) => void; onGoToReview?: () => void }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
   const roles = user?.roles ?? [];
@@ -192,7 +192,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [subCategoryFilter, setSubCategoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   // 組織架構（2026-12-05，Q8 B）：負責審核的品管組／工作小組。
-  // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供七關組別限定。
+  // groups＋units 只讀一次（自動帶入與下拉選項用）；scope 用人員 memberships 供六關組別限定。
   const [reviewGroups, setReviewGroups] = useState<OrgGroupInput[]>([]);
   const [reviewUnits, setReviewUnits] = useState<OrgUnitInput[]>([]);
   const [reviewGroupFilter, setReviewGroupFilter] = useState("");
@@ -207,6 +207,8 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const [draft, setDraft] = useState<GuidelineDoc | null>(null);
   // v1.89.27：審查表（提出審閱／修訂／廢止一律先開審查表，送出後建案、進七階）
   const [reviewFormTarget, setReviewFormTarget] = useState<{ doc: GuidelineDoc; kind: ReviewCaseKind } | null>(null);
+  // 送審中重提提示（示意圖）：已有進行中審查表案時不直接開表單，先彈提示、導向待我審核。
+  const [pendingCasePrompt, setPendingCasePrompt] = useState<{ doc: GuidelineDoc; openCase: ReviewCase } | null>(null);
   const [reviewFormMain, setReviewFormMain] = useState("");
   const [reviewFormImpact, setReviewFormImpact] = useState("");
   const [reviewFormAlternative, setReviewFormAlternative] = useState("");
@@ -274,7 +276,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     title: user?.title ?? "",
     isAdmin,
   };
-  // 具名指派（專家／審查員）：管理員／幹事可指派；審查員另由組長分配。
+  // 具名指派（審查員）：管理員／幹事可指派；審查員另由組長分配。
   const canAssign = canEdit || roles.includes("組長");
 
   // 回傳載入的列（成功）或 null（失敗，錯誤已顯示）；匯入前需先確保資料已載入時用。
@@ -494,7 +496,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
     return all;
   }, [categoryFilter, effectiveSubCategories]);
 
-  // 切換模板對象時，載入該對象的關卡（未設定者用預設七關）。
+  // 切換模板對象時，載入該對象的關卡（未設定者用預設六關）。
   const openTemplateFor = (key: string) => {
     setTemplateKey(key);
     const steps = settings ? resolveApprovalTemplateSteps(settings.templates, key.includes("／") ? key.split("／")[0] : key, key.includes("／") ? key.split("／")[1] : "") : cloneTemplateSteps();
@@ -587,8 +589,10 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 送出後建案、文件改送審中，進入七階，不能直接生效）。
   const openReviewForm = (item: GuidelineDoc, kind: ReviewCaseKind) => {
     if (!canEdit) return;
-    if (openReviewCaseForTarget(item.id, approvalCases)) {
-      setError("此文件已有進行中的審查表案，請先到「待我審核」追蹤。");
+    const openCase = openReviewCaseForTarget(item.id, approvalCases);
+    if (openCase) {
+      // 已有進行中審查表案：不開表單，先彈提示、導向待我審核（示意圖）。
+      setPendingCasePrompt({ doc: item, openCase });
       return;
     }
     setReviewFormMain("");
@@ -1101,7 +1105,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
-  // 組織架構（2026-12-05，Q9 B）：有綁定負責組／小組時，七關只認該案負責小組名單；
+  // 組織架構（2026-12-05，Q9 B）：有綁定負責組／小組時，六關只認該案負責小組名單；
   // 無綁定（舊檔）時 scope 為 undefined，維持現況（認角色名）。
   const approvalScope = selected
     ? buildApprovalScope(
@@ -1113,7 +1117,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
   const professionalDone = selected ? professionalReviewComplete(selected) : false;
 
   // 組織架構（2026-12-05，Q9 B）：選取的文件有綁定負責組／小組時，
-  // 載入人員 memberships 供七關組別限定；無綁定時不載入（維持現況）。
+  // 載入人員 memberships 供六關組別限定；無綁定時不載入（維持現況）。
   useEffect(() => {
     if (!selected || (!selected.reviewGroupId && !selected.reviewWorkGroupId)) {
       setApprovalScopeUsers([]);
@@ -1191,7 +1195,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
         action={canEdit ? <button className="button button-primary" onClick={openCreate}><Plus size={16} />新增文件</button> : undefined}
       />
       <p className="settings-note">
-        第 2 期審核流程：動態簽核模板（預設附件三段：專業審查 2 位專家＋督導→行政審查 審查員→組長→品管組召集人→副主任）、專業全過才進行政、退回必填原因且不限次數重送、送審者不可自審；審核完成才列正式文件、才能用於審查。第 4 期定期修審：每年審閱由系統自動派案、到期與逾期列在下方清單、手動發催繳只記軌跡；提醒管道為系統內清單，不發 LINE、不做即時通知。第 6 期閱讀簽收：正式文件內頁簽收，完成度以「人×版本」追蹤，未簽收只列管、不擋事。
+        第 2 期審核流程：動態簽核模板（示意圖七階：提出申請→審查員審核→督導審查→組長複審→執行幹事檢核→召集人核准→副主任核准生效）、專業全過才進行政、退回必填原因且不限次數重送、送審者不可自審；審核完成才列正式文件、才能用於審查。第 4 期定期修審：每年審閱由系統自動派案、到期與逾期列在下方清單、手動發催繳只記軌跡；提醒管道為系統內清單，不發 LINE、不做即時通知。第 6 期閱讀簽收：正式文件內頁簽收，完成度以「人×版本」追蹤，未簽收只列管、不擋事。
         {!canEdit && " 此帳號僅可查看（建立與編輯限系統管理員／品管組執行幹事）。"}
       </p>
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
@@ -1242,7 +1246,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               <option value="year">年度</option>
               <option value="academic">學年度</option>
             </FormSelect>
-            <FormSelect label="文件類別" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setSubCategoryFilter(""); }}>
+            <FormSelect label="類別" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setSubCategoryFilter(""); }}>
               <option value="">全部類別</option>
               {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
             </FormSelect>
@@ -1252,9 +1256,9 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
             </FormSelect>
             <FormSelect label="狀態" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
               <option value="">全部狀態</option>
-              {DOCUMENT_REVIEW_STATUS_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+              {DOCUMENT_REVIEW_STATUS_OPTIONS.map((item) => <option key={item} value={item}>{item === "--" ? "--尚未送審" : item}</option>)}
             </FormSelect>
-            <FormSelect label="負責審核品管組" value={reviewGroupFilter} onChange={(event) => setReviewGroupFilter(event.target.value)}>
+            <FormSelect label="品管組" value={reviewGroupFilter} onChange={(event) => setReviewGroupFilter(event.target.value)}>
               <option value="">全部品管組</option>
               {topLevelGroups(reviewGroups).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </FormSelect>
@@ -1271,7 +1275,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
               {settingsOpen && (
                 <>
                   <p className="settings-note">
-                    T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設七關，不新增。
+                    T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設六關，不新增。
                     未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
                   </p>
                   <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
@@ -1329,7 +1333,7 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                     </div>
                   ))}
                   <div className="capa-action-bar">
-                    <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設七關</button>
+                    <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設六關</button>
                     <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>
                   </div>
                 </>
@@ -1494,11 +1498,19 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                       <td>{item.lastRevisionDate || "—"}</td>
                       <td>{item.lastReviewDate || "—"}</td>
                       <td>{(() => { const text = reviewScheduleText(item.lastRevisionDate); const cls = reviewScheduleClass(item.lastRevisionDate); return text ? <span className={cls}>{text}</span> : "—"; })()}</td>
-                      <td>{documentReviewStatusText(item)}</td>
-                      <td>
+                      <td>{(() => {
+                        // 狀態藥丸（示意圖）：送審中藍藥丸、送審完成待公告綠藥丸、-- 灰字；
+                        // 審查表案進行中時以案內關卡找待審者（文件主檔不寫案內關卡）。
+                        const openCase = openReviewCaseForTarget(item.id, approvalCases);
+                        const text = documentReviewStatusText(item, openCase?.approvalSteps);
+                        if (text.startsWith("送審中")) return <span className="capa-pill blue">{text}</span>;
+                        if (text === "送審完成，待公告") return <span className="capa-pill green">{text}</span>;
+                        return <span className="muted-text">{text}</span>;
+                      })()}</td>
+                      <td className="doc-list-notes-cell">
                         <span className="doc-cell-ellipsis doc-list-notes-text" title={docNoteSummary(item)}>{docNoteSummary(item)}</span>
                         {canEdit && (
-                          <button type="button" className="button button-ghost button-sm" onClick={(event) => { event.stopPropagation(); setNotesEditId(item.id); setNewNoteText(""); }}>編輯備註</button>
+                          <button type="button" className="button button-ghost button-sm" aria-label={`編輯備註（${item.code}）`} title="編輯備註" onClick={(event) => { event.stopPropagation(); setNotesEditId(item.id); setNewNoteText(""); }}><Pencil size={14} /></button>
                         )}
                       </td>
                       <td className="doc-col-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -1513,25 +1525,23 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
                               },
                               {
                                 label: "審閱",
-                                disabled: item.status !== "正式",
-                                title: item.status !== "正式" ? "只有正式文件可以提出審閱。" : "",
+                                disabled: item.status !== "正式" && item.status !== "送審中",
+                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status !== "正式" ? "只有正式文件可以提出審閱。" : "",
                                 onSelect: () => openReviewForm(item, "審閱"),
                               },
                               {
                                 label: "修訂",
-                                disabled: item.status !== "正式",
-                                title: item.status !== "正式" ? "只有正式文件可以發起修訂。" : "",
+                                disabled: item.status !== "正式" && item.status !== "送審中",
+                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status !== "正式" ? "只有正式文件可以發起修訂。" : "",
                                 onSelect: () => openReviewForm(item, "修訂"),
                               },
                               {
                                 label: "廢止",
-                                disabled: item.status === "送審中" || item.status === "廢止",
-                                title: item.status === "送審中" ? "送審中不可廢止；退回修改後回到草稿再處理。" : item.status === "廢止" ? "此文件已廢止。" : "",
+                                danger: true,
+                                disabled: item.status === "廢止",
+                                title: item.status === "送審中" ? "已有進行中的審查表案，點了先提示、導向待我審核。" : item.status === "廢止" ? "此文件已廢止。" : "",
                                 onSelect: () => openReviewForm(item, "廢止"),
                               },
-                              ...(item.status === "送審中"
-                                ? [{ label: "先到「待我審核」追蹤", disabled: true, onSelect: () => {} }]
-                                : []),
                             ]}
                           />
                         ) : "—"}
@@ -1761,6 +1771,30 @@ export function DocumentsPage({ onAction }: { onAction: (message: string) => voi
           </Modal>
         );
       })()}
+
+      {/* 送審中重提提示（示意圖）：已有進行中審查表案，先彈提示、導向待我審核。 */}
+      {pendingCasePrompt && (
+        <Modal
+          title={`已有進行中的審查表案（${pendingCasePrompt.doc.code || "未填編號"}）`}
+          note="此文件已有進行中的審查表案，請先到「待我審核」追蹤，結案後再提出。"
+          onClose={() => setPendingCasePrompt(null)}
+        >
+          <p>
+            {pendingCasePrompt.doc.name || "—"} · {pendingCasePrompt.openCase.kind}審查表案（{pendingCasePrompt.openCase.status}
+            ，提出人{pendingCasePrompt.openCase.submittedByName ? maskName(pendingCasePrompt.openCase.submittedByName) : "—"}）。
+          </p>
+          <div className="capa-action-bar">
+            <button type="button" className="button button-secondary" onClick={() => setPendingCasePrompt(null)}>取消</button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => { setPendingCasePrompt(null); onGoToReview?.(); }}
+            >
+              前往待我審核
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {/* v1.89.27：審查表（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。 */}
       {reviewFormTarget && (

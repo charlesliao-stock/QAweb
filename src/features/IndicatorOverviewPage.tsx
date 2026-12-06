@@ -5,7 +5,9 @@
  * 三種呈現（--／送審中／送審完成，待公告，見 indicatorReviewStatusText）。
  * 上方四張統計卡（指標／新增／送審中／逾期未完成），點卡篩選＋自動搜尋。
  * 篩選器六項（年份、年別、品管組、狀態、子類、關鍵字＋搜尋按鈕），草稿化、
- * 按搜尋才套用（類別篩選不做：指標皆屬護理指標類別，無意義）。
+ * 按搜尋才套用（類別篩選不做：指標皆屬護理指標類別，無意義）。篩選列右上角
+ * 無搜尋按鈕（v1.89.29：與文件管理同版式去除，唯一搜尋按鈕在關鍵字旁）。
+ * 名稱下方小字：閾值＋每年 4 區間。清單分頁每頁 50 筆（與文件管理頁同）。
  * 操作選單四項（編輯／審閱／修訂／廢止；審閱／修訂／廢止開審查表，走
  * reviewCases 流程，targetKind=指標）；現況五項功能入口收進選單下方的
  * 「更多功能」分組，「管理」深連現有編輯頁。備註同文件機制（多筆歷史，
@@ -97,6 +99,9 @@ const ACTION_LABELS: Record<OverviewAction, string> = {
 /** 統計卡鍵：total 總數／draft 新增（嚴格版 status === 草稿）／inReview 送審中／overdue 逾期未完成。 */
 type IndicatorStatCardKey = "total" | "draft" | "inReview" | "overdue";
 
+/** 清單分頁筆數（v1.89.29，與文件管理頁同：每頁 50 筆；資料已全量在記憶體）。 */
+const PAGE_SIZE = 50;
+
 export function IndicatorOverviewPage({
   onAction,
   onOpenAction,
@@ -142,6 +147,8 @@ export function IndicatorOverviewPage({
   const [keyword, setKeyword] = useState("");
   const [appliedOverdueOnly, setAppliedOverdueOnly] = useState(false);
   const [appliedRawStatus, setAppliedRawStatus] = useState("");
+  // 清單分頁頁碼（v1.89.29；篩選／點卡／清除篩選時回第 1 頁）。
+  const [page, setPage] = useState(1);
   // 備註 Modal（點鉛筆開；清單只顯示最後一筆，歷史保留在 Modal 內）。
   const [notesEditId, setNotesEditId] = useState("");
   const [newNoteText, setNewNoteText] = useState("");
@@ -305,6 +312,21 @@ export function IndicatorOverviewPage({
     [rows, groupFilter, keyword, statusFilter, subCategoryFilter, appliedRawStatus, appliedOverdueOnly, todayISO],
   );
 
+  // 分頁（v1.89.29，與文件管理頁同：每頁 50 筆；頁碼隨篩選結果縮水自動收斂）。
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pageNumbers = useMemo(() => {
+    const pages: (number | "…")[] = [];
+    const push = (value: number | "…") => { if (pages[pages.length - 1] !== value) pages.push(value); };
+    for (let p = 1; p <= totalPages; p++) {
+      if (p === 1 || p === totalPages || Math.abs(p - safePage) <= 2) push(p);
+      else if (p === safePage - 3 || p === safePage + 3) push("…");
+    }
+    return pages;
+  }, [totalPages, safePage]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+
   // 統計卡計數（跟著篩選變動）：以當前其他篩選條件（品管組／子類／關鍵字）
   // 過濾後的列數計，但不含狀態／逾期／原始狀態條件本身（同文件頁約定）。
   const statBaseRows = useMemo(
@@ -349,6 +371,7 @@ export function IndicatorOverviewPage({
   };
 
   const runSearch = () => {
+    setPage(1);
     applySearchValues({
       keyword: keywordDraft,
       group: groupDraft,
@@ -360,6 +383,7 @@ export function IndicatorOverviewPage({
   };
 
   const clearFilters = () => {
+    setPage(1);
     setKeyword("");
     setKeywordDraft("");
     setGroupDraft("");
@@ -379,6 +403,7 @@ export function IndicatorOverviewPage({
     const status = next === "inReview" ? "送審中" : "";
     const overdueOnly = next === "overdue";
     const rawStatus = next === "draft" ? "草稿" : "";
+    setPage(1);
     setStatusDraft(status);
     applySearchValues({
       keyword,
@@ -692,25 +717,17 @@ export function IndicatorOverviewPage({
       </div>
       <FilterPanel
         actions={
-          <>
-            {hasAnyFilter && (
-              <button
-                type="button"
-                className="button button-outline"
-                onClick={clearFilters}
-              >
-                清除篩選
-              </button>
-            )}
+          // v1.89.29：篩選列右上角去除「搜尋」按鈕（與文件管理 v1.89.28 同版式；
+          // 唯一搜尋按鈕是關鍵字旁 FilterSearchField 的長方形深青色按鈕）。
+          hasAnyFilter && (
             <button
               type="button"
-              className="button button-primary"
-              onClick={runSearch}
-              disabled={loading}
+              className="button button-outline"
+              onClick={clearFilters}
             >
-              {loading ? "載入中…" : "搜尋"}
+              清除篩選
             </button>
-          </>
+          )
         }
       >
         <FormSelect
@@ -844,7 +861,7 @@ export function IndicatorOverviewPage({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((row) => (
+                {pageRows.map((row) => (
                   <tr key={row.id}>
                     <td className="indicator-overview-code">
                       {indicatorCodeOf(row.id)}
@@ -852,7 +869,7 @@ export function IndicatorOverviewPage({
                     <td className="indicator-overview-name">
                       {row.name}
                       <span className="indicator-overview-threshold-sub">
-                        閾值 {row.threshold}%
+                        閾值 {row.threshold}% · 每年 4 區間
                       </span>
                     </td>
                     <td>{row.subCategory || "—"}</td>
@@ -872,7 +889,7 @@ export function IndicatorOverviewPage({
           </div>
           {/* 手機版（寬度 <768px）：一支指標一張卡片。 */}
           <div className="indicator-overview-cards">
-            {filtered.map((row) => (
+            {pageRows.map((row) => (
               <article className="indicator-overview-card" key={row.id}>
                 <h3 className="indicator-overview-card-name">{row.name}</h3>
                 <dl className="indicator-overview-card-meta">
@@ -913,7 +930,7 @@ export function IndicatorOverviewPage({
                   <div>
                     <dt>閾值</dt>
                     <dd className="indicator-overview-threshold">
-                      {row.threshold}%
+                      {row.threshold}% · 每年 4 區間
                     </dd>
                   </div>
                   <div>
@@ -929,6 +946,21 @@ export function IndicatorOverviewPage({
               </article>
             ))}
           </div>
+          {/* 分頁在清單下方（v1.89.29，與文件管理頁同版式；只有超過 1 頁才顯示）。 */}
+          {totalPages > 1 && (
+            <div className="doc-list-pagination">
+              <div className="pagination">
+                <button type="button" className="button button-outline button-sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>上一頁</button>
+                {pageNumbers.map((p, index) => (p === "…" ? (
+                  <span key={`gap-${index}`} className="page-ellipsis">…</span>
+                ) : (
+                  <button key={p} type="button" className="button button-ghost button-sm" disabled={p === safePage} aria-current={p === safePage ? "page" : undefined} onClick={() => setPage(p)}>{p}</button>
+                )))}
+                <button type="button" className="button button-outline button-sm" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>下一頁</button>
+              </div>
+              <span className="page-info">共 {filtered.length} 筆，第 {safePage}／{totalPages} 頁（每頁 {PAGE_SIZE} 筆）</span>
+            </div>
+          )}
         </>
       )}
 

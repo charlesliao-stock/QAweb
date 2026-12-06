@@ -34,6 +34,7 @@ import {
   caseRolesOf,
   checkSingleRolePerCase,
   ORG_ROLE_CONVENER,
+  ORG_ROLE_OFFICER,
   type ApprovalScope,
 } from "./orgStructure";
 
@@ -160,7 +161,7 @@ export interface DocumentApprovalStep {
   phase: ApprovalPhase;
   /** 關卡角色：只可用下方固定清單，不可自創新名稱。 */
   role: string;
-  /** 具名指派（專家、審查員須由送審／組長指定；未指定時依角色／職稱判斷）。 */
+  /** 具名指派（審查員須由組長指定；未指定時依角色／職稱判斷）。 */
   assigneeId?: string;
   assigneeName?: string;
   decision: ApprovalDecision;
@@ -177,16 +178,18 @@ export interface DocumentApprovalTemplateStep {
 }
 
 /**
- * 預設模板＝附件三段（專業審查→督導→行政審查）：
- * 專業審查 2 位專家＋督導；行政審查 審查員→組長→品管組召集人→副主任。
- * 兩位專家是同一角色的兩個名額，順序即審核順序。
+ * 預設模板（示意圖七階，2026-12-06 修訂；舊鏈專家×2 已取消）：
+ * 七階＝提出申請（第 1 階，提案動作本身，不列為關卡）
+ * ＋六關審核（第 2–7 階）：審查員→督導→組長→執行幹事→召集人→副主任。
+ * 段別：審查員＋督導為專業審查（須先全過，行政才開放）；
+ * 組長→執行幹事→召集人→副主任為行政審查。
+ * 審查員須為第一關（專業段），否則行政閘門會擋下第一關、流程卡死。
  */
 export const DEFAULT_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
-  { phase: "專業審查", role: "專家", enabled: true },
-  { phase: "專業審查", role: "專家", enabled: true },
+  { phase: "專業審查", role: "審查員", enabled: true },
   { phase: "專業審查", role: "督導", enabled: true },
-  { phase: "行政審查", role: "審查員", enabled: true },
   { phase: "行政審查", role: "組長", enabled: true },
+  { phase: "行政審查", role: "執行幹事", enabled: true },
   { phase: "行政審查", role: "品管組召集人", enabled: true },
   { phase: "行政審查", role: "副主任", enabled: true },
 ];
@@ -209,21 +212,28 @@ export function templateKeyFor(category: string, subCategory: string): string {
   return "預設";
 }
 
-/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設七關）。 */
+/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設六關）。
+ * 舊設定檔若含已取消的關卡（例 專家）一律濾掉，避免舊模板把已取消的關卡帶進新案。 */
 export function resolveApprovalTemplateSteps(
   templates: Record<string, DocumentApprovalTemplateStep[]>,
   category: string,
   subCategory: string,
 ): DocumentApprovalTemplateStep[] {
+  const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
+  const pick = (steps: DocumentApprovalTemplateStep[] | undefined): DocumentApprovalTemplateStep[] | null => {
+    if (!Array.isArray(steps) || steps.length === 0) return null;
+    const kept = cloneTemplateSteps(steps).filter((step) => allowed.has(`${step.phase}／${step.role}`));
+    return kept.length > 0 ? kept : null;
+  };
   const key = templateKeyFor(category, subCategory);
-  const exact = templates[key];
-  if (Array.isArray(exact) && exact.length > 0) return cloneTemplateSteps(exact);
+  const exact = pick(templates[key]);
+  if (exact) return exact;
   if (subCategory.trim()) {
-    const byCategory = templates[category.trim()];
-    if (Array.isArray(byCategory) && byCategory.length > 0) return cloneTemplateSteps(byCategory);
+    const byCategory = pick(templates[category.trim()]);
+    if (byCategory) return byCategory;
   }
-  const fallback = templates["預設"];
-  if (Array.isArray(fallback) && fallback.length > 0) return cloneTemplateSteps(fallback);
+  const fallback = pick(templates["預設"]);
+  if (fallback) return fallback;
   return cloneTemplateSteps();
 }
 
@@ -248,12 +258,14 @@ export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
   return { ok: true, reason: "" };
 }
 
-/** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。 */
+/** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。
+ * 已取消的關卡（例 舊案模板內的專家）一律濾掉，不帶進新案。 */
 export function buildApprovalSteps(
   templateSteps: DocumentApprovalTemplateStep[],
 ): DocumentApprovalStep[] {
+  const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
   return templateSteps
-    .filter((step) => step.enabled)
+    .filter((step) => step.enabled && allowed.has(`${step.phase}／${step.role}`))
     .map((step) => ({ phase: step.phase, role: step.role, decision: "待審核" as const }));
 }
 
@@ -289,7 +301,7 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
 
 /** 審核設定（模板＋T4 佔位＋子類管理），存 systemParams/documentApprovalSettings。 */
 export interface DocumentApprovalSettings {
-  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設七關。 */
+  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設六關。 */
   templates: Record<string, DocumentApprovalTemplateStep[]>;
   review: DocumentReviewSettings;
   /**
@@ -421,20 +433,20 @@ export function professionalReviewComplete(item: GuidelineDoc): boolean {
 
 /**
  * NQMIS 三項 (a)：文件申請 checklist 進度（純函式，由現有欄位算出，不新增集合）。
- * 審查順序（原型設計）：提出申請 → 文件管理員立案 → 兩位專業審查者 →
- * 督導／行政審查 → 核准簽核 → KM 公告。
- * 現行對照：立案與 KM 公告尚無獨立關卡（未定案，不擅自加關卡改流程），
- * 故進度以「已核准關卡數／總關卡數」計，制定日期另以 announceDate 是否已填
+ * 審查順序（示意圖七階）：提出申請 → 審查員審核 → 督導審查 → 組長複審 →
+ * 執行幹事檢核 → 召集人核准 → 副主任核准生效。
+ * 進度以「已核准關卡數／總關卡數」計，制定日期另以 announceDate 是否已填
  * 單獨呈現（announced）；制定日期未填時不算完成。submitForReview() 的
  * 8 項審查表阻擋條件不動，原型前四項是否併入亦未定案、不併入。
  */
 export const DOCUMENT_REVIEW_ORDER = [
   "提出申請",
-  "文件管理員立案",
-  "兩位專業審查者",
-  "督導／行政審查",
-  "核准簽核",
-  "KM 公告",
+  "審查員審核",
+  "督導審查",
+  "組長複審",
+  "執行幹事檢核",
+  "召集人核准",
+  "副主任核准生效",
 ] as const;
 
 export function approvalChecklistProgress(item: GuidelineDoc): {
@@ -485,7 +497,8 @@ export interface ApprovalActor {
  * - 行政審查關卡須等專業審查全部完成（兩段閘門）；
  * - 送審者／文件負責人不可核准自己（自審阻擋，管理員亦同）；
  * - 資格：管理員，或該關具名指派者，或角色／職稱含該關角色名；
- *   專家無對應職稱／角色，須先具名指派，否則無人可審（刻意擋下）。
+ *   執行幹事關認角色「品管組執行幹事」或職稱含「執行幹事」；
+ *   舊案專家關（新案已無）無對應職稱／角色，須先具名指派，否則無人可審（刻意擋下）。
  * - Q9 B（組織架構）：傳入 scope（由文件 reviewGroupId／reviewWorkGroupId
  *   建出）時，審查員關只認該案負責小組的組員、組長關只認該案負責小組的
  *   組長、品管組召集人關只認該案負責品管組的召集人；任一組同名角色皆不可審。
@@ -557,6 +570,16 @@ export function canDecideStep(
   if (!step.assigneeId && (actor.roles.includes(step.role) || (actor.title && actor.title.includes(step.role)))) {
     return { ok: true, reason: "" };
   }
+  // 執行幹事關：角色名為「品管組執行幹事」（ORG_ROLE_OFFICER），關卡名用短名「執行幹事」；
+  // 角色或職稱含執行幹事者可審（與上方通用比對互補，角色全名比對不到短名時仍放行）。
+  if (step.role === "執行幹事") {
+    if (actor.roles.includes(ORG_ROLE_OFFICER) || (actor.title && actor.title.includes("執行幹事"))) {
+      return { ok: true, reason: "" };
+    }
+    return { ok: false, reason: "此關卡須由「執行幹事」審核。" };
+  }
+  // 舊案相容：2026-12-06 前建案的專家關（新案已無專家關）仍沿用舊規則——
+  // 專家無對應職稱／角色，須先具名指派，否則無人可審（刻意擋下）。
   if (step.role === "專家") {
     return { ok: false, reason: "專家須先具名指派（請管理員／幹事指定專家職編與姓名）。" };
   }
@@ -669,7 +692,7 @@ export function decideApprovalStep(
   return { ok: true, reason: "", doc: next };
 }
 
-/** 具名指派一關的審查人（專家、審查員用；只在該關待審時可改）。 */
+/** 具名指派一關的審查人（審查員等用；只在該關待審時可改）。 */
 export function assignApprovalStepAssignee(
   item: GuidelineDoc,
   index: number,
@@ -1085,10 +1108,10 @@ export function todayLocalISODate(now: Date = new Date()): string {
  * 修審排程推估（Excel 公式翻譯，純函式；只看修訂日期的年份）：
  * 設 Y＝修訂日期年份；nowTime＝YEAR(TODAY())＋(MONTH(TODAY())－1)/12；
  * D＝nowTime－Y。
- * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → 預設Y+3年必須修訂；
+ * D>=4 → 今年10月必須完成修訂；D>=3+7/12 → Y+3年必須修訂（示意圖此段不加「預設」）；
  * D>=2+7/12 → 預設Y+2年審閱，Y+3年須修訂；D>=1+7/12 → 預設Y+1–Y+2年審閱；
  * D>=7/12 → 預設Y+1年審閱；其餘或修訂日期缺失／無效 → 空白（不報錯）。
- * 中間三段的「預設」前綴為使用者最新定案（2026-12-06，推翻計畫 §2.3 建議不加）。
+ * 「預設」前綴只在後三段（示意圖寫法；2026-12-06 曾定案中間三段加預設，示意圖為準已修正）。
  * 注意：與第 4 期 reviewDueDates（修訂到期＝修訂日期＋修訂間隔月數）
  * 是兩套並存的推估，本欄只做顯示，不取代現行到期清單與自動派案。
  */
@@ -1116,9 +1139,9 @@ export function reviewScheduleText(
   const currentYear = now.getFullYear();
   switch (reviewScheduleBand(lastRevisionDate, now)) {
     case "overdue": return `${currentYear}年10月必須完成修訂`;
-    case "mustRevise": return `預設${y + 3}年必須修訂`;
+    case "mustRevise": return `${y + 3}年必須修訂`;
     case "reviewRevise": return `預設${y + 2}年審閱，${y + 3}年須修訂`;
-    case "review2y": return `預設${y + 1}–${y + 2}年審閱`;
+    case "review2y": return `預設${y + 1}-${y + 2}年審閱`;
     case "review1y": return `預設${y + 1}年審閱`;
     default: return "";
   }
@@ -1145,16 +1168,19 @@ export function reviewScheduleClass(
  * 清單「狀態」顯示（純函式）：
  * - 送審中 →「送審中：待OOO確認」，OOO＝目前待審關卡的具名指派者，
  *   未具名指派時以關卡角色代之（姓名沿用 maskName 遮罩）；
+ *   審查表案進行中時（caseSteps 有傳），以案內關卡為準——文件主檔的
+ *   approvalSteps 在審查表流程不寫關卡，須用案內步驟才找得到待審者；
  * - 全部關卡核准、狀態正式、但制定日期未填 →「送審完成，待公告」
  *   （正常流程最終核准時會自動填制定日期為當天，此狀態主要出現在
  *   匯入／舊資料的正式文件）；
  * - 其餘（草稿／廢止／正式且制定日期已填）→「--」。
  */
-export function documentReviewStatusText(item: GuidelineDoc): string {
+export function documentReviewStatusText(item: GuidelineDoc, caseSteps?: DocumentApprovalStep[]): string {
   if (item.status === "送審中") {
-    const index = currentApprovalStepIndex(item);
+    const steps = caseSteps ?? item.approvalSteps;
+    const index = steps.findIndex((step) => step.decision === "待審核");
     if (index < 0) return "送審中";
-    const step = item.approvalSteps[index];
+    const step = steps[index];
     // 具名指派者顯示遮罩姓名；未具名指派時顯示關卡角色（角色不是人名，不遮罩）。
     const name = step.assigneeName?.trim();
     return name ? `送審中：待${maskName(name)}確認` : `送審中：待${step.role}確認`;
