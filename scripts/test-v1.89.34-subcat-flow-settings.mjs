@@ -7,10 +7,12 @@
  * 3. 欄位解析鏈（子類→類別→預設）；衛教表面效度只在衛教教材顯示。
  * 4. 快照：建案後改設定，舊案流程與欄位不變；新案套用新設定；flowKey 正確。
  * 5. 舊案相容：normalizeReviewCase 無快照欄位時補全部顯示。
- * 6. Key 對照：舊 lib 文件 6 卡、指標 3 卡的模板 key 與欄位 key 保留（舊案相容）；
- *    2026-12-07 新增：送審設定主要入口改為新規六類方塊（REVIEW_SUBMISSION_TARGETS），
- *    key 以 templateKeyFor(類別, 子類) 完整比對；「護理技術」類別 key 不可與
- *    「照護標準／技術」混淆。
+ * 6. Key 對照：lib 文件 5 卡（v1.89.47 Q3 A：作業標準已刪）、指標 3 卡的
+ *    模板 key 與欄位 key 保留（舊案相容）；2026-12-07 新增：送審設定主要
+ *    入口改為新規六類方塊（REVIEW_SUBMISSION_TARGETS），key 以
+ *    templateKeyFor(類別, 子類) 完整比對；「護理技術」類別 key 不可與
+ *    「照護標準／技術」混淆。v1.89.47（Q4 B）：舊子類流程與審核表設定
+ *    （舊案相容）區已移除，元件只剩六類方塊（只設定負責小組）。
  * 7. 接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入
  *    reviewFormFields；rules／RLS 不需改（systemParams／reviewCases 無欄位白名單）。
  */
@@ -324,11 +326,11 @@ check("舊案相容：normalizeReviewCase 無快照欄位時補全部顯示", ()
   );
 });
 
-check("Key 對照：舊 lib 文件 6 卡、指標 3 卡的模板 key 與欄位 key（舊案相容）＋新規六類方塊 key", () => {
+check("Key 對照：lib 文件 5 卡（作業標準已刪）、指標 3 卡的模板 key 與欄位 key（舊案相容）＋新規六類方塊 key", () => {
   assert(
     lib.DOCUMENT_FLOW_TARGETS.map((t) => t.label).join("、") ===
-      "照護標準、護理技術、作業指導書、作業標準、護理指標、衛教教材",
-    "文件舊子類設定（lib DOCUMENT_FLOW_TARGETS，舊案相容區）應仍為 6 個子類方塊",
+      "照護標準、護理技術、作業指導書、護理指標、衛教教材",
+    "文件子類設定（lib DOCUMENT_FLOW_TARGETS，v1.89.47 Q3 A 刪除作業標準）應為 5 個子類方塊",
   );
   assert(
     lib.INDICATOR_FLOW_TARGETS.map((t) => lib.templateKeyFor(t.category, t.subCategory)).join(
@@ -378,14 +380,24 @@ check("Key 對照：舊 lib 文件 6 卡、指標 3 卡的模板 key 與欄位 k
   );
   assert(comp.includes("儲存負責小組設定"), "六類方塊編輯器應有隻存負責組別的儲存鈕");
   assert(comp.includes("saveGroupSetting"), "六類方塊儲存應走只寫 responsibleGroups 的 saveGroupSetting");
-  assert(comp.includes("舊子類流程與審核表設定（舊案相容）"), "舊子類流程與審核表設定應保留在舊案相容區");
+  // v1.89.47（Q4 B）：舊子類流程與審核表設定（舊案相容）區已移除——元件
+  // 不再含舊子類編輯器（流程開關／預設承接人／欄位勾選／每子類儲存鈕）。
+  // 註：檔頭註解會提及「已移除」，故以舊編輯器識別碼（非敘述文字）斷言。
+  assert(!comp.includes("legacyTargets"), "舊子類編輯器（legacyTargets）應已移除");
+  assert(!comp.includes("saveSelected"), "舊子類編輯器（saveSelected）應已移除");
+  assert(!comp.includes("draftSteps"), "舊子類編輯器（draftSteps）應已移除");
+  assert(!comp.includes("儲存此子類設定"), "舊子類編輯器（每子類儲存鈕）應已移除");
+  assert(!comp.includes("各關審核後簽章"), "舊子類編輯器（各關簽章勾選）應已移除");
+  assert(!comp.includes("DOCUMENT_FLOW_TARGETS"), "元件不應再引用舊子類方塊 DOCUMENT_FLOW_TARGETS");
+  assert(!comp.includes("INDICATOR_FLOW_TARGETS"), "元件不應再引用舊子類方塊 INDICATOR_FLOW_TARGETS");
+  assert(!comp.includes("hideSubmissionTargets"), "隱藏六類方塊的舊開關應已移除（指標區不再另設）");
 });
 
 check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入快照", () => {
   const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(
-    docsPage.includes("<SubCategoryFlowSettings") && docsPage.includes('scope="文件"'),
-    "文件管理設定視窗應掛載送審設定（scope 文件）",
+    docsPage.includes("<SubCategoryFlowSettings"),
+    "文件管理設定視窗應掛載送審設定",
   );
   assert(
     docsPage.includes("送審設定（點方塊設定該類負責的工作小組）"),
@@ -404,8 +416,8 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     "utf8",
   );
   assert(
-    indPage.includes("<SubCategoryFlowSettings") && indPage.includes('scope="指標"'),
-    "指標管理設定視窗應掛載送審設定（scope 指標）",
+    indPage.includes("<SubCategoryFlowSettings"),
+    "指標管理設定視窗應掛載送審設定",
   );
   assert(indPage.includes("indSettingsOpen"), "指標頁應有設定入口");
   assert(indPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
@@ -417,9 +429,11 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"),
     "utf8",
   );
-  assert(comp.includes("儲存此子類設定"), "子類編輯器應有每子類儲存鈕");
-  assert(comp.includes("各關審核後簽章"), "子類編輯器應有各關簽章勾選");
-  assert(comp.includes("送審者作答內容"), "子類編輯器應有送審者作答內容勾選");
+  // v1.89.47（Q4 B）：舊子類編輯器已移除，元件只剩六類方塊（只設定負責小組）。
+  assert(comp.includes("儲存負責小組設定"), "六類方塊編輯器應有隻存負責組別的儲存鈕");
+  assert(comp.includes("設定負責工作小組"), "六類方塊編輯器應有負責小組設定標題");
+  assert(comp.includes("負責品管組／工作小組"), "六類方塊編輯器應有負責組別下拉");
+  assert(!comp.includes("儲存此子類設定"), "舊子類編輯器應已移除");
 });
 
 check("規則層不需改：systemParams／reviewCases 無欄位白名單", () => {

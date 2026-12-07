@@ -508,13 +508,17 @@ check("接線（靜態）：三檔含 v2 入口與按鈕文字", () => {
   assert(settings.includes("負責品管組／工作小組"), "子類編輯器應有負責品管組／工作小組區塊");
   assert(settings.includes("settings.responsibleGroups"), "子類編輯器儲存應寫入 settings.responsibleGroups");
   assert(settings.includes("依文件自動帶入"), "方塊摘要未設時應顯示依文件自動帶入");
-  assert(settings.includes("恢復預設五關"), "子類編輯器應為五關口徑");
+  // v1.89.47（Q4 B）：舊子類流程編輯器已移除，「恢復預設五關」亦隨之移除
+  // （新案流程一律走 v3 預設八關，不再提供子類流程模板編輯）。
+  assert(!settings.includes("恢復預設五關"), "舊子類編輯器已移除，不應再有恢復預設五關");
   const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(docsPage.includes("提出制定"), "文件清單操作選單應有提出制定");
   assert(docsPage.includes("本次建案負責品管組"), "提出 modal 應有本次建案負責組別改選");
   assert(docsPage.includes("reviewFormGroupSource"), "提出 modal 應顯示負責組別來源");
   assert(docsPage.includes("提出制定審查表"), "內頁草稿送審鈕應改為提出制定審查表");
   assert(docsPage.includes('groups={reviewGroups}'), "文件設定視窗應把 groups 傳給子類流程設定器");
+  // 文件設定視窗的模板編輯器（關卡／恢復預設五關）是文件模板設定，
+  // 不屬於 Q4 B 刪除的「舊子類流程與審核表設定（舊案相容）」區，予以保留。
   assert(docsPage.includes("恢復預設五關"), "文件設定視窗應為五關口徑");
   assert(!docsPage.includes("submitForReview("), "制定送審不應再走舊 submitForReview 直審");
   const myReview = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");

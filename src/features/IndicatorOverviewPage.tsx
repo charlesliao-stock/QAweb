@@ -1424,10 +1424,8 @@ export function IndicatorOverviewPage({
           wide
         >
           <SubCategoryFlowSettings
-            scope="指標"
             settings={settings}
             actor={{ id: actorId, name: actorName }}
-            users={users}
             onSaved={(next) => {
               setSettings(next);
               onAction("送審設定已儲存（只影響該類的新案，已送審案件不受影響）");

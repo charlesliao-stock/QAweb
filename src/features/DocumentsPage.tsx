@@ -2156,10 +2156,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           ))}
           <h3>送審設定（點方塊設定該類負責的工作小組）</h3>
           <SubCategoryFlowSettings
-            scope="文件"
             settings={settings}
             actor={{ id: actorId, name: actorName }}
-            users={reviewFormUsers}
             groups={reviewGroups}
             onSaved={(next) => {
               setSettings(next);

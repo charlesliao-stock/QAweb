@@ -503,10 +503,13 @@ service cloud.firestore {
     }
 
     // 系統公告（v1.88.35 儀表板設定）：登入者可讀（前端再依對象／有效期過濾）；
-    // 建立／刪除僅系統管理員；更新限管理員，或本人僅在 readBy 加入自己職編。
+    // 建立限系統管理員與品管組召集人（v1.89.47，Q1 A：召集人核准生效後
+    // 直接發站內公告，不需再經管理員補發）；刪除僅系統管理員；
+    // 更新限管理員，或本人僅在 readBy 加入自己職編。
     match /announcements/{id} {
       allow get, list: if isAuthed();
-      allow create, delete: if isAdmin();
+      allow create: if isAdmin() || hasRole('品管組召集人');
+      allow delete: if isAdmin();
       allow update: if isAdmin() || (
         isAuthed()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])

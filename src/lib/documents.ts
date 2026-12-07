@@ -409,9 +409,8 @@ export function validateSubCategoryFlowSteps(
 }
 
 /** 子類審核流程／審核表欄位設定對象（示意圖子類方塊）：
- * 文件 6 類以類別名為 key；指標 3 類以「護理指標／結果類」等模板 key 為準。
- * 「作業標準」目前不在 DOCUMENT_CATEGORIES（程式五類無此類），設定卡照列、
- * 流程可先配好，但目前沒有文件會套用（待定案是否加進文件類別）。
+ * 文件 5 類以類別名為 key；指標 3 類以「護理指標／結果類」等模板 key 為準。
+ * 「作業標準」已於 v1.89.47（Q3 A）移除：程式五類無此類，設定卡不再列出。
  */
 export interface SubCategoryFlowTarget {
   /** 方塊顯示名（文件：類別名；指標：結果指標／過程指標／結構指標） */
@@ -426,7 +425,6 @@ export const DOCUMENT_FLOW_TARGETS: SubCategoryFlowTarget[] = [
   { label: "照護標準", category: "照護標準", subCategory: "" },
   { label: "護理技術", category: "護理技術", subCategory: "" },
   { label: "作業指導書", category: "作業指導書", subCategory: "" },
-  { label: "作業標準", category: "作業標準", subCategory: "" },
   { label: "護理指標", category: "護理指標", subCategory: "" },
   { label: "衛教教材", category: "衛教教材", subCategory: "" },
 ];
@@ -999,7 +997,13 @@ export function canDecideStep(
   // 專家關（v1 舊案相容＋v3 新案）：專家無對應職稱／角色，須先具名指派，
   // 否則無人可審（刻意擋下）。v3 專家由送審人自選（具名寫入關卡 assigneeId），
   // 具名者已在上方「assigneeId === actor.id」放行。
+  // v1.89.47（Q2 A，院外專家代寫）：專家關未具名指派時（簽名模式），
+  // 幹事可以代寫方式簽核（打字或手寫簽名，簽名人為專家本人，經手人記代寫者；
+  // 管理員已在上方放行）。
   if (step.role === "專家") {
+    if (!step.assigneeId && actor.roles.includes(ORG_ROLE_OFFICER)) {
+      return { ok: true, reason: "" };
+    }
     return { ok: false, reason: "專家須先具名指派（請送審人自選專家，或管理員／幹事指定專家職編與姓名）。" };
   }
   return { ok: false, reason: `此關卡須由「${step.role}」審核。` };

@@ -923,7 +923,8 @@ export function requestCaseRevision(
 
 /**
  * 提交回覆（v3 回覆循環，Q9 B；純函式）：
- * 只限待回覆的指定回覆者本人（或管理員代辦）；回覆說明必填。
+ * 只限待回覆的指定回覆者本人（或管理員代辦）；回覆說明、附件皆為選填
+ * （v1.89.47 新需求 3：申請人回覆時回覆說明不一定要有）。
  * 回覆後狀態回「審核中」，該輪移入 replyRounds（replyCount＋1），
  * 並把回覆關到要求關之間的已核准關卡重置為「待審核」（回到組員審核關重審；
  * 要求關本身維持待審核，不動；已核准的專家／督導關不受影響——
@@ -942,9 +943,6 @@ export function submitCaseReply(
   }
   if (!actor.isAdmin && !isReplyTarget(item, actor.id)) {
     return { ok: false, reason: "只有被指定的回覆者可以提交回覆。" };
-  }
-  if (!note.trim()) {
-    return { ok: false, reason: "請填寫回覆說明。" };
   }
   const now = new Date().toISOString();
   const completed: ReviewCaseReply = {
@@ -1256,6 +1254,11 @@ export interface ReviewCaseEffect {
  * - 核准：記決定；全部關卡核准 → 狀態「核准生效」，回 effect（呼叫端套用主檔）。
  * - 退回：原因必填；整鏈重置、狀態改「退回」，呼叫端依 docStatusAfterCaseReturn
  *   恢復文件狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。
+ * - v1.89.47（新需求 3／Q5 A）：審核意見通過與要求修改都要留——核准時
+ *   亦須填寫審核意見（note 必填），未填擋下；公告關是召集人的公告動作
+ *   （非審核意見，召集人意見已留於召集人關），不要求意見。
+ *   簽名模式下簽名人與經手人不同時，history 註記「代寫」
+ *   （院外專家無職編，由幹事／管理員代寫，見 Q2 A）。
  * - 送關檢查（2026-12-06，D10 預設值 (a) 硬擋）：核准時檢查下一關是否已有
  *   確定的承接人（具名指派，或依現行資格邏輯至少有一位候選人，
  *   見 orgStructure.stepHasCandidate；D11 舊案亦以此為準，不回填預設承接人）；
@@ -1287,6 +1290,10 @@ export function decideCaseStep(
   if (!gate.ok) return gate;
   if (decision === "退回" && !note.trim()) {
     return { ok: false, reason: "退回時必須填寫原因。" };
+  }
+  const isAnnounceStep = item.approvalSteps[index]?.role === "公告";
+  if (decision === "核准" && !isAnnounceStep && !note.trim()) {
+    return { ok: false, reason: "核准時請填寫審核意見（通過與要求修改皆須留下審核意見）。" };
   }
   const signerName = signer?.name.trim() ?? "";
   if (decision === "核准" && signer && !signerName) {
@@ -1332,14 +1339,13 @@ export function decideCaseStep(
   const historyNote = [
     note.trim(),
     signerName
-      ? `簽核方式：${signer?.method ?? "打字簽名"}（簽名人 ${signerName}，經手 ${actor.name}）`
+      ? `簽核方式：${signer?.method ?? "打字簽名"}（簽名人 ${signerName}，經手 ${actor.name}${signerName !== actor.name ? "，代寫" : ""}）`
       : "",
   ]
     .filter(Boolean)
     .join("；");
   // v3 公告接縫：核准公告關時記下公告狀態／時間／公告者／管道（Q4 C：KM＋站內公告），
   // 實際公告寫入動作由呼叫端（包 C）執行。
-  const isAnnounceStep = item.approvalSteps[index]?.role === "公告";
   const next: ReviewCase = {
     ...item,
     approvalSteps: steps,

@@ -6,8 +6,8 @@
 * - KM 為院外系統、無 API 可寫：系統內「同步公告 KM」以文件主檔 workNotes
 * 上傳 KM 勾選＋日期記錄（見 MyReviewPage 公告流程），非真的寫入 KM。
 * - 站內公告內文由 buildCaseAnnouncement 組裝，實際寫入 announcements
-* 集合由呼叫端執行（firestore.rules 規定建立僅管理員；召集人非管理員時
-* 寫入會被擋，呼叫端須提示管理員補發，見 MyReviewPage.publishAnnouncement）。
+* 集合由呼叫端執行（firestore.rules：建立限管理員與品管組召集人，
+* v1.89.47 Q1 A；寫入失敗時呼叫端須提示管理員補發，見 MyReviewPage.publishAnnouncement）。
 */
 import { getDownloadURL, getStorage, ref, uploadBytes} from "firebase/storage";
 import { getFirebaseApp} from "./firebase";

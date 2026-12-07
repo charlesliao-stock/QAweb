@@ -88,7 +88,6 @@ import {
 } from "../lib/reviewCases";
 import {
   computeWizardProgress,
-  isCheckItemDefaultNotApplicable,
   isReviewFormReadyForLeader,
   resolveReviewFormTemplate,
   resolveWizardCheckItems,
@@ -250,15 +249,20 @@ export function MyReviewPage({
   // v1.89.46：初始頁籤由側邊欄直達帶入；頁內切換同步回寫 App（側邊欄高亮）。
   const [subTab, setSubTabState] = useState<ReviewWorkbenchTab>(initialTab ?? "review");
   const setSubTab = (tab: ReviewWorkbenchTab) => {
+    // A2：一次只呈現一件——切換子頁時回到列表（不殘留上一頁的單件檢視）。
+    setExpandedId("");
     setSubTabState(tab);
     onTabChange?.(tab);
   };
   // 進度查詢 modal（點選案件後看完整流程，含待回覆節點）。
   const [progressModalCase, setProgressModalCase] = useState<ReviewCase | null>(null);
   // 要求修改表單（v3 回覆循環；展開中案件共用，展開切換時清空）。
-  const [showRevisionForm, setShowRevisionForm] = useState(false);
+  // v1.89.47（Q5 A）：審核通過為待選項目（勾選項）——勾選送往下一關，
+  // 未勾選走要求修改／回覆流程；審核意見（decisionNote）兩路皆須填寫。
   const [revisionTarget, setRevisionTarget] = useState<ReviewCaseReplyTargetKind>("申請人");
-  const [revisionReason, setRevisionReason] = useState("");
+  const [approveChecked, setApproveChecked] = useState(false);
+  // 專家簽核手寫簽名（B2 代寫：打字或手寫擇一；簽名人為專家本人，經手人記代寫者）。
+  const [expertSigDrawn, setExpertSigDrawn] = useState(false);
   // 回覆表單（待回覆案件用）。
   const [replyNote, setReplyNote] = useState("");
   const [replyFile, setReplyFile] = useState<File | null>(null);
@@ -280,8 +284,8 @@ export function MyReviewPage({
     setPublicSigDraft(item.publicSignature ? { ...item.publicSignature } : null);
     setSigDrawn(false);
     setSignerName("");
-    setShowRevisionForm(false);
-    setRevisionReason("");
+    setExpertSigDrawn(false);
+    setApproveChecked(false);
     setReplyNote("");
     setReplyFile(null);
     setAttachFile(null);
@@ -418,7 +422,8 @@ export function MyReviewPage({
         : (targetDoc?.subCategory ?? "");
     const template = resolveReviewFormTemplate(category);
     const formFields = normalizeReviewFormFields(item.reviewFormFields);
-    const fields = resolveWizardCheckItems(template, formFields);
+    // v1.89.47（新需求 1）：確認項目只顯示與該子類相關者（子類篩選在轉接時完成）。
+    const fields = resolveWizardCheckItems(template, formFields, subCategory);
     return { targetDoc, targetIndicator, category, subCategory, template, formFields, fields };
   };
 
@@ -463,6 +468,11 @@ export function MyReviewPage({
   const updateCaseLocal = (next: ReviewCase) => {
     setCases((current) => current.map((row) => (row.id === next.id ? next : row)));
   };
+
+  // A2：一次只呈現一件——展開某案時，該子頁只呈現該案內容（列表隱藏）；
+  // 派工／審核／回覆完成後回到列表，不自動跳下一件（由列表處點選另一件）。
+  const visibleCases = (list: ReviewCase[]): ReviewCase[] =>
+    expandedId ? list.filter((item) => item.id === expandedId) : list;
   const updateDocLocal = (next: GuidelineDoc) => {
     setDocs((current) => current.map((row) => (row.id === next.id ? next : row)));
   };
@@ -625,7 +635,14 @@ export function MyReviewPage({
     const index = currentCaseStepIndex(item);
     if (index < 0) { setError("目前無待審關卡。"); return; }
     const step = item.approvalSteps[index];
+    // v1.89.47（新需求 3／Q5 A）：審核意見通過與要求修改都要留——核准時
+    // 亦須填寫審核意見（公告關是公告動作，不要求意見）。
+    if (decision === "核准" && step.role !== "公告" && !decisionNote.trim()) {
+      setError("核准時請填寫審核意見（通過與要求修改皆須留下審核意見）。");
+      return;
+    }
     // 簽名模式（舊案專家關無指派，無法指定人員）：打字簽名，送出日期即簽屬日期。
+    // v1.89.47（Q2 A，院外專家代寫）：幹事／管理員代寫時，打字或手寫簽名皆可。
     const signMode = decision === "核准" && reviewAuthMode(step) === "sign";
     if (signMode && !signerName.trim()) {
       setError("本關以簽名／打字方式簽核，請先輸入簽名人姓名。");
@@ -638,7 +655,7 @@ export function MyReviewPage({
       decision,
       decisionNote,
       scopeFor(item),
-      signMode ? { name: signerName, method: "打字簽名" } : undefined,
+      signMode ? { name: signerName, method: expertSigDrawn ? "手寫簽名" : "打字簽名" } : undefined,
       // 送關檢查用（D10）：核准時檢查下一關是否已有確定的承接人。
       users,
     );
@@ -655,6 +672,10 @@ export function MyReviewPage({
       updateCaseLocal(result.reviewCase);
       setDecisionNote("");
       setSignerName("");
+      setExpertSigDrawn(false);
+      setApproveChecked(false);
+      // A2：審核後回到列表，不自動跳下一件（由列表處點選另一件）。
+      setExpandedId("");
       if (result.effect) {
         const message = await applyEffect(result.effect, result.reviewCase);
         // v3 公告關核准（Q5 A）：召集人按「公告」後，系統同步公告 KM 與站內公告
@@ -712,8 +733,8 @@ export function MyReviewPage({
   };
 
   /** 公告同步寫入（v1.89.45 包 C，Q4 C）：站內公告寫 announcements 集合；
-   * firestore.rules 規定建立僅管理員，召集人非管理員時寫入會被擋——
-   * 失敗不擋案件（案件本身已核准生效、announceStatus 已公告），
+   * firestore.rules 已放寬（v1.89.47，Q1 A）：召集人可直接建立站內公告，
+   * 不需再經管理員補發；失敗不擋案件（案件本身已核准生效、announceStatus 已公告），
    * 回傳明確提示請管理員補發。KM 以文件主檔 workNotes 記錄（見 announceDocPatch）。 */
   const publishAnnouncement = async (reviewCase: ReviewCase): Promise<string> => {
     const announceDate =
@@ -729,7 +750,7 @@ export function MyReviewPage({
       });
       return `站內公告已發布（${announceDate}，KM 已記錄於文件主檔）`;
     } catch {
-      return `站內公告發布失敗（僅管理員可建立系統公告，請管理員補發；KM 已記錄於文件主檔）`;
+      return `站內公告發布失敗（請管理員補發；KM 已記錄於文件主檔）`;
     }
   };
 
@@ -796,11 +817,17 @@ export function MyReviewPage({
   };
 
   /** 要求修改（v3 回覆循環，Q8／Q9 B）：目前待審關的決定者指定回覆對象，
-   * 案件改「待回覆」，不改任何關卡決定、不計整案退回。 */
+   * 案件改「待回覆」，不改任何關卡決定、不計整案退回。
+   * v1.89.47（Q5 A）：審核意見即要求修改原因（與核准共用同一欄審核意見，
+   * 通過與要求修改都要留）；送出後回到列表，不自動跳下一件。 */
   const requestRevision = async (item: ReviewCase) => {
     const index = currentCaseStepIndex(item);
     if (index < 0) {
       setError("目前無待審關卡。");
+      return;
+    }
+    if (!decisionNote.trim()) {
+      setError("要求修改時請填寫審核意見（通過與要求修改皆須留下審核意見）。");
       return;
     }
     const result = requestCaseRevision(
@@ -808,7 +835,7 @@ export function MyReviewPage({
       index,
       actor,
       revisionTarget,
-      revisionReason,
+      decisionNote,
       scopeFor(item),
     );
     if (!result.ok || !result.reviewCase) {
@@ -825,8 +852,10 @@ export function MyReviewPage({
         `${item.targetCode}｜第 ${index + 1} 關要求修改，請${revisionTarget}回覆`,
       );
       updateCaseLocal(result.reviewCase);
-      setRevisionReason("");
-      setShowRevisionForm(false);
+      setDecisionNote("");
+      setApproveChecked(false);
+      // A2：要求修改後回到列表，不自動跳下一件（由列表處點選另一件）。
+      setExpandedId("");
       onAction(
         `已要求修改：請${result.reviewCase.replyPending?.targetKind} ${result.reviewCase.replyPending?.targetName} 回覆`,
       );
@@ -893,6 +922,8 @@ export function MyReviewPage({
       updateCaseLocal(result.reviewCase);
       setReplyNote("");
       setReplyFile(null);
+      // A2：回覆後回到列表，不自動跳下一件（由列表處點選另一件）。
+      setExpandedId("");
       onAction(`已回覆（第 ${pending.round} 輪），回到「${pending.returnStepRole}」關重審`);
     } catch (cause) {
       setError(toErrorMessage(cause, "回覆儲存失敗，請確認權限與資料庫連線。"));
@@ -928,6 +959,8 @@ export function MyReviewPage({
       await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長指派審查員", `${item.targetCode}｜指派 ${member.name}（${member.staffId}），案件進入審核中`);
       updateCaseLocal(result.reviewCase);
       setAssignMemberId("");
+      // A2：派工後回到列表，不自動跳下一件（由列表處點選另一件）。
+      setExpandedId("");
       onAction(`已指派審查員 ${member.name}，案件進入審核中`);
     } catch (cause) {
       setError(toErrorMessage(cause, "指派儲存失敗，請確認權限與資料庫連線。"));
@@ -968,6 +1001,8 @@ export function MyReviewPage({
     try {
       await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長送行政審查", `${item.targetCode}｜廢止案直接進行政審查（執行幹事→召集人→副主任）`);
       updateCaseLocal(result.reviewCase);
+      // A2：派工（收案）後回到列表，不自動跳下一件（由列表處點選另一件）。
+      setExpandedId("");
       onAction("廢止案已送行政審查：執行幹事→召集人→副主任");
     } catch (cause) {
       setError(toErrorMessage(cause, "送行政審查儲存失敗，請確認權限與資料庫連線。"));
@@ -998,22 +1033,16 @@ export function MyReviewPage({
     }
   };
 
-  /** 確認事項草稿切換（標不適用時一併取消勾選；儲存前只改本地，進度即時更新）。 */
-  const toggleChecklist = (id: string, key: "checked" | "notApplicable") => {
+  /** 確認事項草稿切換（v1.89.47：只剩勾選，不再有「本案不適用」；儲存前只改本地，進度即時更新）。 */
+  const toggleChecklist = (id: string) => {
     setChecklistDraft((current) => {
       const row = current.find((entry) => entry.id === id);
       if (!row) {
-        return [
-          ...current,
-          { id, checked: key === "checked", notApplicable: key === "notApplicable" },
-        ];
+        return [...current, { id, checked: true, notApplicable: false }];
       }
-      const next = {
-        ...row,
-        [key]: !row[key],
-        ...(key === "notApplicable" && !row.notApplicable ? { checked: false } : {}),
-      };
-      return current.map((entry) => (entry.id === id ? next : entry));
+      return current.map((entry) =>
+        entry.id === id ? { ...entry, checked: !entry.checked } : entry,
+      );
     });
   };
 
@@ -1431,8 +1460,17 @@ export function MyReviewPage({
                           aria-label="打字簽名"
                         />
                       </label>
+                      <label className="form-field">
+                        手寫簽名（與打字擇一）
+                        <SignaturePad
+                          onDrawn={() => setExpertSigDrawn(true)}
+                          onClear={() => setExpertSigDrawn(false)}
+                        />
+                      </label>
                       <p className="settings-note">
-                        本關審查者無法在系統預先指定（如醫師、外部專家），以打字簽名方式簽核。
+                        本關審查者無法在系統預先指定（如醫師、院外專家），以簽名方式簽核：
+                        打字輸入審查者姓名，或手寫簽名皆可。院外專家無職編時，可由幹事／管理員
+                        代寫（簽名人為專家本人，系統記錄代寫經手人）。
                         送出日期即為簽屬日期，送出後系統自動帶入當日日期，不需另填簽名日期。
                       </p>
                     </>
@@ -1458,14 +1496,29 @@ export function MyReviewPage({
                     </div>
                   )}
                   <label className="form-field">
-                    核准意見／退回原因（退回、退回上一關時必填）
+                    審核意見（通過與要求修改皆須填寫）
                     <textarea
                       className="text-input"
                       value={decisionNote}
                       onChange={(event) => setDecisionNote(event.target.value)}
-                      placeholder="退回／退回上一關時請填寫具體原因；核准可留空"
+                      placeholder="請填寫審核意見：通過請寫通過理由；要求修改請寫具體修改項目（即要求修改原因）；退回／退回上一關時請填寫具體原因"
                     />
                   </label>
+                  {currentStep.role !== "公告" && (
+                    <label className="form-field">
+                      <input
+                        type="checkbox"
+                        checked={approveChecked}
+                        onChange={(event) => {
+                          setApproveChecked(event.target.checked);
+                          if (!event.target.checked) {
+                            setRevisionTarget(REPLY_TARGETS_BY_ROLE[currentStep.role]?.[0] ?? "申請人");
+                          }
+                        }}
+                      />{" "}
+                      審核通過（勾選後送往下一關；未勾選則走要求修改／回覆流程）
+                    </label>
+                  )}
                   <div className="capa-action-bar">
                     {index > 0 && (
                       <button
@@ -1478,22 +1531,6 @@ export function MyReviewPage({
                         退回上一關
                       </button>
                     )}
-                    {REPLY_TARGETS_BY_ROLE[currentStep.role] && (
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        onClick={() => {
-                          setShowRevisionForm((value) => !value);
-                          if (!showRevisionForm) {
-                            setRevisionTarget(REPLY_TARGETS_BY_ROLE[currentStep.role][0]);
-                          }
-                        }}
-                        disabled={saving}
-                        title="要求修改：指定回覆對象回覆後回到重審關（不計整案退回）"
-                      >
-                        {showRevisionForm ? "取消要求修改" : "要求修改…"}
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="button button-secondary"
@@ -1502,67 +1539,65 @@ export function MyReviewPage({
                     >
                       退回修改
                     </button>
-                    <button
-                      type="button"
-                      className="button button-primary"
-                      onClick={() => void decide(item, "核准")}
-                      disabled={saving}
-                    >
-                      {currentStep.role === "公告"
-                        ? "公告（最後一關：公告並生效）"
-                        : index === item.approvalSteps.length - 1
-                          ? "核准（最後一關：核准生效）"
-                          : "核准，進下一關"}
-                    </button>
+                    {(approveChecked || currentStep.role === "公告") && (
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => void decide(item, "核准")}
+                        disabled={saving || (currentStep.role !== "公告" && !decisionNote.trim())}
+                        title={currentStep.role === "公告" ? "" : "請先勾選「審核通過」並填寫審核意見"}
+                      >
+                        {currentStep.role === "公告"
+                          ? "公告（最後一關：公告並生效）"
+                          : index === item.approvalSteps.length - 1
+                            ? "核准（最後一關：核准生效）"
+                            : "核准，進下一關"}
+                      </button>
+                    )}
                   </div>
-                  {showRevisionForm && REPLY_TARGETS_BY_ROLE[currentStep.role] && (
-                    <div>
-                      <label className="form-field">
-                        指定回覆對象
-                        <select
-                          className="text-input"
-                          value={revisionTarget}
-                          onChange={(event) =>
-                            setRevisionTarget(event.target.value as ReviewCaseReplyTargetKind)
-                          }
-                          aria-label="指定回覆對象"
-                        >
-                          {REPLY_TARGETS_BY_ROLE[currentStep.role].map((target) => (
-                            <option key={target} value={target}>
-                              {target}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="form-field">
-                        要求修改原因（必填）
-                        <textarea
-                          className="text-input"
-                          value={revisionReason}
-                          onChange={(event) => setRevisionReason(event.target.value)}
-                          placeholder="請填寫具體修改項目"
-                        />
-                      </label>
-                      <div className="capa-action-bar">
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          onClick={() => void requestRevision(item)}
-                          disabled={saving || !revisionReason.trim()}
-                        >
-                          送出要求修改
-                        </button>
+                  {!approveChecked &&
+                    currentStep.role !== "公告" &&
+                    REPLY_TARGETS_BY_ROLE[currentStep.role] && (
+                      <div>
+                        <label className="form-field">
+                          指定回覆對象
+                          <select
+                            className="text-input"
+                            value={revisionTarget}
+                            onChange={(event) =>
+                              setRevisionTarget(event.target.value as ReviewCaseReplyTargetKind)
+                            }
+                            aria-label="指定回覆對象"
+                          >
+                            {REPLY_TARGETS_BY_ROLE[currentStep.role].map((target) => (
+                              <option key={target} value={target}>
+                                {target}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="capa-action-bar">
+                          <button
+                            type="button"
+                            className="button button-primary"
+                            onClick={() => void requestRevision(item)}
+                            disabled={saving || !decisionNote.trim()}
+                            title="未勾選「審核通過」時走要求修改／回覆流程：上方審核意見即為要求修改原因"
+                          >
+                            送出要求修改
+                          </button>
+                        </div>
+                        <p className="settings-note">
+                          未勾選「審核通過」時走要求修改／回覆流程：上方審核意見即為要求修改原因，
+                          送出後案件改為「待回覆」，被指定者回覆後回到重審關；原關卡決定不變、不計整案退回。
+                          {currentStep.role === "組長" ||
+                          currentStep.role === "品管組召集人" ||
+                          currentStep.role === "副主任"
+                            ? "組長／召集人／副主任要求時，回覆後回到組員審核關。"
+                            : "專家／督導／組員審核要求時，回覆後回到要求的那一關。"}
+                        </p>
                       </div>
-                      <p className="settings-note">
-                        要求修改後案件改為「待回覆」，被指定者回覆後回到重審關；原關卡決定不變、不計整案退回。
-                        {currentStep.role === "組長" ||
-                        currentStep.role === "品管組召集人" ||
-                        currentStep.role === "副主任"
-                          ? "組長／召集人／副主任要求時，回覆後回到組員審核關。"
-                          : "專家／督導／組員審核要求時，回覆後回到要求的那一關。"}
-                      </p>
-                    </div>
-                  )}
+                    )}
                 </>
               ) : (
                 <p className="capa-warning-inline">
@@ -1608,7 +1643,7 @@ export function MyReviewPage({
                     : `${step.pct >= 100 ? "✓ " : ""}${step.label} ${step.pct}%`}
               </span>
             ))}
-            <span>※ 不適用項目不列入計算</span>
+            <span>※ 確認事項只列出與本類別相關的項目，全部勾選完才算完成</span>
           </div>
         </div>
 
@@ -1662,27 +1697,48 @@ export function MyReviewPage({
               </span>
             </h3>
             <p>
+              <b>審查結果（請參考後回覆）：</b>
+              第 {item.replyPending.fromStepIndex + 1} 關（{item.replyPending.fromStepRole}）審核後要求修改。
+            </p>
+            <p>
               <b>要求者：</b>
               第 {item.replyPending.fromStepIndex + 1} 關（{item.replyPending.fromStepRole}）
               {maskName(item.replyPending.requestedByName)} ·{" "}
               {item.replyPending.requestedAt.slice(0, 10)}
             </p>
             <p>
-              <b>要求修改原因：</b>
+              <b>審核意見（要求修改原因）：</b>
               {item.replyPending.reason}
             </p>
             <p>
               <b>回覆後回到：</b>「{item.replyPending.returnStepRole}」關重審
             </p>
+            {item.approvalSteps.some((step) => step.decision === "核准" && step.note) && (
+              <>
+                <p>
+                  <b>已通過關卡的審核意見（供回覆參考）：</b>
+                </p>
+                {item.approvalSteps.map((step, stepIndex) =>
+                  step.decision === "核准" && step.note ? (
+                    <p key={`${step.phase}-${step.role}-${stepIndex}`}>
+                      <small>
+                        第 {stepIndex + 1} 關（{step.role}）
+                        {step.decidedBy ? ` ${maskName(step.decidedBy)}` : ""}：{step.note}
+                      </small>
+                    </p>
+                  ) : null,
+                )}
+              </>
+            )}
             {isReplyTarget(item, actorId) || isAdmin ? (
               <>
                 <label className="form-field">
-                  回覆說明（必填）
+                  回覆說明（選填）
                   <textarea
                     className="text-input"
                     value={replyNote}
                     onChange={(event) => setReplyNote(event.target.value)}
-                    placeholder="請填寫回覆說明（已如何修改）"
+                    placeholder="請填寫回覆說明（已如何修改；可空，附件亦可空）"
                   />
                 </label>
                 <label className="form-field">
@@ -1699,7 +1755,8 @@ export function MyReviewPage({
                     type="button"
                     className="button button-primary"
                     onClick={() => void submitReply(item)}
-                    disabled={saving || !replyNote.trim()}
+                    disabled={saving}
+                    title="回覆說明與附件皆為選填"
                   >
                     送出回覆
                   </button>
@@ -1943,8 +2000,8 @@ export function MyReviewPage({
           </h3>
           <p className="settings-note">
             大綱與編排依送審項目而不同；字型、參考資料、內容、圖／影音來源為共通項目
-            （衛教教材的內容多一項民眾表面效度）。標示「本案不適用」的項目不列入進度追蹤、
-            不計入完成度分母。
+            （衛教教材的內容多一項民眾表面效度）。只列出與本文件類別相關的確認項目，
+            全部勾選完才算完成（未完成無法送組長，可先暫存）。
           </p>
           {!canEditForm && (
             <p className="capa-warning-inline">
@@ -1963,33 +2020,19 @@ export function MyReviewPage({
               </p>
               {group.items.map((field) => {
                 const state = draftById.get(field.id);
-                const notApplicable =
-                  state?.notApplicable ??
-                  isCheckItemDefaultNotApplicable(field, subCategory);
                 const checked = state?.checked ?? false;
                 return (
-                  <div
-                    key={field.id}
-                    className={`review-wizard-check${notApplicable ? " na" : ""}`}
-                  >
+                  <div key={field.id} className="review-wizard-check">
                     <button
                       type="button"
                       className="review-wizard-check-btn"
-                      disabled={!canEditForm || notApplicable}
-                      onClick={() => toggleChecklist(field.id, "checked")}
+                      disabled={!canEditForm}
+                      onClick={() => toggleChecklist(field.id)}
                       aria-pressed={checked}
                       aria-label={field.text}
                     >
                       <span className="review-wizard-box">{checked ? "✓" : ""}</span>
                       <span>{field.text}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-outline button-sm"
-                      disabled={!canEditForm}
-                      onClick={() => toggleChecklist(field.id, "notApplicable")}
-                    >
-                      {notApplicable ? "取消不適用" : "本案不適用"}
                     </button>
                   </div>
                 );
@@ -2400,7 +2443,7 @@ export function MyReviewPage({
       <PageHeading page="my-review" />
       <p className="settings-note">
         審核作業（新案走新流程 v3，舊案 v1／v2 進行中案件走完舊流程）：待派工（組長派工，含待指派／待組長分派）／待審核（輪到你審核）／待回覆（等你回覆修改）／進度查詢（與你相關的案件，顯示最後審核進度＋日期，點選看完整流程）。
-        四子頁只顯示與自己相關的項目；標題旁數字為該子頁待處理件數（新派）。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止、制定初版列正式）。
+        四子頁只顯示與自己相關的項目；標題旁數字為該子頁待處理件數（新派）。派工／審核一次只呈現一件，完成後回到列表，由列表處點選另一件。審核意見通過與要求修改都要留（勾選「審核通過」送往下一關，未勾選走要求修改／回覆流程）；回覆說明與附件為選填。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止、制定初版列正式）。
       </p>
       {launchNotice && <div className="review-launch-notice" role="status">{launchNotice}<button type="button" aria-label="關閉提示" onClick={() => setLaunchNotice("")}><X size={16} /></button></div>}
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
@@ -2446,12 +2489,26 @@ export function MyReviewPage({
               進度查詢
             </button>
           </div>
+          {expandedId && (
+            <div className="capa-action-bar">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setExpandedId("")}
+              >
+                ← 回列表
+              </button>
+              <span className="settings-note">
+                一次只呈現一件：派工／審核／回覆完成後回到列表，由列表處點選另一件。
+              </span>
+            </div>
+          )}
           {subTab === "assign" && (
             <ListPanel title="待派工" count={assignCases.length}>
               {assignCases.length === 0 ? (
                 <p className="muted-text">目前沒有待你派工的案件（待指派／待組長分派，或專業審查通過後待指派組員）。</p>
               ) : (
-                assignCases.map((item) => renderCase(item))
+                visibleCases(assignCases).map((item) => renderCase(item))
               )}
             </ListPanel>
           )}
@@ -2460,7 +2517,7 @@ export function MyReviewPage({
               {todoCases.length === 0 ? (
                 <p className="muted-text">目前沒有輪到你審核的案件。</p>
               ) : (
-                todoCases.map((item) => renderCase(item))
+                visibleCases(todoCases).map((item) => renderCase(item))
               )}
             </ListPanel>
           )}
@@ -2469,7 +2526,7 @@ export function MyReviewPage({
               {replyCases.length === 0 ? (
                 <p className="muted-text">目前沒有待你回覆的案件。</p>
               ) : (
-                replyCases.map((item) => renderCase(item))
+                visibleCases(replyCases).map((item) => renderCase(item))
               )}
             </ListPanel>
           )}
@@ -2478,7 +2535,7 @@ export function MyReviewPage({
               {progressCases.length === 0 ? (
                 <p className="muted-text">目前沒有與你相關的案件。</p>
               ) : (
-                progressCases.map((item) =>
+                visibleCases(progressCases).map((item) =>
                   renderCase(item, {
                     showProgress: true,
                     onShowProgress: (target) => setProgressModalCase(target),

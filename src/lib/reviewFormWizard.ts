@@ -15,9 +15,18 @@
  * 由 `resolveWizardCheckItems(template, reviewCase.reviewFormFields)` 轉接；
  * 快照為空／舊案時全部顯示。欄位設定模型唯一來源是 documents.ts，本檔不另訂。
  *
- * v2（2026-12-06 審查流程改版，Q1）：新增 isReviewFormReadyForLeader——
- * 提出人送組長前的「內容完成」判定（適用內容關 100% 才算完成，廢止案只看廢止理由）。
- * 核准閘門本身仍不引用 wizard 進度（decideCaseStep 不檢查），完成檢查只擋「送組長」。
+ * v1.89.47（2026-12-07，審查流程新需求 1）：確認事項只呈現與該文件類別
+ * 相關的項目供勾選，其他類別的項目不出現，也不再呈現「不適用」選項；
+ * 進度改按顯示的適用項目計算（全部勾選完才算完成）。舊「不適用」機制
+ * （isCheckItemDefaultNotApplicable／checklist.notApplicable 標記）已移除：
+ * 子類對不上的大綱變體直接不列出，不再以「預設不適用」計入分母；
+ * 舊案 formChecklist 內的 notApplicable 標記僅作資料相容保留，進度計算
+ * 不再採計（該項目未勾選即計為未完成，顯示與否以子類篩選為準）。
+ * 類別對照以送審設定六類為準（見 SubCategoryFlowSettings
+ * REVIEW_SUBMISSION_TARGETS）：專科照護標準＝照護標準／專科、
+ * 照護標準(管路)＝照護標準／管路，其餘四類以類別 key 對照；
+ * 大綱變體以 appliesToSubCategories 對照子類（子類為空或無法對應時
+ * 全部顯示，不擅自排除）。
  */
 import type { DocumentApprovalStep, ReviewFormFieldSettings } from "./documents";
 import type { ReviewCase } from "./reviewCases";
@@ -379,13 +388,27 @@ export function resolveReviewFormTemplate(category: string): ReviewFormTemplate 
  * - confirmItems 以群組為 key（與 REVIEW_CONFIRM_ITEMS 同名）；群組值為 false 即濾掉該群組
  *   全部項目，未列／未知 key 不影響顯示（與 documents.visibleConfirmItems 同一規則）。
  * - 快照建案時已套用「衛教表面效度只限衛教教材」強制規則，此處不再重算。
+ * - v1.89.47（新需求 1）：只顯示與該子類相關的項目——大綱變體有
+ *   appliesToSubCategories 時，只列出包含本案子類者（子類為空或無法對應時
+ *   全部顯示，不擅自排除）；不再呈現「不適用」選項，進度按顯示項目計算。
  */
 export function resolveWizardCheckItems(
   template: ReviewFormTemplate,
   settings?: ReviewFormFieldSettings | null,
+  subCategory = "",
 ): ReviewFormCheckItem[] {
-  if (!settings) return [...template.items];
-  return template.items.filter((item) => settings.confirmItems?.[item.group] !== false);
+  const sub = subCategory.trim();
+  // 子類為空，或無法對應到任一已知子類時，全部顯示，不擅自排除。
+  const knownSubCategories = new Set(
+    template.items.flatMap((item) => item.appliesToSubCategories ?? []),
+  );
+  const subApplies = sub !== "" && knownSubCategories.has(sub);
+  return template.items.filter((item) => {
+    if (settings?.confirmItems?.[item.group] === false) return false;
+    if (!item.appliesToSubCategories) return true;
+    if (!subApplies) return true;
+    return item.appliesToSubCategories.includes(sub);
+  });
 }
 
 /** 審核表確認事項逐項狀態（存於 ReviewCase.formChecklist）。 */
@@ -435,17 +458,6 @@ function isFilled(value: string): boolean {
   return value.trim() !== "";
 }
 
-/** 某確認項目是否預設不適用（子類對不上的大綱變體；子類為空或無法對應時視為適用）。 */
-export function isCheckItemDefaultNotApplicable(
-  item: ReviewFormCheckItem,
-  subCategory: string,
-): boolean {
-  if (!item.appliesToSubCategories) return false;
-  const sub = subCategory.trim();
-  if (!sub) return false;
-  return !item.appliesToSubCategories.includes(sub);
-}
-
 function applyStepProgress(reviewCase: ReviewCase): WizardStepProgress {
   // 必填：編號、主題、影響範圍；理由依 kind（修訂→修訂內容、廢止→廢止理由；
   // 審閱說明可空，不計分母）。
@@ -474,23 +486,12 @@ function applyStepProgress(reviewCase: ReviewCase): WizardStepProgress {
 function confirmStepProgress(
   fields: ReviewFormCheckItem[],
   checklist: ReviewFormChecklistState[],
-  subCategory: string,
 ): WizardStepProgress {
+  // v1.89.47：只計顯示的適用項目（fields 已由 resolveWizardCheckItems 依子類
+  // 篩選）；不再有「不適用」分母排除，舊 notApplicable 標記不採計。
   const stateById = new Map(checklist.map((row) => [row.id, row]));
-  let total = 0;
-  let done = 0;
-  let naCount = 0;
-  for (const item of fields) {
-    const state = stateById.get(item.id);
-    const notApplicable =
-      state?.notApplicable ?? isCheckItemDefaultNotApplicable(item, subCategory);
-    if (notApplicable) {
-      naCount++;
-      continue;
-    }
-    total++;
-    if (state?.checked) done++;
-  }
+  const total = fields.length;
+  const done = fields.filter((item) => stateById.get(item.id)?.checked === true).length;
   const pct = total === 0 ? 100 : Math.round((done / total) * 100);
   return {
     id: "confirm",
@@ -498,8 +499,7 @@ function confirmStepProgress(
     pct,
     done,
     total,
-    detail:
-      `${done} / ${total} 項已勾選` + (naCount > 0 ? `（${naCount} 項不適用不計入）` : ""),
+    detail: `${done} / ${total} 項已勾選`,
   };
 }
 
@@ -560,7 +560,7 @@ function phaseStepProgress(
  * 以 computeWizardProgress 的「內容關」（申請單位填寫／確認事項／民眾簽名）為準，
  * 適用關皆 100% 才算完成；專業／行政審查段與公告關不列入（它們發生在送組長之後）。
  * - 非衛教類民眾簽名不適用（pct null）不計入；衛教教材須三項全完成。
- * - 確認事項全數不適用時該關 pct 為 100，算完成。
+ * - 確認事項顯示項目為 0 時該關 pct 為 100，算完成。
  * - 廢止案（Q3）：只要廢止理由有填即算完成，其餘項目不用填。
  * 本函式只判定「內容是否完成」，不檢查狀態／送件人——送件閘門由
  * reviewCases.submitCaseToLeader 執行（狀態須為待完成內容、須為提出人或管理員）。
@@ -601,9 +601,12 @@ export function isReviewFormReadyForLeader(
 }
 
 /**
- * 六關進度（純函式）：`fields` 為 `resolveWizardCheckItems` 轉接後的顯示欄位；
- * `checklist`／`publicSignature` 取自案內快照（舊案無欄位時傳空值即可）。
+ * 六關進度（純函式）：`fields` 為 `resolveWizardCheckItems` 轉接後的顯示欄位
+ * （v1.89.47：已依子類篩選為適用項目）；`checklist`／`publicSignature`
+ * 取自案內快照（舊案無欄位時傳空值即可）。
  * 公告關不計入總進度分母（pct 為 null，狀態另以 publishable／published 呈現）。
+ * subCategory 保留於參數型別供呼叫端相容（篩選已在 resolveWizardCheckItems
+ * 完成，此處不再使用）。
  */
 export function computeWizardProgress(args: {
   reviewCase: ReviewCase;
@@ -613,9 +616,9 @@ export function computeWizardProgress(args: {
   publicSignature?: PublicSignatureState | null;
   subCategory: string;
 }): WizardProgress {
-  const { reviewCase, template, fields, checklist, publicSignature, subCategory } = args;
+  const { reviewCase, template, fields, checklist, publicSignature } = args;
   const apply = applyStepProgress(reviewCase);
-  const confirm = confirmStepProgress(fields, checklist, subCategory);
+  const confirm = confirmStepProgress(fields, checklist);
   const pub = publicStepProgress(template, publicSignature);
   const professional = phaseStepProgress(
     "professional",

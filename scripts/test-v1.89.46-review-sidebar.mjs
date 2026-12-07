@@ -94,21 +94,22 @@ check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
   assert(app.includes('page === "review-settings" && <ReviewSettingsPage'), "App 應渲染送審設定獨立頁");
   const settingsPage = readFileSync(resolve(ROOT, "src/features/ReviewSettingsPage.tsx"), "utf8");
   assert(settingsPage.includes('PageHeading page="review-settings"'), "送審設定頁應有頁首");
-  assert(settingsPage.includes('scope="文件"'), "送審設定頁應含文件區");
-  assert(settingsPage.includes('scope="指標"'), "送審設定頁應含指標區");
-  assert(settingsPage.includes("hideSubmissionTargets"), "指標區六類方塊不應與文件區重複出現");
+  assert(settingsPage.includes("送審設定"), "送審設定頁應含送審設定區");
+  // v1.89.47（Q4 B）：指標區已移除——文件／指標共用同一份設定，六類方塊只出現一次。
+  assert(!settingsPage.includes("指標送審設定"), "送審設定頁不應再有獨立指標區（與文件區重複）");
+  assert(!settingsPage.includes("hideSubmissionTargets"), "六類方塊隱藏開關應已移除（只出現一次，無需隱藏）");
   assert(settingsPage.includes("loadApprovalSettings"), "送審設定頁應讀同一份設定（與原 Modal 相同來源）");
   assert(settingsPage.includes("SubCategoryFlowSettings"), "送審設定頁應沿用原設定器元件");
   assert(settingsPage.includes("!isAdmin"), "送審設定頁內應再以管理員身分擋一次");
   const flow = readFileSync(resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
-  assert(flow.includes("hideSubmissionTargets?: boolean"), "設定器應支援隱藏六類方塊");
+  assert(!flow.includes("hideSubmissionTargets"), "設定器不應再支援隱藏六類方塊（v1.89.47 Q4 B：指標區已移除）");
 });
 
-check("版號：src/version.ts 與 package.json 同為 1.89.46", () => {
+check("版號：src/version.ts 與 package.json 同為 1.89.47", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.46"'), "src/version.ts 應為 1.89.46");
+  assert(version.includes('VERSION = "1.89.47"'), "src/version.ts 應為 1.89.47");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.46", "package.json 應為 1.89.46");
+  assert(pkg.version === "1.89.47", "package.json 應為 1.89.47");
 });
 
 console.log(`\n${pass} checks passed`);

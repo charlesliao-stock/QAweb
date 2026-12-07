@@ -488,9 +488,9 @@ check("D10 下一關承接人檢查（新順序）：審查員核准查督導、
   const { reviewCase } = makeCase("修訂");
   const assigned = assignV2(toLeaderReady(reviewCase));
   const scope = scopeOf(makeDoc());
-  const blocked = lib.decideCaseStep(assigned, 0, actorOf("1006"), "核准", "", scope, undefined, noSupervisorUsers);
+  const blocked = lib.decideCaseStep(assigned, 0, actorOf("1006"), "核准", "同意", scope, undefined, noSupervisorUsers);
   assert(!blocked.ok && blocked.reason.includes("督導"), "無督導候選人時審查員核准應擋下並指明督導關");
-  const okFirst = lib.decideCaseStep(assigned, 0, actorOf("1006"), "核准", "", scope, undefined, users);
+  const okFirst = lib.decideCaseStep(assigned, 0, actorOf("1006"), "核准", "同意", scope, undefined, users);
   assert(okFirst.ok, `有督導候選人時審查員核准應通過：${okFirst.reason}`);
   // 督導核准查執行幹事：須 scope 的 officerIds 為空且 users 無幹事才算無候選人，
   // 故另建 reviewGroupId 為空的案件（scope 有工作小組但無品管組幹事名單）。
@@ -498,12 +498,12 @@ check("D10 下一關承接人檢查（新順序）：審查員核准查督導、
   const noOfficerAssigned = assignV2(toLeaderReady(noOfficerCase));
   const noOfficerScope = scopeOf(makeDoc({ reviewGroupId: "" }));
   assert(eq(noOfficerScope.officerIds, []), "reviewGroupId 為空時 scope 不應有幹事名單");
-  const noOfficerFirst = lib.decideCaseStep(noOfficerAssigned, 0, actorOf("1006"), "核准", "", noOfficerScope, undefined, users);
+  const noOfficerFirst = lib.decideCaseStep(noOfficerAssigned, 0, actorOf("1006"), "核准", "同意", noOfficerScope, undefined, users);
   assert(noOfficerFirst.ok, `審查員核准應成功：${noOfficerFirst.reason}`);
   const noOfficerUsers = users.filter((u) => u.staffId !== "1005");
-  const blocked2 = lib.decideCaseStep(noOfficerFirst.reviewCase, 1, actorOf("1002", { title: "督導" }), "核准", "", noOfficerScope, undefined, noOfficerUsers);
+  const blocked2 = lib.decideCaseStep(noOfficerFirst.reviewCase, 1, actorOf("1002", { title: "督導" }), "核准", "同意", noOfficerScope, undefined, noOfficerUsers);
   assert(!blocked2.ok && blocked2.reason.includes("執行幹事"), "無執行幹事候選人時督導核准應擋下並指明執行幹事關");
-  const okSecond = lib.decideCaseStep(noOfficerFirst.reviewCase, 1, actorOf("1002", { title: "督導" }), "核准", "", noOfficerScope, undefined, users);
+  const okSecond = lib.decideCaseStep(noOfficerFirst.reviewCase, 1, actorOf("1002", { title: "督導" }), "核准", "同意", noOfficerScope, undefined, users);
   assert(okSecond.ok, `有執行幹事候選人（users 含林幹事）時督導核准應通過：${okSecond.reason}`);
 });
 
@@ -511,7 +511,7 @@ check("v2 全程走完：修訂案五關核准→核准生效＋revision effect"
   const { reviewCase } = makeCase("修訂");
   let current = assignV2(toLeaderReady(reviewCase));
   const scope = scopeOf(makeDoc());
-  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope, undefined, users);
+  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope, undefined, users);
   assert(first.ok, `審查員核准應成功：${first.reason}`);
   current = first.reviewCase;
   const steps = [
@@ -522,7 +522,7 @@ check("v2 全程走完：修訂案五關核准→核准生效＋revision effect"
   ];
   let effect;
   for (const [index, stepActor] of steps) {
-    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "", scope, undefined, users);
+    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "同意", scope, undefined, users);
     assert(decided.ok, `第 ${index + 1} 關核准應成功：${decided.reason}`);
     current = decided.reviewCase;
     if (decided.effect) effect = decided.effect;
@@ -544,7 +544,7 @@ check("v2 全程走完：廢止案三關核准→核准生效＋abolish effect",
   ];
   let effect;
   for (const [index, stepActor] of steps) {
-    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "", scope, undefined, users);
+    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "同意", scope, undefined, users);
     assert(decided.ok, `廢止第 ${index + 1} 關核准應成功：${decided.reason}`);
     current = decided.reviewCase;
     if (decided.effect) effect = decided.effect;
@@ -557,7 +557,7 @@ check("v2 全程走完：制定案五關核准→核准生效＋create effect、
   const { doc, reviewCase } = makeCase("制定", { status: "草稿" });
   let current = assignV2(toLeaderReady(reviewCase));
   const scope = scopeOf(makeDoc());
-  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope, undefined, users);
+  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope, undefined, users);
   assert(first.ok, `審查員核准應成功：${first.reason}`);
   current = first.reviewCase;
   const steps = [
@@ -568,7 +568,7 @@ check("v2 全程走完：制定案五關核准→核准生效＋create effect、
   ];
   let effect;
   for (const [index, stepActor] of steps) {
-    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "", scope, undefined, users);
+    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "同意", scope, undefined, users);
     assert(decided.ok, `制定第 ${index + 1} 關核准應成功：${decided.reason}`);
     current = decided.reviewCase;
     if (decided.effect) effect = decided.effect;
@@ -589,7 +589,7 @@ check("v2 退回：原因必填、整鏈重置、修訂退回草稿", () => {
   const { reviewCase } = makeCase("修訂");
   const scope = scopeOf(makeDoc());
   let current = assignV2(toLeaderReady(reviewCase));
-  const approved = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope, undefined, users);
+  const approved = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope, undefined, users);
   assert(approved.ok, "審查員核准應成功");
   current = approved.reviewCase;
   const noReason = lib.decideCaseStep(current, 1, actorOf("1002", { title: "督導" }), "退回", "", scope);
@@ -610,7 +610,7 @@ check("v1 全程走完仍照舊六關：待指派→指派→六關核准→核�
     { flowVersion: "v1" });
   assert(result.ok, `v1 建案應成功：${result.reason}`);
   let current = lib.assignCaseReviewer(result.reviewCase, { id: "1004", name: "張組長" }, { id: "1006", name: "趙組員" }, users).reviewCase;
-  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope, undefined, users);
+  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope, undefined, users);
   assert(first.ok, `v1 審查員核准應成功：${first.reason}`);
   current = first.reviewCase;
   const steps = [
@@ -622,7 +622,7 @@ check("v1 全程走完仍照舊六關：待指派→指派→六關核准→核�
   ];
   let effect;
   for (const [index, stepActor] of steps) {
-    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "", scope, undefined, users);
+    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "同意", scope, undefined, users);
     assert(decided.ok, `v1 第 ${index + 1} 關核准應成功：${decided.reason}`);
     current = decided.reviewCase;
     if (decided.effect) effect = decided.effect;

@@ -287,7 +287,7 @@ function approveAll(reviewCase) {
   const scope = scopeOf(makeDoc());
   let current = reviewCase;
   // 第 1 關審查員已由組長指派（assignedCase），被指派者核准
-  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope);
+  const first = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope);
   assert(first.ok, `審查員核准應成功：${first.reason}`);
   current = first.reviewCase;
   const steps = [
@@ -299,7 +299,7 @@ function approveAll(reviewCase) {
   ];
   let effect;
   for (const [index, stepActor] of steps) {
-    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "", scope);
+    const decided = lib.decideCaseStep(current, index, stepActor, "核准", "同意", scope);
     assert(decided.ok, `第 ${index + 1} 關核准應成功：${decided.reason}`);
     current = decided.reviewCase;
     if (decided.effect) effect = decided.effect;
@@ -331,7 +331,7 @@ check("七階走完：廢止案 effect 為 abolish（核准後才改廢止）", 
 check("退回：原因必填、整鏈重置、文件狀態恢復（修訂退回草稿）", () => {
   const scope = scopeOf(makeDoc());
   let current = assignedCase("修訂");
-  const approved = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "", scope);
+  const approved = lib.decideCaseStep(current, 0, actorOf("1006"), "核准", "同意", scope);
   assert(approved.ok, "審查員核准應成功");
   current = approved.reviewCase;
   const noReason = lib.decideCaseStep(current, 1, actorOf("1011", { title: "督導" }), "退回", "", scope);

@@ -3,7 +3,10 @@
  * 示意圖 shen-he-biao-shi-yi-tu（逐關 wizard）＋ pin-guan-xi-tong-ui-she-ji-shi-yi-tu（開啟方式）。
  *
  * 1. 六關順序：申請單位填寫→確認事項→民眾簽名→專業審查→行政審查→公告。
- * 2. 進度計算：不適用（非衛教民眾簽名／本案不適用項目／該段 0 關／公告關）排除在分母之外。
+ * 2. 進度計算：只顯示適用項目（子類對不上的大綱變體不列出、不呈現
+ *    不適用選項）；非衛教民眾簽名／該段 0 關／公告關排除在分母之外。
+ *    v1.89.47：舊「不適用」機制已移除（isCheckItemDefaultNotApplicable
+ *    刪除；進度按顯示的適用項目計算）。
  * 3. 模板跟著類別走：五類大綱不同；共通項目（字型／參考資料／內容／圖影音來源）齊全；
  *    衛教教材多表面效度＋民眾簽名適用；未知類別 fallback 通用模板。
  * 4. 欄位設定 resolver：無設定→全顯示；有設定→只顯示勾選；未知 id 忽略。
@@ -48,7 +51,7 @@ writeFileSync(
   `export { buildReviewCase, buildReviewCaseForDoc, decideCaseStep, normalizeReviewCase, updateReviewFormState } from "${ROOT}/src/lib/reviewCases";\n` +
     `export { emptyGuidelineDoc, cloneTemplateSteps } from "${ROOT}/src/lib/documents";\n` +
     `export { buildApprovalScope } from "${ROOT}/src/lib/orgStructure";\n` +
-    `export { WIZARD_STEP_LABELS, REVIEW_FORM_TEMPLATES, GENERIC_REVIEW_FORM_TEMPLATE, resolveReviewFormTemplate, resolveWizardCheckItems, reviewAuthMode, isCheckItemDefaultNotApplicable, computeWizardProgress } from "${ROOT}/src/lib/reviewFormWizard";\n`,
+    `export { WIZARD_STEP_LABELS, REVIEW_FORM_TEMPLATES, GENERIC_REVIEW_FORM_TEMPLATE, resolveReviewFormTemplate, resolveWizardCheckItems, reviewAuthMode, computeWizardProgress } from "${ROOT}/src/lib/reviewFormWizard";\n`,
 );
 await build({
   entryPoints: ["/tmp/review-form-wizard-test.ts"],
@@ -121,7 +124,8 @@ function makeCase(kind = "修訂") {
 
 function progressOf(reviewCase, category, subCategory, checklist = [], publicSignature = null) {
   const template = lib.resolveReviewFormTemplate(category);
-  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields);
+  // v1.89.47：確認項目只顯示與該子類相關者（轉接時依子類篩選）。
+  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields, subCategory);
   return {
     template,
     fields,
@@ -151,9 +155,9 @@ check("六關順序：申請單位填寫→確認事項→民眾簽名→專業�
   );
 });
 
-/* ---------------- 2. 進度計算：不適用排除在分母之外 ---------------- */
+/* ---------------- 2. 進度計算：只顯示適用項目 ---------------- */
 
-check("新案進度結構：申請 100%、確認 0%／9 項、非衛教民眾簽名 null、專業 0/2、行政 0/3、公告 null", () => {
+check("新案進度結構：申請 100%、確認 0%／9 項（專科只列適用項目）、非衛教民眾簽名 null、專業 0/2、行政 0/3、公告 null", () => {
   const { reviewCase } = makeCase("修訂");
   const { progress } = progressOf(reviewCase, "照護標準", "專科");
   const byId = Object.fromEntries(progress.steps.map((s) => [s.id, s]));
@@ -169,42 +173,47 @@ check("新案進度結構：申請 100%、確認 0%／9 項、非衛教民眾簽
 check("總進度排除不適用關：全填＋確認全勾＋審查未過時為 50%（非 40%）", () => {
   const { reviewCase } = makeCase("修訂");
   const template = lib.resolveReviewFormTemplate("照護標準");
-  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields);
-  const checklist = fields
-    .filter((item) => !lib.isCheckItemDefaultNotApplicable(item, "專科"))
-    .map((item) => ({ id: item.id, checked: true, notApplicable: false }));
+  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields, "專科");
+  const checklist = fields.map((item) => ({ id: item.id, checked: true, notApplicable: false }));
   const { progress } = progressOf(reviewCase, "照護標準", "專科", checklist);
   const byId = Object.fromEntries(progress.steps.map((s) => [s.id, s]));
   assert(byId.confirm.pct === 100, "確認全勾應為 100%");
   assert(progress.overall === 50, `總進度應為 (100+100+0+0)/4=50%，實為 ${progress.overall}%（民眾簽名 null 與公告 null 不可進分母）`);
 });
 
-check("本案不適用項目排除分母：標 1 項不適用少 1 項，全不適用視為 100%", () => {
+check("只顯示適用項目：專科案只列專科大綱（不列技術／管路大綱），不呈現不適用選項；進度按顯示項目計算", () => {
   const { reviewCase } = makeCase("修訂");
-  // 清單為稀疏紀錄：只含使用者動過的項目，未動項目沿用模板預設不適用判斷。
-  const oneNa = [{ id: "format-margin", checked: false, notApplicable: true }];
-  const { progress: p1 } = progressOf(reviewCase, "照護標準", "專科", oneNa);
-  const confirm1 = p1.steps.find((s) => s.id === "confirm");
-  assert(confirm1.total === 8, `標 1 項不適用後分母應為 8（9-1），實為 ${confirm1.total}`);
-  assert(confirm1.detail.includes("3 項不適用不計入"), `明細應註明不適用數（技術／管路大綱預設＋版面邊界手動），實為 ${confirm1.detail}`);
   const template = lib.resolveReviewFormTemplate("照護標準");
-  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields);
-  const allNa = fields.map((item) => ({ id: item.id, checked: false, notApplicable: true }));
-  const { progress: p2 } = progressOf(reviewCase, "照護標準", "專科", allNa);
+  // 模板共 11 項：專科案只顯示 9 項（技術／管路大綱變體不列出）。
+  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields, "專科");
+  assert(fields.length === 9, `專科案確認項目應為 9 項（11-2），實為 ${fields.length} 項`);
+  assert(fields.some((i) => i.id === "outline-specialty"), "專科案應列出專科大綱");
+  assert(!fields.some((i) => i.id === "outline-technical-std"), "專科案不應列出技術標準大綱");
+  assert(!fields.some((i) => i.id === "outline-tubing"), "專科案不應列出管路大綱");
+  const { progress: p1 } = progressOf(reviewCase, "照護標準", "專科");
+  const confirm1 = p1.steps.find((s) => s.id === "confirm");
+  assert(confirm1.total === 9, `專科案確認分母應為顯示的 9 項，實為 ${confirm1.total}`);
+  assert(!confirm1.detail.includes("不適用"), "確認明細不應再提及不適用");
+  const checklist = fields.map((item) => ({ id: item.id, checked: true, notApplicable: false }));
+  const { progress: p2 } = progressOf(reviewCase, "照護標準", "專科", checklist);
   const confirm2 = p2.steps.find((s) => s.id === "confirm");
-  assert(confirm2.pct === 100 && confirm2.total === 0, "全不適用時分母為 0 應視為 100%");
+  assert(confirm2.pct === 100 && confirm2.total === 9, "顯示項目全勾應為 100%／9 項");
 });
 
-check("子類對不上的大綱變體預設不適用：專科排除管路大綱、管路排除專科大綱、子類為空皆適用", () => {
+check("子類對不上的大綱變體不列出：專科只列專科大綱、管路只列管路大綱、技術只列技術標準大綱、子類為空全列", () => {
   const template = lib.resolveReviewFormTemplate("照護標準");
-  const specialty = template.items.find((i) => i.id === "outline-specialty");
-  const tubing = template.items.find((i) => i.id === "outline-tubing");
-  assert(lib.isCheckItemDefaultNotApplicable(specialty, "專科") === false, "專科子類時專科大綱應適用");
-  assert(lib.isCheckItemDefaultNotApplicable(tubing, "專科") === true, "專科子類時管路大綱應預設不適用");
-  assert(lib.isCheckItemDefaultNotApplicable(specialty, "管路") === true, "管路子類時專科大綱應預設不適用");
-  assert(lib.isCheckItemDefaultNotApplicable(tubing, "管路") === false, "管路子類時管路大綱應適用");
-  assert(lib.isCheckItemDefaultNotApplicable(specialty, "") === false, "子類為空時不擅自排除");
-  assert(lib.isCheckItemDefaultNotApplicable(tubing, "") === false, "子類為空時不擅自排除");
+  const bySub = (sub) => lib.resolveWizardCheckItems(template, null, sub).map((i) => i.id);
+  const specialty = bySub("專科");
+  assert(specialty.includes("outline-specialty"), "專科子類應列出專科大綱");
+  assert(!specialty.includes("outline-tubing") && !specialty.includes("outline-technical-std"), "專科子類不應列出管路／技術大綱");
+  const tubing = bySub("管路");
+  assert(tubing.includes("outline-tubing"), "管路子類應列出管路大綱");
+  assert(!tubing.includes("outline-specialty") && !tubing.includes("outline-technical-std"), "管路子類不應列出專科／技術大綱");
+  const technical = bySub("技術");
+  assert(technical.includes("outline-technical-std"), "技術子類應列出技術標準大綱");
+  assert(!technical.includes("outline-specialty") && !technical.includes("outline-tubing"), "技術子類不應列出專科／管路大綱");
+  assert(bySub("").length === template.items.length, "子類為空時不擅自排除（全列）");
+  assert(bySub("不存在的子類").length === template.items.length, "無法對應的子類不擅自排除（全列）");
   const { progress } = progressOf(makeCase("修訂").reviewCase, "照護標準", "專科");
   const confirm = progress.steps.find((s) => s.id === "confirm");
   assert(confirm.total === 9, `專科案確認分母應為 11-2=9（v1.89.45 補共通著作權／肖像項），實為 ${confirm.total}`);
@@ -249,10 +258,8 @@ check("民眾簽名進度（衛教教材）：3 項計分，非衛教不適用",
 check("全部適用關 100% 才可公告；核准生效視為已公告", () => {
   const { reviewCase } = makeCase("修訂");
   const template = lib.resolveReviewFormTemplate("照護標準");
-  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields);
-  const checklist = fields
-    .filter((item) => !lib.isCheckItemDefaultNotApplicable(item, "專科"))
-    .map((item) => ({ id: item.id, checked: true, notApplicable: false }));
+  const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields, "專科");
+  const checklist = fields.map((item) => ({ id: item.id, checked: true, notApplicable: false }));
   const approved = {
     ...reviewCase,
     approvalSteps: reviewCase.approvalSteps.map((s) => ({ ...s, decision: "核准" })),
@@ -367,7 +374,7 @@ check("簽名模式決定：decidedBy 記簽名人、decidedAt 為送出當日�
     0,
     adminActor,
     "核准",
-    "",
+    "同意",
     undefined,
     { name: "王醫師", method: "打字簽名" },
   );
@@ -387,9 +394,9 @@ check("簽名模式未填簽名人姓名應擋下；未傳 signer 時行為不�
     status: "審核中",
     approvalSteps: [{ phase: "專業審查", role: "專家", decision: "待審核" }],
   };
-  const empty = lib.decideCaseStep(expertCase, 0, adminActor, "核准", "", undefined, { name: "  ", method: "打字簽名" });
+  const empty = lib.decideCaseStep(expertCase, 0, adminActor, "核准", "同意", undefined, { name: "  ", method: "打字簽名" });
   assert(empty.ok === false, "簽名模式未填姓名應擋下");
-  const plain = lib.decideCaseStep(expertCase, 0, adminActor, "核准", "", undefined);
+  const plain = lib.decideCaseStep(expertCase, 0, adminActor, "核准", "同意", undefined);
   assert(plain.ok && plain.reviewCase.approvalSteps[0].decidedBy === "管理員", "未傳 signer 時 decidedBy 應為決定者本人");
 });
 
@@ -537,8 +544,8 @@ check("接線：待我審核頁含 wizard（進度條／關卡導覽／上一關
 check("接線：wizard 讀案內 reviewFormFields 快照（三組開關）", () => {
   const myReview = readFileSync(join(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
   assert(
-    myReview.includes("resolveWizardCheckItems(template, formFields)"),
-    "確認項目應以案內快照轉接（resolveWizardCheckItems）",
+    myReview.includes("resolveWizardCheckItems(template, formFields, subCategory)"),
+    "確認項目應以案內快照轉接＋子類篩選（resolveWizardCheckItems，v1.89.47 只顯示適用項目）",
   );
   assert(myReview.includes("normalizeReviewFormFields(item.reviewFormFields)"), "應讀案內 reviewFormFields 快照（舊案補全部顯示）");
   assert(myReview.includes("formFields.showSubmitterAnswers"), "第 1 關作答內容應受 showSubmitterAnswers 控制");

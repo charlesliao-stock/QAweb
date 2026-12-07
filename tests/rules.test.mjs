@@ -98,6 +98,7 @@ async function main() {
     await setDoc(doc(db, "users", "admin"), { staffId: "admin", roles: ["系統管理員"], name: "管理員" });
     await setDoc(doc(db, "users", "5555555"), { staffId: "5555555", roles: ["品管執行幹事"], name: "舊名幹事" });
     await setDoc(doc(db, "users", "6666666"), { staffId: "6666666", roles: ["品管組執行幹事"], name: "新名幹事" });
+    await setDoc(doc(db, "users", "7777777"), { staffId: "7777777", roles: ["品管組召集人"], name: "召集人B" });
     await setDoc(doc(db, "units", "U1"), { name: "9A 病房", category: "" });
     await setDoc(doc(db, "reviewQuotaGroups", "g1"), {
       quotaGroupId: "g1",
@@ -137,6 +138,7 @@ async function main() {
   const ctxAdmin = testEnv.authenticatedContext("admin", { email: "admin@kmuh.org.tw", staffId: "admin" });
   const ctxGanOld = testEnv.authenticatedContext("5555555", { email: "5555555@kmuh.org.tw", staffId: "5555555" });
   const ctxGanNew = testEnv.authenticatedContext("6666666", { email: "6666666@kmuh.org.tw", staffId: "6666666" });
+  const ctxConvener = testEnv.authenticatedContext("7777777", { email: "7777777@kmuh.org.tw", staffId: "7777777" });
   const dbU = unauth.firestore();
   const dbA = ctxA.firestore();
   const dbB = ctxB.firestore();
@@ -145,6 +147,7 @@ async function main() {
   const dbAdmin = ctxAdmin.firestore();
   const dbGanOld = ctxGanOld.firestore();
   const dbGanNew = ctxGanNew.firestore();
+  const dbConvener = ctxConvener.firestore();
 
   console.log("== 未登入 ==");
   await check("未登入建 reviewTasks 應擋", assertFails(setDoc(doc(dbU, "reviewTasks", "x1"), baseTask())));
@@ -310,6 +313,14 @@ async function main() {
   await check("幹事改單位 category 應放行", assertSucceeds(updateDoc(doc(dbGanOld, "units", "U1"), { category: "病房" })));
   await check("一般審查員寫單位應擋", assertFails(setDoc(doc(dbA, "units", "U8"), { name: "8A 病房", category: "病房" })));
   await check("未登入讀單位應擋", assertFails(getDoc(doc(dbU, "units", "U1"))));
+
+  console.log("== announcements（v1.89.47，Q1 A）：召集人可建站內公告，刪除仍限管理員 ==");
+  const validAnnouncement = () => ({ title: "核准公告", content: "文件核准生效", createdBy: "7777777", createdAt: serverTimestamp(), updatedAt: serverTimestamp(), readBy: [] });
+  await check("召集人建站內公告應放行", assertSucceeds(setDoc(doc(dbConvener, "announcements", "an-conv"), validAnnouncement())));
+  await check("管理員建站內公告應放行", assertSucceeds(setDoc(doc(dbAdmin, "announcements", "an-adm"), validAnnouncement())));
+  await check("一般審查員建站內公告應擋", assertFails(setDoc(doc(dbA, "announcements", "an-a"), validAnnouncement())));
+  await check("召集人刪站內公告應擋（刪除仍限管理員）", assertFails(deleteDoc(doc(dbConvener, "announcements", "an-conv"))));
+  await check("管理員刪站內公告應放行", assertSucceeds(deleteDoc(doc(dbAdmin, "announcements", "an-adm"))));
 
   console.log("== 管理員全權 ==");
   await check("管理員建他人 reviewTasks 應放行", assertSucceeds(setDoc(doc(dbAdmin, "reviewTasks", "t-admin"), baseTask({ reviewerId: "3333333" }))));

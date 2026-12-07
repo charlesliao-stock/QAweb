@@ -160,7 +160,7 @@ function approveReviewer(reviewCase, assignList = users, decideList = assignList
     0,
     actorOf("1006"),
     "核准",
-    "",
+    "同意",
     scope,
     undefined,
     decideList,
@@ -349,7 +349,7 @@ check("送關檢查：下一關無具名且無候選人時硬擋核准（D10）�
     1,
     actorOf("1002"),
     "核准",
-    "",
+    "同意",
     scope,
     undefined,
     usersWithoutLeader,
@@ -363,9 +363,9 @@ check("送關檢查：下一關有候選人時放行；users 未傳時不檢查�
   const { reviewCase } = makeCase("修訂", { withDefaults: false });
   const inReview = approveReviewer(reviewCase);
   const scope = scopeOf(makeDoc());
-  const allowed = lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "", scope, undefined, users);
+  const allowed = lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "同意", scope, undefined, users);
   assert(allowed.ok, `下一關組長有候選人應放行：${allowed.reason}`);
-  const noUsers = lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "", scope);
+  const noUsers = lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "同意", scope);
   assert(noUsers.ok, "users 未傳時不檢查、不擋核准");
   const noSupervisor = lib.stepHasCandidate({ role: "督導" }, scope, usersWithoutSupervisor);
   assert(noSupervisor === false, "無督導候選人時 stepHasCandidate 應為 false");
@@ -379,7 +379,7 @@ check("送關檢查：最後一關不檢查下一關（全關核准生效＋effe
   const order = ["1002", "1004", "1005", "1001", "1003"];
   let last;
   order.forEach((id, i) => {
-    const result = lib.decideCaseStep(current, i + 1, actorOf(id), "核准", "", scope, undefined, users);
+    const result = lib.decideCaseStep(current, i + 1, actorOf(id), "核准", "同意", scope, undefined, users);
     assert(result.ok, `第 ${i + 2} 關核准應成功：${result.reason}`);
     last = result;
     current = result.reviewCase;
@@ -411,15 +411,15 @@ check("一人具名制（D7）：有關具名指派時，非被指派者即使�
   assert(assigned.ok, `手動指定承接人應成功：${assigned.reason}`);
   assert(assigned.reviewCase.stepAssigneeIds.includes("1002"), "手動指定後 stepAssigneeIds 應收進承接人");
   const scope = scopeOf(makeDoc());
-  const byOther = lib.decideCaseStep(assigned.reviewCase, 1, actorOf("1009"), "核准", "", scope, undefined, users);
+  const byOther = lib.decideCaseStep(assigned.reviewCase, 1, actorOf("1009"), "核准", "同意", scope, undefined, users);
   assert(byOther.ok === false && byOther.reason.includes("已指派"), "非被指派的督導應被擋下");
-  const byAssignee = lib.decideCaseStep(assigned.reviewCase, 1, actorOf("1002"), "核准", "", scope, undefined, users);
+  const byAssignee = lib.decideCaseStep(assigned.reviewCase, 1, actorOf("1002"), "核准", "同意", scope, undefined, users);
   assert(byAssignee.ok, `被指派者本人應可核准：${byAssignee.reason}`);
   // 組長關同理：預設承接人為張組長，另一位組長陳組長不可代審。
   const withDefaults = makeCase("修訂").reviewCase;
   let current = approveReviewer(withDefaults);
-  current = lib.decideCaseStep(current, 1, actorOf("1002"), "核准", "", scope, undefined, users).reviewCase;
-  const leaderOther = lib.decideCaseStep(current, 2, actorOf("1008"), "核准", "", scope, undefined, users);
+  current = lib.decideCaseStep(current, 1, actorOf("1002"), "核准", "同意", scope, undefined, users).reviewCase;
+  const leaderOther = lib.decideCaseStep(current, 2, actorOf("1008"), "核准", "同意", scope, undefined, users);
   assert(leaderOther.ok === false && leaderOther.reason.includes("已指派"), "非被指派的組長應被擋下");
 });
 
@@ -429,7 +429,7 @@ check("退回上一關（D8 (a)）：上一關重置待審、保留承接人、�
   const { reviewCase } = makeCase("修訂");
   let current = approveReviewer(reviewCase);
   const scope = scopeOf(makeDoc());
-  current = lib.decideCaseStep(current, 1, actorOf("1002"), "核准", "", scope, undefined, users).reviewCase;
+  current = lib.decideCaseStep(current, 1, actorOf("1002"), "核准", "同意", scope, undefined, users).reviewCase;
   assert(lib.currentCaseStepIndex(current) === 2, "核准兩關後目前待審應為第 3 關（組長）");
   const result = lib.returnCaseStepToPrevious(current, 2, actorOf("1004"), "督導意見需補充", scope);
   assert(result.ok, `退回上一關應成功：${result.reason}`);
@@ -456,7 +456,7 @@ check("退回上一關閘門：第一關無上一關、非決定者、原因空�
   const first = lib.returnCaseStepToPrevious(inReview, 0, actorOf("1006"), "原因", scope);
   assert(first.ok === false, "第一關退回上一關應擋下");
   const byNonDecider = lib.returnCaseStepToPrevious(
-    lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "", scope, undefined, users).reviewCase,
+    lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "同意", scope, undefined, users).reviewCase,
     2,
     actorOf("1006"),
     "原因",
@@ -464,7 +464,7 @@ check("退回上一關閘門：第一關無上一關、非決定者、原因空�
   );
   assert(byNonDecider.ok === false, "非當前關決定者應擋下");
   const noReason = lib.returnCaseStepToPrevious(
-    lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "", scope, undefined, users).reviewCase,
+    lib.decideCaseStep(inReview, 1, actorOf("1002"), "核准", "同意", scope, undefined, users).reviewCase,
     2,
     actorOf("1004"),
     "   ",
@@ -510,17 +510,19 @@ check("接線：待我審核頁含提交後編輯、退回上一關、手動指�
   assert(!myReview.includes("expertAssignId"), "舊專家指派 state 應已移除");
 });
 
-check("接線：子類設定頁含每關預設承接人；提出端建案帶入預設承接人", () => {
+check("接線：子類設定頁不再編輯每關預設承接人（Q4 B 舊編輯器已移除）；提出端建案仍以組織推導帶入預設承接人", () => {
   const settings = readFileSync(join(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
-  for (const needle of ["defaultAssigneeId", "預設承接人", "defaultAssigneeCandidates"]) {
-    assert(settings.includes(needle), `子類設定頁應含「${needle}」`);
+  // v1.89.47（Q4 B）：舊子類流程編輯器已移除，預設承接人不再由設定頁編輯，
+  // 改由組織推導（resolveStepAssigneeDefaults）帶入建案。
+  for (const needle of ["defaultAssigneeId", "defaultAssigneeCandidates"]) {
+    assert(!settings.includes(needle), `子類設定頁不應再含「${needle}」（舊編輯器已移除）`);
   }
+  assert(settings.includes("儲存負責小組設定"), "子類設定頁應保留六類方塊（只設定負責小組）");
   const docs = readFileSync(join(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   const overview = readFileSync(join(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
   for (const [name, text] of [["文件管理頁", docs], ["指標總覽頁", overview]]) {
     assert(text.includes("resolveStepAssigneeDefaults"), `${name} 應以組織推導補預設承接人`);
     assert(text.includes("stepAssigneeDefaults"), `${name} 應把預設承接人帶入建案`);
-    assert(text.includes("users={"), `${name} 應把人員名單傳給子類設定頁`);
   }
   const reviewCases = readFileSync(join(ROOT, "src/lib/reviewCases.ts"), "utf8");
   assert(reviewCases.includes("returnCaseStepToPrevious"), "reviewCases 應匯出退回上一關");

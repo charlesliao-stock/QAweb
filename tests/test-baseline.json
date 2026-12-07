@@ -420,6 +420,10 @@
     "scripts/test-v1.89.46-review-sidebar.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.47-review-flow-v3-feedback.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }
