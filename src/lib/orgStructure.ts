@@ -326,6 +326,38 @@ export function findDeputyDirectors(users: OrgUserInput[]): OrgUserInput[] {
   );
 }
 
+/**
+ * 專家資格（v3，2026-12-07，Q1 A／Word 表「專業審查」）：
+ * 醫療科主治醫師、具教育部部定教職者、護理層級 N4（此領域照護護理師）。
+ * 職稱／角色字串比對（與 findSupervisors／findDeputyDirectors 同模式）：
+ * - 主治醫師：職稱含「主治醫師」；
+ * - 部定教職：職稱／角色含教授／副教授／助理教授／講師；
+ * - 護理層級 N4：職稱／角色含「N4」。
+ * 注意：「此領域」無法由人員資料判斷（OrgUserInput 無專長領域欄位），
+ * 候選名單只篩資格、不篩領域；領域相符由送審人自選時人工確認。
+ */
+export const EXPERT_QUALIFICATION_KEYWORDS = [
+  "主治醫師",
+  "教授",
+  "副教授",
+  "助理教授",
+  "講師",
+  "N4",
+] as const;
+
+export function isExpertQualified(user: OrgUserInput): boolean {
+  const title = user.title ?? "";
+  const roles = user.memberships.flatMap((m) => m.roles);
+  return EXPERT_QUALIFICATION_KEYWORDS.some(
+    (keyword) => title.includes(keyword) || roles.some((role) => role.includes(keyword)),
+  );
+}
+
+/** 專家候選名單（v3，Q1 A）：符合資格者全列，停用者排除（v1.89.43 Q6）。 */
+export function findExpertCandidates(users: OrgUserInput[]): OrgUserInput[] {
+  return users.filter((u) => u.status !== "停用" && isExpertQualified(u));
+}
+
 /** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */
 export function findWorkGroupLeaders(users: OrgUserInput[], workGroupId: string): OrgUserInput[] {
   return membersWithRole(users, workGroupId, ORG_ROLE_LEADER);
@@ -666,6 +698,8 @@ export interface ApprovalScope {
   supervisorIds: string[];
   /** 職稱／角色含「副主任」者職編（全院，不限品管組；D6 預設值）。 */
   deputyDirectorIds: string[];
+  /** 專家資格候選者職編（v3，Q1 A；見 findExpertCandidates，全院）。 */
+  expertCandidateIds: string[];
 }
 
 /**
@@ -695,6 +729,7 @@ export function buildApprovalScope(
       : [],
     supervisorIds: findSupervisors(users).map((u) => u.staffId),
     deputyDirectorIds: findDeputyDirectors(users).map((u) => u.staffId),
+    expertCandidateIds: findExpertCandidates(users).map((u) => u.staffId),
   };
 }
 
@@ -704,13 +739,16 @@ export function buildApprovalScope(
  * 依組織即時推導每關的預設承接人（與 templateSteps 同順序對齊，
  * 供 buildApprovalSteps 的 derivedDefaults 用；模板預設值優先於此推導）。
  * 推導規則（D6 預設值，留待使用者覆核）：
- * - 審查員：不推導（維持組長指派），留空；
+ * - 審查員／組員審核：不推導（維持組長指派），留空；
+ * - 專家：不推導（由送審人自選），留空；
  * - 督導：職稱／角色含「督導」者第一位，無人時留空待手動指定；
  * - 組長：負責小組組長名單第一位（v2 模板已無組長關，此分支只供 v1 模板
- *   與文件直審路徑使用；v2 的組長收案對象改由 buildApprovalScope 的 leaderIds 快照）；
+ *   與文件直審路徑使用；v2 的組長收案對象改由 buildApprovalScope 的 leaderIds 快照；
+ *   v3 組長審核關亦由此推導）；
  * - 執行幹事：負責品管組執行幹事第一位；
  * - 品管組召集人：負責品管組召集人第一位；
  * - 副主任：職稱／角色含「副主任」者第一位，無人時留空待手動指定；
+ * - 公告：負責品管組召集人第一位（公告由召集人執行，Q5 A）；
  * - 其他（舊專家關等）：不推導，留空。
  * users 為空陣列時無法推導，全留空（不擋建案，送關閘門亦不檢查，見 stepHasCandidate）。
  */
@@ -739,6 +777,9 @@ export function resolveStepAssigneeDefaults(
     if (!step.enabled) return empty;
     switch (step.role) {
       case "審查員":
+      case "組員審核":
+        return empty;
+      case "專家":
         return empty;
       case "督導":
         return asDefault(findSupervisors(users)[0] ?? null);
@@ -754,6 +795,8 @@ export function resolveStepAssigneeDefaults(
         return asDefault(firstOf(scope?.convenerIds ?? []));
       case "副主任":
         return asDefault(findDeputyDirectors(users)[0] ?? null);
+      case "公告":
+        return asDefault(firstOf(scope?.convenerIds ?? []));
       default:
         return empty;
     }
@@ -784,8 +827,9 @@ export function stepHasCandidate(
     );
   switch (step.role) {
     case "審查員":
-      // 審查員只認具名指派；無 scope（舊案未綁定）時退回角色制。
-      return scope ? false : hasTitleOrRole("品管組審查員") || hasTitleOrRole("審查員");
+    case "組員審核":
+      // 組員審核只認具名指派（組長派工）；無 scope（舊案未綁定）時退回角色制。
+      return scope ? false : hasTitleOrRole("品管組審查員") || hasTitleOrRole("審查員") || hasTitleOrRole("組員審核");
     case "組長":
       return scope ? scope.leaderIds.length > 0 : hasTitleOrRole("品管組組長") || hasTitleOrRole("組長");
     case "品管組召集人":
@@ -800,7 +844,14 @@ export function stepHasCandidate(
       return hasTitleOrRole("督導");
     case "副主任":
       return hasTitleOrRole("副主任");
+    case "公告":
+      // 公告由召集人執行（Q5 A）：scope 有召集人名單即確定，否則認召集人職稱／角色。
+      return scope
+        ? scope.convenerIds.length > 0
+        : hasTitleOrRole("品管組召集人") || hasTitleOrRole("召集人");
     case "專家":
+      // 專家只認具名指派（送審人自選；D10 覆蓋兩位專家關：第一位專家核准時，
+      // 第二位專家須已具名，否則擋下）。
       return false;
     default:
       return hasTitleOrRole(step.role);

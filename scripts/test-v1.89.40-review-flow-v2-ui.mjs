@@ -126,7 +126,7 @@ function makeCase(kind, docOverrides = {}, inputOverrides = {}, options = {}) {
     scope,
     actor,
     [],
-    options,
+    { flowVersion: "v2", ...options },
   );
   assert(r.ok && r.reviewCase, `建案應成功（${kind}）：${r.reason}`);
   return r.reviewCase;
@@ -255,8 +255,11 @@ check("預設模板 v2 五關（審查員→督導→執行幹事→召集人→
     "v2 五關順序應為審查員→督導→執行幹事→召集人→副主任",
   );
   assert(lib.DEFAULT_APPROVAL_TEMPLATE_STEPS.every((s) => s.role !== "組長"), "v2 模板不應含組長關");
-  const v2 = lib.resolveApprovalTemplateSteps({}, "照護標準", "");
-  assert(v2.length === 5, "未傳 flowVersion 時預設應為 v2 五關");
+  const v2 = lib.resolveApprovalTemplateSteps({}, "照護標準", "", "v2");
+  assert(v2.length === 5, "顯式 v2 應為五關");
+  // v1.89.45 起未傳 flowVersion 時預設走 v3 八關（新案走新流程）。
+  const v3 = lib.resolveApprovalTemplateSteps({}, "照護標準", "");
+  assert(v3.length === 8, "未傳 flowVersion 時預設應為 v3 八關");
   assert(lib.buildApprovalSteps(v2, undefined, "v2").length === 5, "v2 建案應建出五關");
   // 模型預設 fallback 為 v2 五關；v1 只在傳入舊六關模板時以 v1 過濾保留六關。
   assert(lib.LEGACY_APPROVAL_TEMPLATE_STEPS.length === 6, "舊六關常數應為六關");

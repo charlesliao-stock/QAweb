@@ -1,6 +1,22 @@
 /**
- * 子類審核流程＋審核表欄位勾選設定（v1.89.34；示意圖 settingsFlowGrid／flowEditor）：
- * 設定頁內的子類方塊格，點方塊開編輯器，改該子類的審核流程與審核表欄位。
+ * 送審設定（v1.89.34 子類審核流程＋審核表欄位勾選設定；示意圖 settingsFlowGrid／flowEditor）：
+ * 主要入口（2026-12-07）：新規六類方塊（REVIEW_SUBMISSION_TARGETS），每類只設定
+ * 由哪個工作小組負責，派工由組長派工；儲存只寫該類 settings.responsibleGroups[模板 key]，
+ * 新案才套用，已送審案件照原流程與原欄位走完。
+ * 既有的子類流程模板／審核表勾選設定資料與元件不刪除（舊案快照仍引用），
+ * 移入下方「舊子類流程與審核表設定（舊案相容）」區，照舊以 DOCUMENT_FLOW_TARGETS／
+ * INDICATOR_FLOW_TARGETS 方塊編輯流程（開關／排序現行五關）、每關預設承接人、
+ * 審核表欄位與負責組別。
+ * 「作業標準」空殼方塊保留原樣（去留未定案；見 documents.ts DOCUMENT_FLOW_TARGETS 註解，
+ * 目前沒有文件會套用）。
+ *
+ * 六類模板 key（以 templateKeyFor(類別, 子類) 完整比對，不可用簡名比對）：
+ *   護理指標＝「護理指標」（類別 key）；專科照護標準＝「照護標準／專科」；
+ *   作業指導書＝「作業指導書」（類別 key）；衛教教材＝「衛教教材」（類別 key）；
+ *   照護標準(管路)＝「照護標準／管路」；護理技術＝「護理技術」（類別 key）。
+ * 注意「護理技術」類別 key 與照護標準下子類「技術」名稱碰撞：
+ * templateKeyFor("護理技術", "") ＝「護理技術」，templateKeyFor("照護標準", "技術")
+ * ＝「照護標準／技術」，兩者 key 不同，不可只以「技術」簡名比對。
  *
  * - 流程：現行五關的開關＋排序（T1 B 模型），寫入既有 templates 紀錄
  *  （key＝子類名或「護理指標／結果類」等，見 documents.ts）；關卡名稱固定、
@@ -59,6 +75,26 @@ import {
 import { loadRefCollection } from "../lib/refLoad";
 import { toErrorMessage } from "../lib/errors";
 import "./SubCategoryFlowSettings.css";
+
+/**
+ * 送審設定新規六類方塊（2026-12-07 定案：送審設定只要設定以下六類由哪個工作小組負責）。
+ * 寫入位置：settings.responsibleGroups[模板 key]（DocumentApprovalSettings，經
+ * saveApprovalSettings 持久化至 systemParams/documentApprovalSettings）。
+ * 模板 key 格式：templateKeyFor(類別, 子類)——有子類為「類別／子類」，無子類為類別 key。
+ * 六類 key：護理指標、照護標準／專科、作業指導書、衛教教材、照護標準／管路、護理技術。
+ * 注意「護理技術」類別 key 與照護標準下子類「技術」名稱碰撞：本表一律以
+ * (category, subCategory) 完整比對取 key，不可用 label 或子類簡名比對。
+ * 本常數定義於此檔（不動 src/lib/documents.ts）：舊 DOCUMENT_FLOW_TARGETS／
+ * INDICATOR_FLOW_TARGETS 仍在該檔，供下方舊案相容區沿用。
+ */
+export const REVIEW_SUBMISSION_TARGETS: SubCategoryFlowTarget[] = [
+  { label: "護理指標", category: "護理指標", subCategory: "" },
+  { label: "專科照護標準", category: "照護標準", subCategory: "專科" },
+  { label: "作業指導書", category: "作業指導書", subCategory: "" },
+  { label: "衛教教材", category: "衛教教材", subCategory: "" },
+  { label: "照護標準(管路)", category: "照護標準", subCategory: "管路" },
+  { label: "護理技術", category: "護理技術", subCategory: "" },
+];
 
 export type SubCategoryFlowScope = "文件" | "指標";
 
@@ -254,9 +290,12 @@ export default function SubCategoryFlowSettings({
   users = [],
   groups,
 }: SubCategoryFlowSettingsProps) {
-  const targets = scope === "文件" ? DOCUMENT_FLOW_TARGETS : INDICATOR_FLOW_TARGETS;
+  const legacyTargets = scope === "文件" ? DOCUMENT_FLOW_TARGETS : INDICATOR_FLOW_TARGETS;
   const [selectedTarget, setSelectedTarget] = useState<SubCategoryFlowTarget | null>(null);
   const [selectedKey, setSelectedKey] = useState("");
+  // 新規六類方塊編輯器：只設定負責工作小組（與舊子類編輯器互斥開啟）。
+  const [groupTarget, setGroupTarget] = useState<SubCategoryFlowTarget | null>(null);
+  const [groupKey, setGroupKey] = useState("");
   const [draftSteps, setDraftSteps] = useState<DocumentApprovalTemplateStep[]>([]);
   const [draftFields, setDraftFields] = useState<ReviewFormFieldSettings>(() =>
     defaultReviewFormFields(),
@@ -298,6 +337,8 @@ export default function SubCategoryFlowSettings({
 
   const openEditor = (target: SubCategoryFlowTarget) => {
     setSelectedTarget(target);
+    setGroupTarget(null);
+    setGroupKey("");
     setSelectedKey(templateKeyFor(target.category, target.subCategory));
     setDraftSteps(
       resolveApprovalTemplateSteps(settings?.templates ?? {}, target.category, target.subCategory),
@@ -366,15 +407,190 @@ export default function SubCategoryFlowSettings({
     }
   };
 
+  /** 新規六類方塊編輯器：開啟時只載入該類的負責組別草稿（與舊子類編輯器互斥）。 */
+  const openGroupEditor = (target: SubCategoryFlowTarget) => {
+    setGroupTarget(target);
+    setGroupKey(templateKeyFor(target.category, target.subCategory));
+    setSelectedTarget(null);
+    setSelectedKey("");
+    const stored = responsibleGroupsOf(settings)[templateKeyFor(target.category, target.subCategory)];
+    setDraftGroupId(stored?.reviewGroupId ?? "");
+    setDraftWorkGroupId(stored?.reviewWorkGroupId ?? "");
+    setLocalError("");
+  };
+
+  /**
+   * 新規六類方塊儲存：只寫入該類的負責組別（settings.responsibleGroups[key]），
+   * 不動 templates／reviewFormFields；皆空＝刪除該類設定（退回依文件自動帶入）。
+   */
+  const saveGroupSetting = async () => {
+    if (!settings || !groupTarget) {
+      setLocalError("審核設定尚未載入，請稍候再試。");
+      return;
+    }
+    setSaving(true);
+    setLocalError("");
+    try {
+      const nextResponsibleGroups = { ...responsibleGroupsOf(settings) };
+      if (draftGroupId.trim() || draftWorkGroupId.trim()) {
+        nextResponsibleGroups[groupKey] = {
+          reviewGroupId: draftGroupId.trim(),
+          reviewWorkGroupId: draftWorkGroupId.trim(),
+        };
+      } else {
+        delete nextResponsibleGroups[groupKey];
+      }
+      const next = { ...settings, responsibleGroups: nextResponsibleGroups };
+      await saveApprovalSettings(next, actor);
+      onSaved(next);
+      setGroupTarget(null);
+      setGroupKey("");
+    } catch (cause) {
+      const message = toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。");
+      setLocalError(message);
+      onError(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const enabledSteps = draftSteps.filter((step) => step.enabled);
+
+  /** 負責品管組／工作小組下拉（新規六類編輯器與舊子類編輯器共用同一組草稿 state）。 */
+  const renderResponsibleGroupFields = () => {
+    if (effectiveGroups.length === 0) {
+      return (
+        <p className="settings-note">組織架構尚未載入，負責組別下拉無法使用；請確認組織架構資料後再設定。</p>
+      );
+    }
+    return (
+      <>
+        <label className="form-field">
+          負責品管組（未設＝依文件自動帶入）
+          <select
+            className="text-input"
+            value={draftGroupId}
+            onChange={(event) => {
+              setDraftGroupId(event.target.value);
+              setDraftWorkGroupId("");
+            }}
+            aria-label="負責品管組"
+          >
+            <option value="">（未設定）</option>
+            {topLevelGroups(effectiveGroups).map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="form-field">
+          負責工作小組（未設＝不指定小組；先選品管組）
+          <select
+            className="text-input"
+            value={draftWorkGroupId}
+            onChange={(event) => setDraftWorkGroupId(event.target.value)}
+            disabled={!draftGroupId}
+            aria-label="負責工作小組"
+          >
+            <option value="">（未設定）</option>
+            {workGroupsOf(effectiveGroups, draftGroupId).map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </>
+    );
+  };
 
   return (
     <div>
       <p className="settings-note">
-        各子類的審查流程與審核表欄位只在這裡設定：點方塊開編輯器，改流程（開關／排序現行五關）、每關預設承接人與審核表欄位（送審者作答內容、各項確認、各關審核後簽章），以及負責品管組／工作小組；每子類各自儲存，只寫該子類，新案才套用，已送審案件照原流程與原欄位走完。
+        送審設定：上方六類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。既有的子類流程模板與審核表勾選設定保留在下方舊案相容區，不刪除。
       </p>
       <div className="subcat-flow-grid">
-        {targets.map((target) => {
+        {REVIEW_SUBMISSION_TARGETS.map((target) => {
+          const key = templateKeyFor(target.category, target.subCategory);
+          const groupSetting = resolveSubCategoryResponsibleGroup(
+            settings,
+            target.category,
+            target.subCategory,
+          );
+          return (
+            <article
+              key={key}
+              className={`subcat-flow-card${groupKey === key ? " is-selected" : ""}`}
+            >
+              <div className="subcat-flow-head">
+                <b>{target.label}</b>
+                <span className="subcat-flow-kind">送審設定</span>
+              </div>
+              <div className="subcat-flow-meta">模板 key：{key}</div>
+              <div className="subcat-flow-meta">
+                {responsibleGroupSummary(groupSetting, effectiveGroups)}
+              </div>
+              <div className="capa-action-bar">
+                <button
+                  type="button"
+                  className="button button-outline button-sm"
+                  onClick={() => openGroupEditor(target)}
+                >
+                  設定負責小組
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {groupTarget && (
+        <div className="subcat-flow-editor">
+          <h4>
+            設定負責工作小組：{groupTarget.label}（模板 key：{groupKey}）
+          </h4>
+          <p className="settings-note">
+            只設定由哪個工作小組負責此類送審案；派工由組長派工。未設時依文件本身的負責組別帶入（無子類走文件本身的負責組別）。儲存後只寫入此類的負責組別設定，新案才套用，已送審案件不受影響。
+          </p>
+          {localError && (
+            <p className="settings-note" role="alert">
+              {localError}
+            </p>
+          )}
+          <h4>負責品管組／工作小組（{groupTarget.label}）</h4>
+          {renderResponsibleGroupFields()}
+          <div className="capa-action-bar">
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => {
+                setGroupTarget(null);
+                setGroupKey("");
+                setLocalError("");
+              }}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => void saveGroupSetting()}
+              disabled={saving || !settings}
+            >
+              {saving ? "儲存中…" : "儲存負責小組設定"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <h3>舊子類流程與審核表設定（舊案相容）</h3>
+      <p className="settings-note">
+        既有的子類流程模板與審核表勾選設定保留在此：已送審案件建立時已快照此處的流程與欄位，改設定只影響新案。以下方塊只在需要調整舊模板時使用；日常送審設定請用上方六類方塊。
+        {scope === "文件" ? "「作業標準」方塊保留原樣（去留未定案；目前沒有文件會套用）。" : ""}
+      </p>
+      <div className="subcat-flow-grid">
+        {legacyTargets.map((target) => {
           const key = templateKeyFor(target.category, target.subCategory);
           const steps = resolveApprovalTemplateSteps(
             settings?.templates ?? {},
@@ -567,48 +783,7 @@ export default function SubCategoryFlowSettings({
           <p className="settings-note">
             此子類審查表案的負責品管組與工作小組；未設時依文件本身的負責組別帶入（無子類走文件本身的負責組別）。提出時可再改選本次建案值，不回寫此處設定。
           </p>
-          {effectiveGroups.length === 0 ? (
-            <p className="settings-note">組織架構尚未載入，負責組別下拉無法使用；請確認組織架構資料後再設定。</p>
-          ) : (
-            <>
-              <label className="form-field">
-                負責品管組（未設＝依文件自動帶入）
-                <select
-                  className="text-input"
-                  value={draftGroupId}
-                  onChange={(event) => {
-                    setDraftGroupId(event.target.value);
-                    setDraftWorkGroupId("");
-                  }}
-                  aria-label="負責品管組"
-                >
-                  <option value="">（未設定）</option>
-                  {topLevelGroups(effectiveGroups).map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="form-field">
-                負責工作小組（未設＝不指定小組；先選品管組）
-                <select
-                  className="text-input"
-                  value={draftWorkGroupId}
-                  onChange={(event) => setDraftWorkGroupId(event.target.value)}
-                  disabled={!draftGroupId}
-                  aria-label="負責工作小組"
-                >
-                  <option value="">（未設定）</option>
-                  {workGroupsOf(effectiveGroups, draftGroupId).map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
+          {renderResponsibleGroupFields()}
           <h4>審核表欄位（{selectedTarget.label}）</h4>
           <label className="form-field">
             <input

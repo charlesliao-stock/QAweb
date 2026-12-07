@@ -2,7 +2,7 @@
  * 操作選單＋文件主畫面邊界＋職稱・角色・單位左右版（v1.89.34，靜態接線，無需 emulator）：
  * 1. 文件／指標操作選單四項改標籤：編輯基本資料／提出審閱／發起修訂／發起廢止（廢止 danger）。
  * 2. 文件頁補 reviewGuard（比照指標頁）：審查中案件存在時審閱／修訂／廢止入口停用並顯示
- *    「請先到「待我審核」追蹤」；編輯基本資料不經守衛、直接改。
+ *    「請先到「審核作業」追蹤」；編輯基本資料不經守衛、直接改。
  * 3. 操作選單不透明：純白底＋深陰影（示意圖 #actionMenu）；文件清單面板右緣內收 34px，≤760px 歸 0。
  * 4. v1.89.43：職稱・角色・單位左右版拆除，改為三個獨立頁
  *    （TitlesTab／RolesTab／UnitsTab，各掛於 TitlesPage／RolesPage／UnitsPage）：
@@ -67,7 +67,7 @@ check("1. 指標選單四項標籤", () => {
 /* ---------- 2. 文件頁 reviewGuard ---------- */
 check("2. 文件頁 reviewGuard 擋進行中案件", () => {
   has(docs, "const reviewGuard = (item: GuidelineDoc, kind: ReviewCaseKind)", "文件頁缺少 reviewGuard");
-  has(docs, "此文件已有進行中的審查表案，請先到「待我審核」追蹤。", "進行中案件原因文案缺失");
+  has(docs, "此文件已有進行中的審查表案，請先到「審核作業」追蹤。", "進行中案件原因文案缺失");
   has(docs, `disabled: reviewGuard(item, "審閱") !== ""`, "審閱未接 reviewGuard");
   has(docs, `disabled: reviewGuard(item, "修訂") !== ""`, "修訂未接 reviewGuard");
   has(docs, `disabled: reviewGuard(item, "廢止") !== ""`, "廢止未接 reviewGuard");

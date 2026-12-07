@@ -1,9 +1,13 @@
 /**
- * 待我審核（v1.89.27 第二批，計畫 §4；第三批接指標案生效套用；
+ * 審核作業（v1.89.27 第二批，計畫 §4；第三批接指標案生效套用；
  * v1.89.34 展開檢視改逐關 wizard：進度條、一次只顯示一關、完成打勾／完成度，
- * 見 reviewFormWizard.ts）：
+ * 見 reviewFormWizard.ts；v1.89.45 包 C 改為左側「審核作業」四子頁：
+ * 待派工／待審核／待回覆／進度查詢，取代「待我審核」單一入口）：
  * 列出輪到登入者這一關的審查表案（依 approvalSteps 待審關卡＋指派／scope 比對），
  * 可通過／退回（退回須填原因）、看審查表、組長可在此指派審查員。
+ * 四子頁只顯示與自己相關的項目（見 reviewWorkbench.classifyReviewCaseForTabs）；
+ * 進度查詢主畫面只呈現清單（最後審核進度＋日期），點選案件後 modal 內看完整流程
+ * （含待回覆節點）。v3 回覆循環（要求修改／回覆）與附件、公告動作亦在本頁。
  * v1＝提出申請（第 1 階）＋六關審核（第 2–7 階：審查員→督導→組長→
  * 執行幹事→召集人→副主任）；v2（2026-12-06 審查流程改版）＝提出人先完成
  * 審查表內容（待完成內容，可暫存）→送組長（待組長分派）→組長分派組員→
@@ -18,16 +22,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import "./capa/capa.css";
-import { ListPanel, PageHeading } from "../components/ui";
+import { ListPanel, Modal, PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import { loadRefCollection } from "../lib/refLoad";
 import { getFirebaseDb } from "../lib/firebase";
-import { doc, updateDoc } from "../lib/db";
+import { collection, doc, serverTimestamp, setDoc, updateDoc } from "../lib/db";
 import { logAudit } from "../lib/audit";
 import { maskName } from "../lib/mask";
 import { toErrorMessage } from "../lib/errors";
 import { parseMemberships } from "../lib/roleIdentity";
+import {
+  buildCaseAnnouncement,
+  uploadReviewAttachment,
+} from "../lib/reviewAttachments";
+import {
+  classifyReviewCaseForTabs,
+  lastCaseProgress,
+  type ReviewWorkbenchTab,
+} from "../lib/reviewWorkbench";
 import {
   buildApprovalScope,
   findWorkGroupMembers,
@@ -47,6 +60,7 @@ import {
   type GuidelineDoc,
 } from "../lib/documents";
 import {
+  addCaseAttachment,
   applyCreateEffectToDoc,
   assignCaseReviewer,
   assignCaseStepAssignee,
@@ -55,18 +69,21 @@ import {
   decideCaseStep,
   docStatusAfterCaseReturn,
   indicatorStatusAfterCaseEffect,
-  isCasePendingFor,
+  isReplyTarget,
   loadReviewCases,
+  requestCaseRevision,
   returnCaseStepToPrevious,
+  REPLY_TARGETS_BY_ROLE,
   saveReviewCase,
   startAbolishAdminReview,
+  submitCaseReply,
   submitCaseToLeader,
   updateReviewCaseSubmission,
   updateReviewFormState,
   type ReviewCase,
   type ReviewCaseEffect,
   type ReviewCasePublicSignature,
-  type ReviewCaseStatus,
+  type ReviewCaseReplyTargetKind,
   type ReviewFormChecklistItemState,
 } from "../lib/reviewCases";
 import {
@@ -216,6 +233,20 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
   const [launchNotice, setLaunchNotice] = useState("");
   const [highlightedCaseId, setHighlightedCaseId] = useState("");
   const launchConsumedRef = useRef(false);
+  // 審核作業四子頁（v1.89.45 包 C）：待派工／待審核／待回覆／進度查詢。
+  const [subTab, setSubTab] = useState<ReviewWorkbenchTab>("review");
+  // 進度查詢 modal（點選案件後看完整流程，含待回覆節點）。
+  const [progressModalCase, setProgressModalCase] = useState<ReviewCase | null>(null);
+  // 要求修改表單（v3 回覆循環；展開中案件共用，展開切換時清空）。
+  const [showRevisionForm, setShowRevisionForm] = useState(false);
+  const [revisionTarget, setRevisionTarget] = useState<ReviewCaseReplyTargetKind>("申請人");
+  const [revisionReason, setRevisionReason] = useState("");
+  // 回覆表單（待回覆案件用）。
+  const [replyNote, setReplyNote] = useState("");
+  const [replyFile, setReplyFile] = useState<File | null>(null);
+  // 目前待審關夾帶檔案（組員審核／組長上呈／召集人上呈／專家審查等）。
+  const [attachFile, setAttachFile] = useState<File | null>(null);
+  const [attaching, setAttaching] = useState(false);
 
   const expandWizard = (item: ReviewCase) => {
     setExpandedId(item.id);
@@ -231,6 +262,11 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     setPublicSigDraft(item.publicSignature ? { ...item.publicSignature } : null);
     setSigDrawn(false);
     setSignerName("");
+    setShowRevisionForm(false);
+    setRevisionReason("");
+    setReplyNote("");
+    setReplyFile(null);
+    setAttachFile(null);
   };
 
   const openCaseWizard = (item: ReviewCase) => {
@@ -253,7 +289,14 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     setLaunchNotice(
       target.flowVersion === "v2"
         ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請完成審查表內容後按「送組長」。`
-        : `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`,
+        : target.flowVersion === "v3"
+          ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請在進度查詢完成審查表內容後送出（開始專家審查）。`
+          : `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`,
+    );
+    // 剛提出的案在「進度查詢」（提出人相關）；待辦案則切到所屬待辦子頁。
+    const placement = classifyReviewCaseForTabs(target, actor, scopeFor(target));
+    setSubTab(
+      placement.assign ? "assign" : placement.review ? "review" : placement.reply ? "reply" : "progress",
     );
     expandWizard(target);
     window.setTimeout(() => {
@@ -367,27 +410,36 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     return isReviewFormReadyForLeader(item, { template, fields, subCategory });
   };
 
-  // 輪到登入者的案件：待指派（v1）／待組長分派（v2，組長收案）或審核中（目前待審關卡可由登入者決定）。
-  // 待完成內容（v2）是提出人填寫中，不列入任何人的待辦（提出人在「我提出的案件」追蹤）。
-  const myCases = useMemo(
-    () =>
-      cases
-        .filter((item) => isCasePendingFor(item, actor, scopeFor(item)))
-        .sort((a, b) => {
-          const order = (status: ReviewCaseStatus) =>
-            status === "待指派" || status === "待組長分派" ? 0 : 1;
-          return order(a.status) - order(b.status) || b.createdAt.localeCompare(a.createdAt);
-        }),
+  // 審核作業四子頁（v1.89.45 包 C）：只顯示與自己相關的項目及數量；
+  // 待派工／待審核／待回覆為待辦（角標＝該子頁待處理件數），
+  // 進度查詢為相關案件清單（含已結案，依更新日期新→舊）。
+  // 待完成內容（v2／v3）是提出人填寫中，不列入任何人的待辦（提出人在進度查詢追蹤）。
+  const placementOf = (item: ReviewCase) =>
+    classifyReviewCaseForTabs(item, actor, scopeFor(item));
+  const byCreatedDesc = (a: ReviewCase, b: ReviewCase) =>
+    b.createdAt.localeCompare(a.createdAt);
+  const assignCases = useMemo(
+    () => cases.filter((item) => placementOf(item).assign).sort(byCreatedDesc),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cases, users, actorId, isAdmin],
   );
-  // 我提出的案件（任何狀態，追蹤用）。
-  const mySubmitted = useMemo(
+  const todoCases = useMemo(
+    () => cases.filter((item) => placementOf(item).review).sort(byCreatedDesc),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cases, users, actorId, isAdmin],
+  );
+  const replyCases = useMemo(
+    () => cases.filter((item) => placementOf(item).reply).sort(byCreatedDesc),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cases, users, actorId, isAdmin],
+  );
+  const progressCases = useMemo(
     () =>
       cases
-        .filter((item) => item.submittedBy === actorId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [cases, actorId],
+        .filter((item) => placementOf(item).progress)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cases, users, actorId, isAdmin],
   );
 
   const updateCaseLocal = (next: ReviewCase) => {
@@ -395,6 +447,23 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
   };
   const updateDocLocal = (next: GuidelineDoc) => {
     setDocs((current) => current.map((row) => (row.id === next.id ? next : row)));
+  };
+
+  /** 公告時文件主檔同步寫入（v1.89.45 包 C，Q4 C／Q5 A）：
+   * announceDate＝公告日；workNotes 上傳 KM 勾選＋日期（KM 為院外系統、無 API，
+   * 系統內以此記錄「已公告 KM」）。只有 announceStatus 已公告時才寫入，
+   * 公告前不得寫入。 */
+  const announceDocPatch = (target: GuidelineDoc, reviewCase: ReviewCase): Partial<GuidelineDoc> => {
+    if (reviewCase.announceStatus !== "已公告") return {};
+    const date = reviewCase.announcedAt.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    return {
+      announceDate: target.announceDate || date,
+      workNotes: {
+        ...target.workNotes,
+        uploadKm: true,
+        uploadKmDate: target.workNotes.uploadKmDate || date,
+      },
+    };
   };
 
   /** 核准生效後把 effect 套用到目標文件／指標（指標案：審閱→更新審閱日期；
@@ -433,7 +502,10 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     if (effect.type === "create") {
       // 制定案（v2，Q3）：初版列正式文件、制定日期＝核准日、版號不變；
       // 不可餵給修訂分支（會誤升版），見 reviewCases.applyCreateEffectToDoc。
-      const next = applyCreateEffectToDoc(target, effect, { id: actorId, name: actorName });
+      const next = {
+        ...applyCreateEffectToDoc(target, effect, { id: actorId, name: actorName }),
+        ...announceDocPatch(target, reviewCase),
+      };
       await saveGuidelineDocVersionSnapshot(next, "初版核准", { id: actorId, name: actorName });
       await saveGuidelineDoc(next, { id: actorId, name: actorName }, "制定核准生效", `${target.code}｜初版列為正式文件 ${target.version}`);
       updateDocLocal(next);
@@ -444,6 +516,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
         ...target,
         status: (reviewCase.docStatusBefore || "正式") as GuidelineDoc["status"],
         lastReviewDate: effect.approvedAt,
+        ...announceDocPatch(target, reviewCase),
         history: [
           ...target.history,
           { at: new Date().toISOString(), actorId, actorName, action: "審閱核准生效", note: `審閱日期更新為 ${effect.approvedAt}` },
@@ -458,6 +531,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
         ...target,
         status: "廢止",
         abolishReason: effect.abolishReason,
+        ...announceDocPatch(target, reviewCase),
         history: [
           ...target.history,
           { at: new Date().toISOString(), actorId, actorName, action: "廢止核准生效", note: effect.abolishReason },
@@ -482,6 +556,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       revisionOfVersion: "",
       lastRevisionDate: effect.approvedAt,
       revisionDiff: diff.length > 0 ? diff : ["本次修訂無欄位變動（僅重新送審）。"],
+      ...announceDocPatch(target, reviewCase),
       history: [
         ...target.history,
         { at: new Date().toISOString(), actorId, actorName, action: `修訂核准，版次 ${effect.revisionOfVersion} → ${approvedVersion}，列為正式文件`, note: "" },
@@ -564,7 +639,13 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       setSignerName("");
       if (result.effect) {
         const message = await applyEffect(result.effect, result.reviewCase);
-        onAction(message);
+        // v3 公告關核准（Q5 A）：召集人按「公告」後，系統同步公告 KM 與站內公告
+        // （KM 以文件主檔記錄，見 announceDocPatch；站內公告見 publishAnnouncement）。
+        const announceNote =
+          result.reviewCase.announceStatus === "已公告"
+            ? await publishAnnouncement(result.reviewCase)
+            : "";
+        onAction(announceNote ? `${message}；${announceNote}` : message);
       } else if (decision === "退回") {
         await applyReturn(result.reviewCase);
         onAction(
@@ -610,6 +691,212 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     } finally {
       setSaving(false);
     }
+  };
+
+  /** 公告同步寫入（v1.89.45 包 C，Q4 C）：站內公告寫 announcements 集合；
+   * firestore.rules 規定建立僅管理員，召集人非管理員時寫入會被擋——
+   * 失敗不擋案件（案件本身已核准生效、announceStatus 已公告），
+   * 回傳明確提示請管理員補發。KM 以文件主檔 workNotes 記錄（見 announceDocPatch）。 */
+  const publishAnnouncement = async (reviewCase: ReviewCase): Promise<string> => {
+    const announceDate =
+      reviewCase.announcedAt.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const content = buildCaseAnnouncement(reviewCase, announceDate);
+    try {
+      await setDoc(doc(collection(getFirebaseDb(), "announcements")), {
+        ...content,
+        createdBy: actorId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        readBy: [],
+      });
+      return `站內公告已發布（${announceDate}，KM 已記錄於文件主檔）`;
+    } catch {
+      return `站內公告發布失敗（僅管理員可建立系統公告，請管理員補發；KM 已記錄於文件主檔）`;
+    }
+  };
+
+  /** 目前待審關夾帶檔案的動作標籤（v3 附件契約建議值；未列者沿用關卡角色名）。 */
+  const attachActionFor = (step: { role: string }): string => {
+    if (step.role === "組員審核" || step.role === "審查員") return "組員審核";
+    if (step.role === "組長") return "組長上呈";
+    if (step.role === "品管組召集人") return "召集人上呈";
+    if (step.role === "專家") return "專家審查";
+    if (step.role === "公告") return "公告";
+    return step.role;
+  };
+
+  /** 回覆者夾帶檔案的動作標籤（依被指定的回覆對象）。 */
+  const replyAttachActionFor = (targetKind: ReviewCaseReplyTargetKind): string =>
+    targetKind === "申請人" ? "申請人回覆" : targetKind === "組員" ? "組員審核" : "組長上呈";
+
+  /** 目前待審關夾帶檔案（v3 附件契約）：先上傳 Storage，再以 addCaseAttachment
+   * 寫入案件（與核准／退回決定分開存，決定本身不受附件影響）。 */
+  const uploadCurrentStepAttachment = async (item: ReviewCase) => {
+    if (!attachFile) return;
+    const index = currentCaseStepIndex(item);
+    const step = index >= 0 ? item.approvalSteps[index] : null;
+    const action = step ? attachActionFor(step) : "提出";
+    setAttaching(true);
+    setError("");
+    try {
+      const uploaded = await uploadReviewAttachment(attachFile, item.id);
+      const result = addCaseAttachment(
+        item,
+        {
+          fileName: uploaded.fileName,
+          fileUrl: uploaded.fileUrl,
+          stepIndex: index,
+          action,
+          size: uploaded.size,
+          mimeType: uploaded.mimeType,
+        },
+        { id: actorId, name: actorName },
+      );
+      if (!result.ok || !result.reviewCase) {
+        setError(result.reason);
+        return;
+      }
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        "加入附件",
+        `${item.targetCode}｜加入附件「${uploaded.fileName}」（${action}）`,
+      );
+      updateCaseLocal(result.reviewCase);
+      setAttachFile(null);
+      onAction(`附件「${uploaded.fileName}」已上傳（${action}）`);
+    } catch (cause) {
+      setError(
+        toErrorMessage(
+          cause,
+          "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。",
+        ),
+      );
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  /** 要求修改（v3 回覆循環，Q8／Q9 B）：目前待審關的決定者指定回覆對象，
+   * 案件改「待回覆」，不改任何關卡決定、不計整案退回。 */
+  const requestRevision = async (item: ReviewCase) => {
+    const index = currentCaseStepIndex(item);
+    if (index < 0) {
+      setError("目前無待審關卡。");
+      return;
+    }
+    const result = requestCaseRevision(
+      item,
+      index,
+      actor,
+      revisionTarget,
+      revisionReason,
+      scopeFor(item),
+    );
+    if (!result.ok || !result.reviewCase) {
+      setError(result.reason);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        "要求修改",
+        `${item.targetCode}｜第 ${index + 1} 關要求修改，請${revisionTarget}回覆`,
+      );
+      updateCaseLocal(result.reviewCase);
+      setRevisionReason("");
+      setShowRevisionForm(false);
+      onAction(
+        `已要求修改：請${result.reviewCase.replyPending?.targetKind} ${result.reviewCase.replyPending?.targetName} 回覆`,
+      );
+    } catch (cause) {
+      setError(toErrorMessage(cause, "要求修改儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 提交回覆（v3 回覆循環，Q9 B）：只限被指定的回覆者（或管理員）；
+   * 有夾帶檔案時先上傳（動作依回覆對象），再與回覆說明一次存入。 */
+  const submitReply = async (item: ReviewCase) => {
+    const pending = item.replyPending;
+    if (!pending) {
+      setError("目前沒有待回覆事項。");
+      return;
+    }
+    let next = item;
+    if (replyFile) {
+      try {
+        const uploaded = await uploadReviewAttachment(replyFile, item.id);
+        const added = addCaseAttachment(
+          next,
+          {
+            fileName: uploaded.fileName,
+            fileUrl: uploaded.fileUrl,
+            stepIndex: pending.returnStepIndex,
+            action: replyAttachActionFor(pending.targetKind),
+            size: uploaded.size,
+            mimeType: uploaded.mimeType,
+          },
+          { id: actorId, name: actorName },
+        );
+        if (!added.ok || !added.reviewCase) {
+          setError(added.reason);
+          return;
+        }
+        next = added.reviewCase;
+      } catch (cause) {
+        setError(
+          toErrorMessage(
+            cause,
+            "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。",
+          ),
+        );
+        return;
+      }
+    }
+    const result = submitCaseReply(next, { id: actorId, name: actorName, isAdmin }, replyNote);
+    if (!result.ok || !result.reviewCase) {
+      setError(result.reason);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        "提交回覆",
+        `${item.targetCode}｜${pending.targetKind} ${pending.targetName} 回覆（第 ${pending.round} 輪），回到「${pending.returnStepRole}」關重審`,
+      );
+      updateCaseLocal(result.reviewCase);
+      setReplyNote("");
+      setReplyFile(null);
+      onAction(`已回覆（第 ${pending.round} 輪），回到「${pending.returnStepRole}」關重審`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "回覆儲存失敗，請確認權限與資料庫連線。"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 進度查詢 modal 內「開審查表」：切到該案所屬子頁並展開 wizard。 */
+  const openCaseInTab = (item: ReviewCase) => {
+    const placement = classifyReviewCaseForTabs(item, actor, scopeFor(item));
+    setSubTab(
+      placement.assign ? "assign" : placement.review ? "review" : placement.reply ? "reply" : "progress",
+    );
+    setProgressModalCase(null);
+    setHighlightedCaseId(item.id);
+    expandWizard(item);
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-case-id="${CSS.escape(item.id)}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
   };
 
   const assignReviewer = async (item: ReviewCase) => {
@@ -917,7 +1204,13 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
       const step = progress.steps[stepIndex];
       if (!step) return "";
       if (step.id === "publish") {
-        return progress.published ? "✓ 已公告" : progress.publishable ? "可公告" : "待完成";
+        // 公告前不得顯示「已公告」：以案內 announceStatus 為準（公告關核准時才改已公告），
+        // 不以「核准生效」推斷（舊流程 v1／v2 無公告關）。
+        return item.announceStatus === "已公告"
+          ? "✓ 已公告"
+          : progress.publishable
+            ? "可公告"
+            : "待完成";
       }
       if (step.pct === null) return "不適用・不計入進度";
       return step.pct >= 100 ? "✓ 已完成" : `${step.pct}%・${step.detail}`;
@@ -1127,6 +1420,26 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
                     </>
                   )}
                   <label className="form-field">
+                    夾帶檔案（{attachActionFor(currentStep)}，可空，單檔上限 10MB）
+                    <input
+                      type="file"
+                      onChange={(event) => setAttachFile(event.target.files?.[0] ?? null)}
+                      aria-label="夾帶檔案"
+                    />
+                  </label>
+                  {attachFile && (
+                    <div className="capa-action-bar">
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={() => void uploadCurrentStepAttachment(item)}
+                        disabled={saving || attaching}
+                      >
+                        {attaching ? "上傳中…" : `上傳附件（${attachFile.name}）`}
+                      </button>
+                    </div>
+                  )}
+                  <label className="form-field">
                     核准意見／退回原因（退回、退回上一關時必填）
                     <textarea
                       className="text-input"
@@ -1147,6 +1460,22 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
                         退回上一關
                       </button>
                     )}
+                    {REPLY_TARGETS_BY_ROLE[currentStep.role] && (
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        onClick={() => {
+                          setShowRevisionForm((value) => !value);
+                          if (!showRevisionForm) {
+                            setRevisionTarget(REPLY_TARGETS_BY_ROLE[currentStep.role][0]);
+                          }
+                        }}
+                        disabled={saving}
+                        title="要求修改：指定回覆對象回覆後回到重審關（不計整案退回）"
+                      >
+                        {showRevisionForm ? "取消要求修改" : "要求修改…"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="button button-secondary"
@@ -1161,12 +1490,61 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
                       onClick={() => void decide(item, "核准")}
                       disabled={saving}
                     >
-                      核准
-                      {index === item.approvalSteps.length - 1
-                        ? "（最後一關：核准生效）"
-                        : "，進下一關"}
+                      {currentStep.role === "公告"
+                        ? "公告（最後一關：公告並生效）"
+                        : index === item.approvalSteps.length - 1
+                          ? "核准（最後一關：核准生效）"
+                          : "核准，進下一關"}
                     </button>
                   </div>
+                  {showRevisionForm && REPLY_TARGETS_BY_ROLE[currentStep.role] && (
+                    <div>
+                      <label className="form-field">
+                        指定回覆對象
+                        <select
+                          className="text-input"
+                          value={revisionTarget}
+                          onChange={(event) =>
+                            setRevisionTarget(event.target.value as ReviewCaseReplyTargetKind)
+                          }
+                          aria-label="指定回覆對象"
+                        >
+                          {REPLY_TARGETS_BY_ROLE[currentStep.role].map((target) => (
+                            <option key={target} value={target}>
+                              {target}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        要求修改原因（必填）
+                        <textarea
+                          className="text-input"
+                          value={revisionReason}
+                          onChange={(event) => setRevisionReason(event.target.value)}
+                          placeholder="請填寫具體修改項目"
+                        />
+                      </label>
+                      <div className="capa-action-bar">
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => void requestRevision(item)}
+                          disabled={saving || !revisionReason.trim()}
+                        >
+                          送出要求修改
+                        </button>
+                      </div>
+                      <p className="settings-note">
+                        要求修改後案件改為「待回覆」，被指定者回覆後回到重審關；原關卡決定不變、不計整案退回。
+                        {currentStep.role === "組長" ||
+                        currentStep.role === "品管組召集人" ||
+                        currentStep.role === "副主任"
+                          ? "組長／召集人／副主任要求時，回覆後回到組員審核關。"
+                          : "專家／督導／組員審核要求時，回覆後回到要求的那一關。"}
+                      </p>
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="capa-warning-inline">
@@ -1206,7 +1584,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             {progress.steps.map((step) => (
               <span key={step.id}>
                 {step.id === "publish"
-                  ? `公告 ${progress.published ? "已公告" : progress.publishable ? "可公告" : "待完成"}`
+                  ? `公告 ${item.announceStatus === "已公告" ? "已公告" : progress.publishable ? "可公告" : "待完成"}`
                   : step.pct === null
                     ? `${step.label} 不適用・不計入`
                     : `${step.pct >= 100 ? "✓ " : ""}${step.label} ${step.pct}%`}
@@ -1228,7 +1606,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             >
               <span className="review-wizard-dot">
                 {step.id === "publish"
-                  ? progress.published
+                  ? item.announceStatus === "已公告"
                     ? "✓"
                     : stepIndex + 1
                   : step.pct === null
@@ -1240,7 +1618,7 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
               <span>{step.label}</span>
               <span className="review-wizard-nav-pct">
                 {step.id === "publish"
-                  ? progress.published
+                  ? item.announceStatus === "已公告"
                     ? "✓ 已公告"
                     : progress.publishable
                       ? "可公告"
@@ -1254,6 +1632,102 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             </button>
           ))}
         </div>
+
+        {/* 待回覆（v3 回覆循環，Q9 B）：被指定的回覆者在此回覆說明、可夾帶檔案；
+            回覆後回到重審關（組員審核→申請人回覆→原組員審核，直到組員通過）。 */}
+        {item.status === "待回覆" && item.replyPending && (
+          <section className="panel review-reply-box" aria-label="待回覆">
+            <h3>
+              待回覆（第 {item.replyPending.round} 輪）
+              <span className="review-wizard-step-status">
+                請{item.replyPending.targetKind} {maskName(item.replyPending.targetName)} 回覆
+              </span>
+            </h3>
+            <p>
+              <b>要求者：</b>
+              第 {item.replyPending.fromStepIndex + 1} 關（{item.replyPending.fromStepRole}）
+              {maskName(item.replyPending.requestedByName)} ·{" "}
+              {item.replyPending.requestedAt.slice(0, 10)}
+            </p>
+            <p>
+              <b>要求修改原因：</b>
+              {item.replyPending.reason}
+            </p>
+            <p>
+              <b>回覆後回到：</b>「{item.replyPending.returnStepRole}」關重審
+            </p>
+            {isReplyTarget(item, actorId) || isAdmin ? (
+              <>
+                <label className="form-field">
+                  回覆說明（必填）
+                  <textarea
+                    className="text-input"
+                    value={replyNote}
+                    onChange={(event) => setReplyNote(event.target.value)}
+                    placeholder="請填寫回覆說明（已如何修改）"
+                  />
+                </label>
+                <label className="form-field">
+                  夾帶檔案（可空，單檔上限 10MB）
+                  <input
+                    type="file"
+                    onChange={(event) => setReplyFile(event.target.files?.[0] ?? null)}
+                    aria-label="回覆夾帶檔案"
+                  />
+                </label>
+                {replyFile && <p><small>已選檔案：{replyFile.name}</small></p>}
+                <div className="capa-action-bar">
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => void submitReply(item)}
+                    disabled={saving || !replyNote.trim()}
+                  >
+                    送出回覆
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="capa-warning-inline">
+                等候{item.replyPending.targetKind} {maskName(item.replyPending.targetName)} 回覆。
+              </p>
+            )}
+            {item.replyRounds.length > 0 && (
+              <>
+                <h3>歷次回覆（{item.replyRounds.length} 輪）</h3>
+                {item.replyRounds.map((round) => (
+                  <p key={`${round.round}-${round.requestedAt}`}>
+                    <small>
+                      第 {round.round} 輪：{round.fromStepRole}要求{round.targetKind}{" "}
+                      {maskName(round.targetName)} 回覆
+                      {round.repliedByName ? `，${maskName(round.repliedByName)}已回覆（${(round.repliedAt ?? "").slice(0, 10)}）` : "，尚未回覆"}
+                      {round.replyNote ? `：${round.replyNote}` : ""}
+                    </small>
+                  </p>
+                ))}
+              </>
+            )}
+          </section>
+        )}
+
+        {item.attachments.length > 0 && (
+          <section aria-label="附件">
+            <h3>附件（{item.attachments.length}）</h3>
+            {item.attachments.map((attachment) => (
+              <p key={attachment.id}>
+                <a href={attachment.fileUrl} target="_blank" rel="noreferrer">
+                  {attachment.fileName}
+                </a>
+                <small>
+                  {" "}· {attachment.action}
+                  {attachment.stepRole ? ` · ${attachment.stepRole}` : ""} ·{" "}
+                  {attachment.uploadedByName ? maskName(attachment.uploadedByName) : "—"} ·{" "}
+                  {attachment.uploadedAt.slice(0, 10)}
+                </small>
+              </p>
+            ))}
+          </section>
+        )}
 
         {isV2 && item.status === "待完成內容" && readiness && (
           <div className="capa-action-bar review-submit-leader-bar">
@@ -1690,15 +2164,15 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
           {template.publishNote && <p>{template.publishNote}</p>}
           <p>
             <b>公告狀態：</b>
-            {progress.published
-              ? `已公告（核准生效 ${item.updatedAt.slice(0, 10)}）`
+            {item.announceStatus === "已公告"
+              ? `已公告（${item.announcedAt.slice(0, 10)}，公告者 ${item.announcedByName ? maskName(item.announcedByName) : "—"}，管道 ${item.announceChannels.length > 0 ? item.announceChannels.join("、") : "KM、站內公告"}）`
               : progress.publishable
-                ? "可公告：全部適用關卡已完成，待最後一關核准生效後公告。"
+                ? "可公告：全部適用關卡已完成，待召集人按「公告」。（副主任核准後由召集人手動公告，系統同步公告 KM 與站內公告）"
                 : `待完成：整體進度 ${progress.overall}%，尚有適用關卡未完成。`}
           </p>
           <p>
             <b>公告日期：</b>
-            {progress.published ? item.updatedAt.slice(0, 10) : "—"}
+            {item.announceStatus === "已公告" ? item.announcedAt.slice(0, 10) : "—"}
           </p>
         </section>
 
@@ -1751,10 +2225,14 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     );
   };
 
-  const renderCase = (item: ReviewCase) => {
+  const renderCase = (
+    item: ReviewCase,
+    options?: { showProgress?: boolean; onShowProgress?: (item: ReviewCase) => void },
+  ) => {
     const index = currentCaseStepIndex(item);
     const currentStep = index >= 0 ? item.approvalSteps[index] : null;
     const expanded = expandedId === item.id;
+    const lastProgress = options?.showProgress ? lastCaseProgress(item) : null;
     return (
       <div key={item.id} data-case-id={item.id} className={`panel${highlightedCaseId === item.id ? " review-case-highlight" : ""}`}>
         <div className="capa-approval-row">
@@ -1762,19 +2240,33 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             {item.kind === "審閱" ? "閱" : item.kind === "修訂" ? "修" : item.kind === "制定" ? "製" : "廢"}
           </span>
           <div>
-            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}{item.flowVersion === "v2" ? " · 新流程" : " · 舊流程"}</b>
+            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}{item.flowVersion === "v2" ? " · 新流程" : item.flowVersion === "v3" ? " · 新流程 v3" : " · 舊流程"}</b>
             <small>
               {item.status}
               {item.status === "待完成內容" ? "（待提出人完成審查表內容，可暫存）" : ""}
               {item.status === "待組長分派" ? (item.kind === "廢止" ? "（待組長直接送行政審查）" : "（待組長分派組員）") : ""}
               {item.status === "待指派" ? ` · 待組長收案（${item.leaderNames.length > 0 ? item.leaderNames.map(maskName).join("、") : "尚未指派組長"}）` : ""}
               {item.status === "審核中" && currentStep ? ` · 目前第 ${index + 1} 關（${currentStep.role}）` : ""}
+              {item.status === "待回覆" && item.replyPending ? ` · 待${item.replyPending.targetKind} ${maskName(item.replyPending.targetName)} 回覆（第 ${item.replyPending.round} 輪）` : ""}
               {` · 提出人 ${item.submittedByName ? maskName(item.submittedByName) : "—"} · ${item.submittedAt.slice(0, 10)}`}
               {item.returnCount > 0 ? ` · 已退回 ${item.returnCount} 次` : ""}
+              {item.replyCount > 0 ? ` · 已回覆 ${item.replyCount} 輪` : ""}
+              {item.announceStatus === "已公告" ? ` · 已公告（${item.announcedAt.slice(0, 10)}）` : ""}
               {(item.reviewGroupId || item.reviewWorkGroupId) ? ` · 負責組別：${groupName(item.reviewGroupId) || "—"}${item.reviewWorkGroupId ? `／${groupName(item.reviewWorkGroupId) || "—"}` : ""}` : ""}
             </small>
+            {lastProgress && (
+              <small>
+                最後進度：{lastProgress.text}
+                {lastProgress.date ? `（${lastProgress.date}）` : ""}
+              </small>
+            )}
           </div>
           <div className="approval-actions">
+            {options?.onShowProgress && (
+              <button type="button" className="button button-outline button-sm" onClick={() => options.onShowProgress?.(item)}>
+                看進度
+              </button>
+            )}
             <button type="button" className="button button-outline button-sm" onClick={() => openCaseWizard(item)}>
               {expanded ? "收合" : "看審查表"}
             </button>
@@ -1785,36 +2277,202 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
     );
   };
 
+  /** 進度查詢 modal：完整流程（九關含待回覆節點，與主流程對齊）＋附件＋公告狀態；
+   * 主畫面只呈現清單，不放上方詳細流程卡片。 */
+  const renderProgressModal = (item: ReviewCase) => {
+    return (
+      <Modal
+        title={`案件審核進度（${item.targetCode || "—"}）`}
+        note={`${item.targetName || "—"} · ${item.kind} · ${item.status} · 流程 ${item.flowVersion ?? "v1"} · 提出人 ${item.submittedByName ? maskName(item.submittedByName) : "—"} · ${item.submittedAt.slice(0, 10)}`}
+        onClose={() => setProgressModalCase(null)}
+        medium
+      >
+        <div className="capa-approval-list">
+          {item.approvalSteps.map((step, stepIndex) => (
+            <div className="capa-approval-row" key={`${step.phase}-${step.role}-${stepIndex}`}>
+              <span
+                className={`approval-dot ${step.decision === "核准" ? "approved" : step.decision === "退回" ? "rejected" : ""}`}
+              >
+                {step.decision === "核准" ? "✓" : stepIndex + 1}
+              </span>
+              <div>
+                <b>
+                  第 {stepIndex + 1} 關 · {step.phase} · {step.role}
+                  {step.assigneeName ? `（${maskName(step.assigneeName)}）` : ""}
+                </b>
+                <small>
+                  {step.decision}
+                  {step.decidedBy ? ` · ${maskName(step.decidedBy)}` : ""}
+                  {step.decidedAt ? ` · ${step.decidedAt.slice(0, 10)}` : ""}
+                  {step.note ? ` · ${step.note}` : ""}
+                </small>
+              </div>
+            </div>
+          ))}
+        </div>
+        {item.replyPending && (
+          <p className="capa-warning-inline">
+            待回覆節點：第 {item.replyPending.fromStepIndex + 1} 關（{item.replyPending.fromStepRole}）
+            {maskName(item.replyPending.requestedByName)} 要求修改，請{item.replyPending.targetKind}{" "}
+            {maskName(item.replyPending.targetName)} 回覆（{item.replyPending.requestedAt.slice(0, 10)}）；
+            回覆後回到「{item.replyPending.returnStepRole}」關重審。原因：{item.replyPending.reason}
+          </p>
+        )}
+        {item.replyRounds.length > 0 && (
+          <>
+            <h3>回覆紀錄（{item.replyRounds.length} 輪）</h3>
+            {item.replyRounds.map((round) => (
+              <p key={`${round.round}-${round.requestedAt}`}>
+                <small>
+                  第 {round.round} 輪：{round.fromStepRole}要求{round.targetKind}{" "}
+                  {maskName(round.targetName)} 回覆
+                  {round.repliedByName ? `，${maskName(round.repliedByName)}已回覆（${(round.repliedAt ?? "").slice(0, 10)}）` : "，尚未回覆"}
+                  {round.replyNote ? `：${round.replyNote}` : ""}
+                </small>
+              </p>
+            ))}
+          </>
+        )}
+        {item.attachments.length > 0 && (
+          <>
+            <h3>附件（{item.attachments.length}）</h3>
+            {item.attachments.map((attachment) => (
+              <p key={attachment.id}>
+                <a href={attachment.fileUrl} target="_blank" rel="noreferrer">
+                  {attachment.fileName}
+                </a>
+                <small>
+                  {" "}· {attachment.action}
+                  {attachment.stepRole ? ` · ${attachment.stepRole}` : ""} ·{" "}
+                  {attachment.uploadedByName ? maskName(attachment.uploadedByName) : "—"} ·{" "}
+                  {attachment.uploadedAt.slice(0, 10)}
+                </small>
+              </p>
+            ))}
+          </>
+        )}
+        <p>
+          <b>公告狀態：</b>
+          {item.announceStatus === "已公告"
+            ? `已公告（${item.announcedAt.slice(0, 10)}，公告者 ${item.announcedByName ? maskName(item.announcedByName) : "—"}，管道 ${item.announceChannels.length > 0 ? item.announceChannels.join("、") : "KM、站內公告"}）`
+            : "待公告"}
+        </p>
+        <div className="capa-action-bar">
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => setProgressModalCase(null)}
+          >
+            關閉
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => openCaseInTab(item)}
+          >
+            開審查表
+          </button>
+        </div>
+      </Modal>
+    );
+  };
+
   return (
     <div className="my-review-page">
       <PageHeading page="my-review" />
       <p className="settings-note">
-        輪到你這一關的審查表案（審閱／修訂／廢止／制定）：新流程的案先由提出人完成審查表內容（待完成內容，可暫存），送組長後由負責小組組長分派組員（廢止案直接送行政審查），分派後進五關；
-        審查員關只認被指派者一人，未指派無人可審。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止、制定初版列正式）。
+        審核作業（新案走新流程 v3，舊案 v1／v2 進行中案件走完舊流程）：待派工（組長派工，含待指派／待組長分派）／待審核（輪到你審核）／待回覆（等你回覆修改）／進度查詢（與你相關的案件，顯示最後審核進度＋日期，點選看完整流程）。
+        四子頁只顯示與自己相關的項目；標題旁數字為該子頁待處理件數（新派）。核准生效後才套用到文件（審閱更新審閱日期、修訂升版列正式、廢止改廢止、制定初版列正式）。
       </p>
       {launchNotice && <div className="review-launch-notice" role="status">{launchNotice}<button type="button" aria-label="關閉提示" onClick={() => setLaunchNotice("")}><X size={16} /></button></div>}
       {error && <div className="capa-error" role="alert"><AlertTriangle size={17} />{error}<button aria-label="關閉錯誤" onClick={() => setError("")}><X size={16} /></button></div>}
       {loading ? (
-        <p className="muted-text" role="status">正在載入待審案件…</p>
+        <p className="muted-text" role="status">正在載入審核作業…</p>
       ) : (
         <>
-          <ListPanel title="輪到我處理" count={myCases.length}>
-            {myCases.length === 0 ? (
-              <p className="muted-text">目前沒有輪到你的審查表案。</p>
-            ) : (
-              myCases.map((item) => renderCase(item))
-            )}
-          </ListPanel>
-          <ListPanel title="我提出的案件" count={mySubmitted.length}>
-            {mySubmitted.length === 0 ? (
-              <p className="muted-text">你尚未提出審查表案。</p>
-            ) : (
-              mySubmitted.map((item) => renderCase(item))
-            )}
-          </ListPanel>
+          <div className="tabs" role="tablist" aria-label="審核作業子頁">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "assign"}
+              className={`tab${subTab === "assign" ? " active" : ""}`}
+              onClick={() => setSubTab("assign")}
+            >
+              待派工({assignCases.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "review"}
+              className={`tab${subTab === "review" ? " active" : ""}`}
+              onClick={() => setSubTab("review")}
+            >
+              待審核({todoCases.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "reply"}
+              className={`tab${subTab === "reply" ? " active" : ""}`}
+              onClick={() => setSubTab("reply")}
+            >
+              待回覆({replyCases.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "progress"}
+              className={`tab${subTab === "progress" ? " active" : ""}`}
+              onClick={() => setSubTab("progress")}
+            >
+              進度查詢
+            </button>
+          </div>
+          {subTab === "assign" && (
+            <ListPanel title="待派工" count={assignCases.length}>
+              {assignCases.length === 0 ? (
+                <p className="muted-text">目前沒有待你派工的案件（待指派／待組長分派，或專業審查通過後待指派組員）。</p>
+              ) : (
+                assignCases.map((item) => renderCase(item))
+              )}
+            </ListPanel>
+          )}
+          {subTab === "review" && (
+            <ListPanel title="待審核" count={todoCases.length}>
+              {todoCases.length === 0 ? (
+                <p className="muted-text">目前沒有輪到你審核的案件。</p>
+              ) : (
+                todoCases.map((item) => renderCase(item))
+              )}
+            </ListPanel>
+          )}
+          {subTab === "reply" && (
+            <ListPanel title="待回覆" count={replyCases.length}>
+              {replyCases.length === 0 ? (
+                <p className="muted-text">目前沒有待你回覆的案件。</p>
+              ) : (
+                replyCases.map((item) => renderCase(item))
+              )}
+            </ListPanel>
+          )}
+          {subTab === "progress" && (
+            <ListPanel title="進度查詢" count={progressCases.length}>
+              {progressCases.length === 0 ? (
+                <p className="muted-text">目前沒有與你相關的案件。</p>
+              ) : (
+                progressCases.map((item) =>
+                  renderCase(item, {
+                    showProgress: true,
+                    onShowProgress: (target) => setProgressModalCase(target),
+                  }),
+                )
+              )}
+            </ListPanel>
+          )}
         </>
       )}
       {saving && <p className="muted-text" role="status">儲存中…</p>}
+      {progressModalCase && renderProgressModal(progressModalCase)}
     </div>
   );
 }

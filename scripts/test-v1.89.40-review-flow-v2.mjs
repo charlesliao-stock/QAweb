@@ -1,5 +1,6 @@
 /**
  * 審查流程改版 v2 斷言測試（2026-12-06，Q1–Q4 定案；檔名先用 v1.89.40，推版時再改版號）：
+ * 注意：v1.89.45 起新案預設走 v3，此檔釘住 v2 行為，一律顯式傳 flowVersion "v2"。
  * 計畫檔 review_flow_responsible_group_plan.md §二–§四。
  *
  * 1. 子類負責組別：normalize 解析、子類→類別→預設→文件綁定→自動帶入→留空的 fallback 鏈。
@@ -115,7 +116,7 @@ function makeCase(kind = "修訂", docOver = {}, options = {}) {
     { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds },
     actor,
     [],
-    options,
+    { flowVersion: "v2", ...options },
   );
   assert(result.ok, `建案應成功（${kind}）：${result.reason}`);
   return { doc: result.doc, reviewCase: result.reviewCase };
@@ -221,7 +222,7 @@ check("舊模板含組長關者新案不再建出：normalize 與 v2 解析皆�
     templates: { "照護標準": lib.cloneTemplateSteps(lib.LEGACY_APPROVAL_TEMPLATE_STEPS) },
   });
   assert(normalized.templates["照護標準"].length === 6, "normalize 保留原始模板列（過濾發生在解析／建案時）");
-  const resolved = lib.resolveApprovalTemplateSteps(normalized.templates, "照護標準", "");
+  const resolved = lib.resolveApprovalTemplateSteps(normalized.templates, "照護標準", "", "v2");
   assert(resolved.length === 5 && !resolved.some((s) => s.role === "組長"), "v2 解析應濾掉組長關");
   const resolvedV1 = lib.resolveApprovalTemplateSteps(normalized.templates, "照護標準", "", "v1");
   assert(resolvedV1.length === 6, "v1 相容解析應保留組長關");
@@ -230,14 +231,14 @@ check("舊模板含組長關者新案不再建出：normalize 與 v2 解析皆�
 });
 
 check("模板檢核：專業、行政各至少一關；審查員關由子類儲存檢核另擋", () => {
-  assert(lib.validateTemplateSteps(lib.cloneTemplateSteps()).ok, "v2 預設五關應通過檢核");
+  assert(lib.validateTemplateSteps(lib.cloneTemplateSteps(), "v2").ok, "v2 預設五關應通過檢核");
   const noProfessional = lib.cloneTemplateSteps().map((s) => ({ ...s, enabled: s.phase === "行政審查" }));
-  assert(!lib.validateTemplateSteps(noProfessional).ok, "專業全關應擋下");
+  assert(!lib.validateTemplateSteps(noProfessional, "v2").ok, "專業全關應擋下");
   const noAdmin = lib.cloneTemplateSteps().map((s) => ({ ...s, enabled: s.phase === "專業審查" }));
-  assert(!lib.validateTemplateSteps(noAdmin).ok, "行政全關應擋下");
+  assert(!lib.validateTemplateSteps(noAdmin, "v2").ok, "行政全關應擋下");
   const noReviewer = lib.cloneTemplateSteps().map((s) => ({ ...s, enabled: s.role !== "審查員" }));
-  assert(!lib.validateSubCategoryFlowSteps(noReviewer).ok, "子類流程儲存檢核應擋下審查員關關閉");
-  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps()).ok, "v2 預設五關應通過子類流程檢核");
+  assert(!lib.validateSubCategoryFlowSteps(noReviewer, { flowVersion: "v2" }).ok, "子類流程儲存檢核應擋下審查員關關閉");
+  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(), { flowVersion: "v2" }).ok, "v2 預設五關應通過子類流程檢核");
 });
 
 /* ---------------- 3. 建案 v2／v1 ---------------- */
@@ -277,7 +278,7 @@ check("建案 v2 廢止案：預設承接人依原序號對齊、不錯位", () 
   const result = lib.buildReviewCaseForDoc(doc, "廢止",
     { revisionContent: "", abolishReason: "廢止理由", submitNote: "", impactScope: "全院", alternativeDoc: "", revisionDiff: [] },
     steps, { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [],
-    { stepAssigneeDefaults: derived });
+    { stepAssigneeDefaults: derived, flowVersion: "v2" });
   assert(result.ok, `建案應成功：${result.reason}`);
   const byRole = Object.fromEntries(result.reviewCase.approvalSteps.map((s) => [s.role, s]));
   assert(byRole["執行幹事"].assigneeId === "1005", "廢止案執行幹事應對齊推導值（林幹事）");
@@ -312,10 +313,10 @@ check("建案 v2 制定：正式文件與已發起修訂的草稿皆擋下", () 
   const doc = makeDoc({ status: "正式" });
   const scope = scopeOf(doc);
   const input = { revisionContent: "", abolishReason: "", submitNote: "", impactScope: "全院", alternativeDoc: "", revisionDiff: [] };
-  const r1 = lib.buildReviewCaseForDoc(doc, "制定", input, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, []);
+  const r1 = lib.buildReviewCaseForDoc(doc, "制定", input, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v2" });
   assert(!r1.ok, "正式文件發起制定應擋下");
   const draftRevising = makeDoc({ status: "草稿", revisionOfVersion: "v1.0" });
-  const r2 = lib.buildReviewCaseForDoc(draftRevising, "制定", input, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, []);
+  const r2 = lib.buildReviewCaseForDoc(draftRevising, "制定", input, lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: [], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v2" });
   assert(!r2.ok, "已發起修訂的草稿發起制定應擋下");
 });
 
@@ -324,12 +325,12 @@ check("重複提案擋下：待完成內容的案件亦算進行中", () => {
   const scope = scopeOf(doc);
   const first = lib.buildReviewCaseForDoc(doc, "修訂",
     { revisionContent: "理由", abolishReason: "", submitNote: "", impactScope: "", alternativeDoc: "", revisionDiff: [] },
-    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, []);
+    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v2" });
   assert(first.ok && first.reviewCase, "第一次提案應成功");
   assert(lib.openReviewCaseForTarget("gd-test", [first.reviewCase])?.id === first.reviewCase.id, "待完成內容的案件應找得到");
   const second = lib.buildReviewCaseForDoc(first.doc, "審閱",
     { revisionContent: "", abolishReason: "", submitNote: "說明", impactScope: "", alternativeDoc: "", revisionDiff: [] },
-    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [first.reviewCase]);
+    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [first.reviewCase], { flowVersion: "v2" });
   assert(!second.ok && second.reason.includes("進行中"), "已有待完成內容案件時應擋下重複提案");
 });
 
@@ -362,7 +363,7 @@ check("送組長判定：衛教教材民眾簽名未完成時擋下、完成時�
   const scope = scopeOf(doc);
   const result = lib.buildReviewCaseForDoc(doc, "修訂",
     { revisionContent: "修訂內容與理由", abolishReason: "", submitNote: "", impactScope: "全院", alternativeDoc: "", revisionDiff: [] },
-    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, []);
+    lib.cloneTemplateSteps(), { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds }, actor, [], { flowVersion: "v2" });
   assert(result.ok, `衛教建案應成功：${result.reason}`);
   const template = lib.resolveReviewFormTemplate("衛教教材");
   const fields = lib.resolveWizardCheckItems(template, result.reviewCase.reviewFormFields);

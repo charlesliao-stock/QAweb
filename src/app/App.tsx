@@ -88,7 +88,8 @@ const IndicatorOverviewPage = lazy(() =>
     default: m.IndicatorOverviewPage,
   })),
 );
-// v1.89.27：待我審核（審查表案：組長收案指派、依序核准／退回、核准生效才套用）。
+// v1.89.27：審核作業（審查表案：組長收案指派、依序核准／退回、核准生效才套用；
+// v1.89.45 包 C：改為四子頁 待派工／待審核／待回覆／進度查詢）。
 const MyReviewPage = lazy(() =>
   import("../features/MyReviewPage").then((m) => ({
     default: m.MyReviewPage,
@@ -142,15 +143,15 @@ const NAV_GROUPS = [
       // 總入口「組織與人員管理」留作段落標題（非頁面），其下為五頁入口
       // （順序：品管組、單位、人員、角色、職稱；品管組沿用 groups，其餘新 id；
       // 五頁共用 page.groups 權限，見 permissions.ts）。
-      // 示意圖導覽順序：總覽／文件管理／指標管理／組織與人員管理／待我審核。
+      // 示意圖導覽順序：總覽／文件管理／指標管理／組織與人員管理／審核作業。
       { section: "組織與人員管理" },
       { id: "groups", label: "品管組", kind: "groups" as BottomNavIconKind },
       { id: "units", label: "單位", kind: "groups" as BottomNavIconKind },
       { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
       { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
       { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
-      // v1.89.27：待我審核（審查表案待辦，沿用文件管理權限）。
-      { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
+      // v1.89.45 包 C：審核作業（審查表案四子頁，沿用文件管理權限）。
+      { id: "my-review", label: "審核作業", kind: "audit" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
       { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
@@ -799,8 +800,8 @@ function Shell() {
   const [indicatorCreate, setIndicatorCreate] = useState<{ nonce: number } | null>(null);
   const [indicatorBatch, setIndicatorBatch] = useState<{ nonce: number } | null>(null);
   const [scheduleLaunch, setScheduleLaunch] = useState<{ indicatorId: string; year: number; nonce: number } | null>(null);
-  // 提出審查表後導向待我審核並自動展開新建案件的 wizard（文件／指標共用；
-  // 直接由導覽進待我審核時為 null，行為與現行完全相同）。
+  // 提出審查表後導向審核作業並自動展開新建案件的 wizard（文件／指標共用；
+  // 直接由導覽進審核作業時為 null，行為與現行完全相同）。
   const [reviewLaunch, setReviewLaunch] = useState<{ caseId: string; nonce: number } | null>(null);
   const [auditLaunch, setAuditLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [resultsLaunch, setResultsLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
@@ -815,7 +816,7 @@ function Shell() {
     setResultsLaunch(null);
     setCapaFilterLaunch(null);
   }, []);
-  // 提出審查表成功後導向待我審核：帶新建案件 id 讓該頁自動展開 wizard；
+  // 提出審查表成功後導向審核作業：帶新建案件 id 讓該頁自動展開 wizard；
   // 不帶 id（例如已有案件提示）只切頁，由該頁照現行方式顯示。
   const goToReview = useCallback((caseId?: string) => {
     setReviewLaunch(caseId ? { caseId, nonce: Date.now() } : null);
@@ -1287,7 +1288,7 @@ function Shell() {
                 // 「指標管理」已整合進指標管理，更多選單不再單列入口；
                 // 指標頁本身仍可由總覽深連進入（見 MORE_PAGE_IDS 註解）。
                 { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
-                { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
+                { id: "my-review", label: "審核作業", kind: "audit" as BottomNavIconKind },
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },
                 { id: "capa", label: "CAPA", kind: "capa" as BottomNavIconKind },
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },

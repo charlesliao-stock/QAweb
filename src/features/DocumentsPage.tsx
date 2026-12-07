@@ -28,6 +28,9 @@
  *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
  *   標題下方說明移除。
  * v1.89.34：子類審核流程＋審核表欄位勾選設定（設定頁子類方塊，建案快照流程與欄位）。
+ * 2026-12-07：清單改 12 欄（類別、編號、名稱、負責單位、負責人、制定日期、修訂
+ *   日期、審閱日期、修審排程、狀態、備註、操作），「子類」欄改為文件大類「類別」欄
+ *   並移至第一欄、可排序；類別篩選沿用既有類別下拉。
  * v1.89.39-review-flow-v2-ui（2026-12-06，新流程 UI 層，未推版）：
  * 提出端改走新流程——制定改開審查表建案（ReviewCaseKind「制定」，不再走舊
  * submitForReview 直審）；建案狀態為「待完成內容」（暫存），提出端負責組別
@@ -74,6 +77,7 @@ import { parseMemberships } from "../lib/roleIdentity";
 import {
   autoReviewGroupForDoc,
   buildApprovalScope,
+  findExpertCandidates,
   resolveStepAssigneeDefaults,
   topLevelGroups,
   workGroupsOf,
@@ -154,6 +158,7 @@ import {
   type GuidelineDocImportRow,
 } from "../lib/documents";
 import {
+  addCaseAttachment,
   buildReviewCaseForDoc,
   loadReviewCases as loadApprovalCases,
   openReviewCaseForTarget,
@@ -161,8 +166,9 @@ import {
   type ReviewCase,
   type ReviewCaseKind,
 } from "../lib/reviewCases";
+import { uploadReviewAttachment } from "../lib/reviewAttachments";
 
-type SortKey = "code" | "name" | "subCategory" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
+type SortKey = "code" | "name" | "category" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
 /** 統計卡鍵：total 總數／draft 新增（嚴格版 status === 草稿）／inReview 送審中／overdue 逾期未完成。 */
 type DocStatCardKey = "total" | "draft" | "inReview" | "overdue";
@@ -251,13 +257,17 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [reviewFormGroupId, setReviewFormGroupId] = useState("");
   const [reviewFormWorkGroupId, setReviewFormWorkGroupId] = useState("");
   const [reviewFormGroupSource, setReviewFormGroupSource] = useState<ResponsibleGroupSource>("未設定");
-  // 送審中重提提示（示意圖）：已有進行中審查表案時不直接開表單，先彈提示、導向待我審核。
+  // 送審中重提提示（示意圖）：已有進行中審查表案時不直接開表單，先彈提示、導向審核作業。
   const [pendingCasePrompt, setPendingCasePrompt] = useState<{ doc: GuidelineDoc; openCase: ReviewCase } | null>(null);
   const [reviewFormMain, setReviewFormMain] = useState("");
   const [reviewFormImpact, setReviewFormImpact] = useState("");
   const [reviewFormAlternative, setReviewFormAlternative] = useState("");
   const [reviewFormUsers, setReviewFormUsers] = useState<OrgUserInput[]>([]);
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
+  // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
+  const [reviewFormExpert1, setReviewFormExpert1] = useState("");
+  const [reviewFormExpert2, setReviewFormExpert2] = useState("");
+  const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
   // 第 2 期：審核流程狀態
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -652,7 +662,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const reviewGuard = (item: GuidelineDoc, kind: ReviewCaseKind): string => {
     if (!canEdit) return "無文件管理寫入權限，請聯絡系統管理員";
     if (openReviewCaseForTarget(item.id, approvalCases)) {
-      return "此文件已有進行中的審查表案，請先到「待我審核」追蹤。";
+      return "此文件已有進行中的審查表案，請先到「審核作業」追蹤。";
     }
     if (kind === "廢止") {
       if (item.status === "廢止") return "此文件已廢止。";
@@ -682,13 +692,16 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     if (!canEdit) return;
     const openCase = openReviewCaseForTarget(item.id, approvalCases);
     if (openCase) {
-      // 已有進行中審查表案：不開表單，先彈提示、導向待我審核（示意圖）。
+      // 已有進行中審查表案：不開表單，先彈提示、導向審核作業（示意圖）。
       setPendingCasePrompt({ doc: item, openCase });
       return;
     }
     setReviewFormMain("");
     setReviewFormImpact("");
     setReviewFormAlternative("");
+    setReviewFormExpert1("");
+    setReviewFormExpert2("");
+    setReviewFormFiles([]);
     const resolution = resolveResponsibleGroupForDoc({
       settings,
       category: item.category,
@@ -735,7 +748,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     if (!reviewFormTarget || !canEdit) return;
     const { doc: item, kind } = reviewFormTarget;
     if (openReviewCaseForTarget(item.id, approvalCases)) {
-      setError("此文件已有進行中的審查表案，請先到「待我審核」追蹤。");
+      setError("此文件已有進行中的審查表案，請先到「審核作業」追蹤。");
       return;
     }
     if (kind === "廢止") {
@@ -771,6 +784,38 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       reviewWorkGroupId: responsibleGroup.reviewWorkGroupId,
       users: reviewFormUsers,
     });
+    // v1.89.45 包 C：專家由送審人自選 2 位（Q1 A；廢止案無專家關，不選）。
+    // 未選齊 2 位（或重複／不在候選名單）時擋下，配合 submitCaseToLeader 的閘門。
+    let expertDefaults = stepAssigneeDefaults;
+    if (kind !== "廢止") {
+      const expertCandidates = findExpertCandidates(reviewFormUsers);
+      const expertIndexes = stepsForDoc
+        .map((step, index) => ({ step, index }))
+        .filter(({ step }) => step.role === "專家")
+        .map(({ index }) => index);
+      if (expertIndexes.length < 2) {
+        setError("本案流程模板專家關不足 2 關，請檢查子類流程設定。");
+        return;
+      }
+      const picked = [reviewFormExpert1, reviewFormExpert2];
+      if (picked.some((id) => !id) || picked[0] === picked[1]) {
+        setError("請選定 2 位不同的專家（送審人自選），再送出。");
+        return;
+      }
+      const pickedUsers = picked.map((id) =>
+        expertCandidates.find((user) => user.staffId === id),
+      );
+      if (pickedUsers.some((user) => !user)) {
+        setError("所選專家不在候選名單（資格不符或已停用），請重新選擇。");
+        return;
+      }
+      expertDefaults = stepAssigneeDefaults.map((entry, index) => {
+        const expertOrder = expertIndexes.indexOf(index);
+        if (expertOrder < 0) return entry;
+        const user = pickedUsers[expertOrder]!;
+        return { assigneeId: user.staffId, assigneeName: user.name };
+      });
+    }
     const result = buildReviewCaseForDoc(
       item,
       kind,
@@ -786,20 +831,51 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       { leaderIds: scope?.leaderIds ?? [], leaderNames, convenerIds: scope?.convenerIds ?? [] },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForDoc, stepAssigneeDefaults, responsibleGroup },
+      { reviewFormFields: fieldsForDoc, stepAssigneeDefaults: expertDefaults, responsibleGroup },
     );
     if (!result.ok || !result.reviewCase || !result.doc) { setError(result.reason); return; }
     setReviewFormSaving(true);
     setError("");
+    // v1.89.45 包 C：提出時夾帶送審檔案（Storage 上傳＋addCaseAttachment，動作「提出」；
+    // 上傳失敗時整案不建立，錯誤直接顯示）。
+    let caseToSave = result.reviewCase;
     try {
-      await saveApprovalCase(result.reviewCase, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待完成內容（提出人填完審查表內容後送組長）`);
+      for (const file of reviewFormFiles) {
+        const uploaded = await uploadReviewAttachment(file, result.reviewCase.id);
+        const added = addCaseAttachment(
+          caseToSave,
+          {
+            fileName: uploaded.fileName,
+            fileUrl: uploaded.fileUrl,
+            stepIndex: -1,
+            action: "提出",
+            size: uploaded.size,
+            mimeType: uploaded.mimeType,
+          },
+          { id: actorId, name: actorName },
+        );
+        if (!added.ok || !added.reviewCase) throw new Error(added.reason);
+        caseToSave = added.reviewCase;
+      }
+    } catch (cause) {
+      setError(
+        toErrorMessage(cause, "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。"),
+      );
+      setReviewFormSaving(false);
+      return;
+    }
+    try {
+      await saveApprovalCase(caseToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待完成內容（提出人填完審查表內容後送組長）`);
       await saveGuidelineDoc(result.doc, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待完成內容）`);
-      setApprovalCases((current) => [result.reviewCase!, ...current]);
+      setApprovalCases((current) => [caseToSave!, ...current]);
       setDocs((current) => [result.doc!, ...current.filter((row) => row.id !== result.doc!.id)]);
       setReviewFormTarget(null);
-      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送組長（組長分派組員後才進五關，核准才生效）`);
-      // 提出後直接導向待我審核並自動展開新建案件的 wizard（不再只留吐司提示）。
-      onGoToReview?.(result.reviewCase.id);
+      setReviewFormExpert1("");
+      setReviewFormExpert2("");
+      setReviewFormFiles([]);
+      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）`);
+      // 提出後直接導向審核作業並自動展開新建案件的 wizard（不再只留吐司提示）。
+      onGoToReview?.(caseToSave.id);
     } catch (cause) {
       setError(toErrorMessage(cause, "審查表送出失敗，請確認文件管理權限與資料庫連線。"));
     } finally {
@@ -1237,7 +1313,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const { sortedRows, sort, toggleSort } = useTableSort<GuidelineDoc, SortKey>(filtered, {
     code: (row) => row.code,
     name: (row) => row.name,
-    subCategory: (row) => row.subCategory,
+    category: (row) => row.category,
     ownerUnit: (row) => row.ownerUnit,
     ownerName: (row) => row.ownerName,
     announceDate: (row) => row.announceDate,
@@ -1701,9 +1777,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               <table className={`data-table doc-list-table${canEdit ? " has-select" : ""}`}>
                 <colgroup>
                   {canEdit && <col style={{ width: 36 }} />}
+                  <col style={{ width: 96 }} />
                   <col style={{ width: 150 }} />
                   <col />
-                  <col style={{ width: 88 }} />
                   <col style={{ width: 96 }} />
                   <col style={{ width: 88 }} />
                   <col style={{ width: 104 }} />
@@ -1727,9 +1803,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                       />
                     </th>
                   )}
+                  <SortTh label="類別" k="category" className="doc-col-category" />
                   <SortTh label="編號" k="code" className="doc-col-code" />
                   <SortTh label="名稱" k="name" className="doc-col-name" />
-                  <SortTh label="子類" k="subCategory" />
                   <SortTh label="負責單位" k="ownerUnit" />
                   <SortTh label="負責人" k="ownerName" />
                   <SortTh label="制定日期" k="announceDate" />
@@ -1753,9 +1829,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                           />
                         </td>
                       )}
+                      <td title={item.category || ""}><span className="doc-cell-ellipsis">{item.category || "—"}</span></td>
                       <td className="doc-col-code"><b>{item.code || "—"}</b></td>
                       <td className="doc-col-name" title={item.name || ""}><span className="doc-cell-ellipsis">{item.name || "—"}</span></td>
-                      <td title={item.subCategory || ""}><span className="doc-cell-ellipsis">{item.subCategory || "—"}</span></td>
                       <td title={item.ownerUnit || ""}><span className="doc-cell-ellipsis">{item.ownerUnit || "—"}</span></td>
                       <td>{item.ownerName ? maskName(item.ownerName) : "尚未指派"}</td>
                       <td>{item.announceDate || "—"}</td>
@@ -1888,7 +1964,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                 <p className="settings-note">
                   送審前置檢查：模板「{templateKeyFor(selected.category, selected.subCategory)}」共 {resolveApprovalTemplateSteps(settings?.templates ?? {}, selected.category, selected.subCategory).filter((step) => step.enabled).length} 關（專業審查→行政審查）。
                   送審者：{selected.ownerName ? maskName(selected.ownerName) : actorName}。
-                  初版草稿送審改走審查表案（制定）：送出後案件為「待完成內容」，請在「待我審核」完成審查表內容後送組長。
+                  初版草稿送審改走審查表案（制定）：送出後案件為「待完成內容」，請在「審核作業」完成審查表內容後送組長。
                 </p>
                 {canEdit && <div className="capa-action-bar"><button className="button button-primary" onClick={() => void submitDoc()} disabled={saving}>提出制定審查表</button></div>}
               </>
@@ -1899,7 +1975,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                   const openCase = openReviewCaseForTarget(selected.id, approvalCases);
                   return openCase ? (
                     <p className="settings-note">
-                      本文件有進行中的審查表案（{openCase.kind}，{openCase.status}，提出人{openCase.submittedByName ? maskName(openCase.submittedByName) : "—"}），{openCase.flowVersion === "v2" ? "新流程在審查表案上跑" : "舊流程在審查表案上跑"}，請到「待我審核」追蹤。
+                      本文件有進行中的審查表案（{openCase.kind}，{openCase.status}，提出人{openCase.submittedByName ? maskName(openCase.submittedByName) : "—"}），{openCase.flowVersion === "v2" ? "新流程在審查表案上跑" : "舊流程在審查表案上跑"}，請到「審核作業」追蹤。
                     </p>
                   ) : null;
                 })()}
@@ -2078,7 +2154,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               </div>
             </div>
           ))}
-          <h3>各子類審核流程與審核表欄位（點方塊設定該子類）</h3>
+          <h3>送審設定（點方塊設定該類負責的工作小組）</h3>
           <SubCategoryFlowSettings
             scope="文件"
             settings={settings}
@@ -2087,7 +2163,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             groups={reviewGroups}
             onSaved={(next) => {
               setSettings(next);
-              onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
+              onAction("送審設定已儲存（只影響該類的新案，已送審案件不受影響）");
             }}
             onError={setError}
           />
@@ -2191,11 +2267,11 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         );
       })()}
 
-      {/* 送審中重提提示（示意圖）：已有進行中審查表案，先彈提示、導向待我審核。 */}
+      {/* 送審中重提提示（示意圖）：已有進行中審查表案，先彈提示、導向審核作業。 */}
       {pendingCasePrompt && (
         <Modal
           title={`已有進行中的審查表案（${pendingCasePrompt.doc.code || "未填編號"}）`}
-          note="此文件已有進行中的審查表案，請先到「待我審核」追蹤，結案後再提出。"
+          note="此文件已有進行中的審查表案，請先到「審核作業」追蹤，結案後再提出。"
           onClose={() => setPendingCasePrompt(null)}
         >
           <p>
@@ -2209,17 +2285,18 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               className="button button-primary"
               onClick={() => { setPendingCasePrompt(null); onGoToReview?.(pendingCasePrompt.openCase.id); }}
             >
-              前往待我審核
+              前往審核作業
             </button>
           </div>
         </Modal>
       )}
 
-      {/* v1.89.27：審查表（提出審閱／修訂／廢止／制定；申請項目與負責組／小組自動帶入）。 */}
+      {/* v1.89.27：審查表（提出審閱／修訂／廢止／制定；申請項目與負責組／小組自動帶入）。
+          v1.89.45 包 C：專家自選 2 位（廢止案除外）＋提出時夾帶送審檔案。 */}
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.doc.code || "未填編號"}）`}
-          note="送出後建立審查表案（待完成內容，可暫存）、文件改送審中；請在「待我審核」完成審查表內容後送組長，組長分派組員後才進五關，核准才生效；廢止核准後狀態才改廢止。"
+          note="送出後建立審查表案（待完成內容，可暫存）、文件改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（2 位專家＋督導），專業審查通過後由組長派工、組員審核，核准才生效；廢止核准後狀態才改廢止。"
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
@@ -2251,9 +2328,32 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               <input className="text-input" value={reviewFormAlternative} onChange={(event) => setReviewFormAlternative(event.target.value)} placeholder="廢止後替代的文件編號／名稱" />
             </label>
           )}
+          {reviewFormTarget.kind !== "廢止" && (
+            <>
+              <p className="settings-note">專家由送審人自選 2 位（資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。</p>
+              <label className="form-field">專家 1（必填）
+                <select className="text-input" value={reviewFormExpert1} onChange={(event) => setReviewFormExpert1(event.target.value)} aria-label="專家 1">
+                  <option value="">（請選專家）</option>
+                  {findExpertCandidates(reviewFormUsers).filter((user) => user.staffId !== reviewFormExpert2).map((user) => <option key={user.staffId} value={user.staffId}>{user.name}（{user.staffId}{user.title ? `・${user.title}` : ""}）</option>)}
+                </select>
+              </label>
+              <label className="form-field">專家 2（必填）
+                <select className="text-input" value={reviewFormExpert2} onChange={(event) => setReviewFormExpert2(event.target.value)} aria-label="專家 2">
+                  <option value="">（請選專家）</option>
+                  {findExpertCandidates(reviewFormUsers).filter((user) => user.staffId !== reviewFormExpert1).map((user) => <option key={user.staffId} value={user.staffId}>{user.name}（{user.staffId}{user.title ? `・${user.title}` : ""}）</option>)}
+                </select>
+              </label>
+            </>
+          )}
+          <label className="form-field">夾帶送審檔案（可多選，單檔上限 10MB）
+            <input type="file" multiple onChange={(event) => setReviewFormFiles(Array.from(event.target.files ?? []))} aria-label="夾帶送審檔案" />
+          </label>
+          {reviewFormFiles.length > 0 && (
+            <p><small>已選 {reviewFormFiles.length} 個檔案：{reviewFormFiles.map((file) => file.name).join("、")}</small></p>
+          )}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setReviewFormTarget(null)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || ((reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && !reviewFormMain.trim())}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
+            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || ((reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && !reviewFormMain.trim()) || (reviewFormTarget.kind !== "廢止" && (!reviewFormExpert1 || !reviewFormExpert2 || reviewFormExpert1 === reviewFormExpert2))}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
           </div>
         </Modal>
       )}

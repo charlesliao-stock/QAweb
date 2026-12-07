@@ -12,7 +12,7 @@
  * 5. 七階走完：全部核准→核准生效＋effect（修訂）；退回須填原因、整鏈重置、文件狀態恢復。
  * 6. 每年審閱到期日：lastReviewDate＋間隔重算（無則制定日期），不再讀 nextReviewDate。
  * 7. 備註多筆：清單只顯示最後一筆，歷史保留。
- * 8. 接線（靜態）：待我審核頁＋導覽、操作選單三分流、到期提出按鈕、規則層。
+ * 8. 接線（靜態）：審核作業頁＋導覽、操作選單三分流、到期提出按鈕、規則層。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -43,7 +43,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/review-cases-test.ts",
   `export { buildReviewCase, buildReviewCaseForDoc, assignCaseReviewer, assignCaseStepAssignee, canDecideCaseStep, currentCaseStepIndex, decideCaseStep, docStatusAfterCaseReturn, isCasePendingFor, openReviewCaseForTarget, REVIEW_CASE_STATUSES } from "${ROOT}/src/lib/reviewCases";\n` +
-  `export { emptyGuidelineDoc, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS, canDecideStep, reviewDueDates, DEFAULT_DOCUMENT_REVIEW_SETTINGS, addDocNote, docNoteSummary } from "${ROOT}/src/lib/documents";\n` +
+  `export { emptyGuidelineDoc, cloneTemplateSteps, LEGACY_APPROVAL_TEMPLATE_STEPS, DEFAULT_APPROVAL_TEMPLATE_STEPS, V3_APPROVAL_TEMPLATE_STEPS, canDecideStep, reviewDueDates, DEFAULT_DOCUMENT_REVIEW_SETTINGS, addDocNote, docNoteSummary } from "${ROOT}/src/lib/documents";\n` +
   `export { buildApprovalScope } from "${ROOT}/src/lib/orgStructure";\n`,
 );
 await build({
@@ -197,7 +197,7 @@ check("指派驗證（Q10 A）：非組長、非組員、自己指派皆擋下",
   assert(selfAssign.ok === false && /組員|兼任/.test(selfAssign.reason), `自己指派自己（Q4 C）應擋下，實為 ${JSON.stringify(selfAssign)}`);
 });
 
-check("待我審核輪到誰：待指派只列組長（與管理員），組員不列", () => {
+check("審核作業輪到誰：待指派只列組長（與管理員），組員不列", () => {
   const { reviewCase } = makeCase("修訂");
   const scope = scopeOf(makeDoc());
   assert(lib.isCasePendingFor(reviewCase, actorOf("1004"), scope) === true, "組長應看到待指派案件（收案）");
@@ -346,7 +346,7 @@ check("退回：原因必填、整鏈重置、文件狀態恢復（修訂退回�
   assert(reviewReturned === "正式", "審閱退回後文件應恢復為提出前狀態（正式）");
 });
 
-check("待我審核輪到誰：審核中只列目前待審關卡可決定者", () => {
+check("審核作業輪到誰：審核中只列目前待審關卡可決定者", () => {
   const scope = scopeOf(makeDoc());
   const current = assignedCase("修訂");
   // 目前第 1 關為審查員（已指派給 1006）：只有被指派者輪到，組長／其他組員不輪到，管理員可
@@ -395,20 +395,20 @@ check("備註多筆：新增不覆寫，清單只顯示最後一筆", () => {
 
 /* ---------------- 8. 接線（靜態） ---------------- */
 
-check("待我審核頁＋導覽接線：新頁、PageId、權限鍵、頁首文案、側邊欄與手機更多選單", () => {
+check("審核作業頁＋導覽接線：新頁、PageId、權限鍵、頁首文案、側邊欄與手機更多選單", () => {
   const page = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
-  assert(page.includes("待我審核") && page.includes("指派審查員") && page.includes("核准生效"), "待我審核頁應含看審查表／指派／核准生效");
+  assert(page.includes("審核作業") && page.includes("指派審查員") && page.includes("核准生效"), "審核作業頁應含看審查表／指派／核准生效");
   assert(page.includes("applyEffect") && page.includes("docStatusAfterCaseReturn"), "核准生效應套用 effect、退回應恢復文件狀態");
   const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
   assert(types.includes('"my-review"'), "PageId 應含 my-review");
   const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
-  assert(perms.includes('"my-review": "page.documents"'), "待我審核應沿用文件管理權限鍵（不新增權限鍵）");
+  assert(perms.includes('"my-review": "page.documents"'), "審核作業應沿用文件管理權限鍵（不新增權限鍵）");
   const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
   assert(ui.includes('"my-review"'), "PAGE_COPY 應含 my-review 頁首文案");
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
-  assert(app.includes('{ id: "my-review", label: "待我審核"'), "側邊欄應有待我審核入口");
-  assert(app.includes('"my-review"') && app.includes("MyReviewPage"), "手機更多選單與路由應含待我審核");
-  assert(app.includes('page === "my-review"'), "App 應渲染待我審核頁");
+  assert(app.includes('{ id: "my-review", label: "審核作業"'), "側邊欄應有審核作業入口");
+  assert(app.includes('"my-review"') && app.includes("MyReviewPage"), "手機更多選單與路由應含審核作業");
+  assert(app.includes('page === "my-review"'), "App 應渲染審核作業頁");
 });
 
 check("文件清單接線：操作選單三分流、送審中追蹤提示、到期提出按鈕、備註最後一筆", () => {
@@ -416,7 +416,7 @@ check("文件清單接線：操作選單三分流、送審中追蹤提示、到�
   assert(page.includes('label: "提出審閱"'), "操作選單應加「提出審閱」（v1.89.34 改標籤）");
   assert(page.includes('openReviewForm(item, "修訂")'), "修訂應開審查表");
   assert(page.includes('openReviewForm(item, "廢止")'), "廢止應開審查表");
-  assert(page.includes("先到「待我審核」追蹤"), "送審中列的操作選單應顯示先到待我審核追蹤");
+  assert(page.includes("先到「審核作業」追蹤"), "送審中列的操作選單應顯示先到審核作業追蹤");
   assert(!page.includes("void abolish()") && !page.includes("setAbolishOpen"), "直接廢止路徑應移除（廢止須走審查表）");
   assert(page.includes("提出審閱") && page.includes("提出修訂"), "到期清單每列應有提出審閱／提出修訂按鈕");
   assert(page.includes("docNoteSummary(item)"), "清單備註格應顯示最後一筆備註");
@@ -435,9 +435,12 @@ check("規則層接線：firestore.rules 與 Supabase RLS 皆認 reviewCases", (
   assert(rls.includes("when 'reviewCases' then app.is_admin() or app.is_ganshi()"), "RLS 更新應限管理員／幹事／提出人／組長／指派者");
 });
 
-check("七階模板已改依示意圖：預設六關＋執行幹事關、無專家關", () => {
+check("七階模板已改依示意圖：預設六關＋執行幹事關、無專家關（v1／v2 時期）", () => {
   const src = readFileSync(resolve(ROOT, "src/lib/documents.ts"), "utf8");
-  assert(!src.includes('{ phase: "專業審查", role: "專家", enabled: true }'), "新案不應再有專家關");
+  // v1.89.45 起新案預設走 v3（兩關專家關）；v1／v2 時期預設模板無專家關，
+  // 此檢查改為釘住 v2 預設五關仍無專家關、v3 預設八關有兩關專家關。
+  assert(!lib.DEFAULT_APPROVAL_TEMPLATE_STEPS.some((s) => s.role === "專家"), "v2 預設五關不應有專家關");
+  assert(lib.V3_APPROVAL_TEMPLATE_STEPS.filter((s) => s.role === "專家").length === 2, "v3 預設八關應有兩關專家關");
   assert(src.includes('{ phase: "行政審查", role: "執行幹事", enabled: true }'), "應新增執行幹事關");
   assert(src.includes('"副主任核准生效"'), "審查順序應含副主任核准生效（七階第 7 階）");
   assert(src.includes('"執行幹事檢核"'), "審查順序應含執行幹事檢核（七階第 5 階）");

@@ -127,12 +127,12 @@ check("送審成功：狀態送審中、預設五關、送審者與模板 key �
 check("模板：關卡可關閉；專業／行政各至少留一關；不可發明關卡名稱", () => {
   const oneOff = lib.cloneTemplateSteps();
   oneOff[0].enabled = false;
-  if (lib.buildApprovalSteps(oneOff).length !== 4) throw new Error("關閉一關應剩 4 關");
+  if (lib.buildApprovalSteps(oneOff, undefined, "v2").length !== 4) throw new Error("關閉一關應剩 4 關");
   const noAdmin = lib.cloneTemplateSteps().map((step) => ({ ...step, enabled: step.phase === "專業審查" }));
-  if (lib.validateTemplateSteps(noAdmin).ok) throw new Error("行政全關應不通過檢核");
+  if (lib.validateTemplateSteps(noAdmin, "v2").ok) throw new Error("行政全關應不通過檢核");
   const invented = lib.cloneTemplateSteps();
   invented[0] = { phase: "專業審查", role: "院長", enabled: true };
-  if (lib.validateTemplateSteps(invented).ok) throw new Error("發明關卡名稱應不通過檢核");
+  if (lib.validateTemplateSteps(invented, "v2").ok) throw new Error("發明關卡名稱應不通過檢核");
 });
 
 check("模板解析：子類優先於類別，類別優先於預設", () => {
@@ -140,9 +140,9 @@ check("模板解析：子類優先於類別，類別優先於預設", () => {
     照護標準: lib.cloneTemplateSteps().slice(0, 5),
     "衛教教材／影音": lib.cloneTemplateSteps().slice(0, 3),
   };
-  if (lib.resolveApprovalTemplateSteps(templates, "衛教教材", "影音").length !== 3) throw new Error("子類模板應優先");
-  if (lib.resolveApprovalTemplateSteps(templates, "照護標準", "").length !== 5) throw new Error("類別模板應次之");
-  if (lib.resolveApprovalTemplateSteps(templates, "護理技術", "").length !== 5) throw new Error("未設定者應用預設五關");
+  if (lib.resolveApprovalTemplateSteps(templates, "衛教教材", "影音", "v2").length !== 3) throw new Error("子類模板應優先");
+  if (lib.resolveApprovalTemplateSteps(templates, "照護標準", "", "v2").length !== 5) throw new Error("類別模板應次之");
+  if (lib.resolveApprovalTemplateSteps(templates, "護理技術", "", "v2").length !== 5) throw new Error("未設定者應用預設五關");
   if (lib.templateKeyFor("衛教教材", "影音") !== "衛教教材／影音") throw new Error("模板 key 應為類別／子類");
 });
 

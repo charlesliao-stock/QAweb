@@ -408,6 +408,14 @@
     "scripts/test-v1.89.44-org-mockup.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.45-review-flow-v3.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.45-review-workflow-c.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

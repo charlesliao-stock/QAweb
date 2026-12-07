@@ -7,6 +7,15 @@
  * v2＝提出人先完成審查表內容（待完成內容）→送組長（待組長分派）→組長分派組員
  * →審核中，五關審核：審查員（組員審核）→督導（專業審查段）→執行幹事→
  * 召集人→副主任（行政審查段）；廢止案 v2 只有行政三關，不需分派組員。
+ * v3（2026-12-07，取代 v2；新案預設走 v3，舊案 v1／v2 進行中案件走完舊流程）：
+ * 修訂／審閱／制定八關＝專家→專家→督導（專業審查段）→組員審核→組長→
+ * 召集人→副主任→公告（行政審查段）；提出申請與待派工是流程動作（非決定關）：
+ * 提出後直接進審核中跑專家審查（專家由送審人自選、須先具名），專業審查全過後
+ * 組長派工給組員（1 位）；副主任核准後召集人手動公告（公告關核准才算全部核准）。
+ * 廢止案 v3 只有組長→召集人→副主任→公告（跳過組員審核，但仍需組長收案派工）。
+ * 回覆循環（v3，Q8／Q9 B）：「需修改」不走 decideCaseStep 的整鏈重置退回，
+ * 改走 requestCaseRevision／submitCaseReply——狀態改「待回覆」，回覆後回到
+ * 組員審核關（專家／督導／組員關要求修改時回到要求的那一關），直到組員通過。
  * 舊鏈（專家×2→督導→審查員→組長→召集人→副主任）已取消，新案不再建出，
  * 已在跑的舊案仍以案內既有關卡走完（canDecideStep 保留專家相容分支）。
  * v1.89.34：建案時快照流程 key 與審核表欄位設定（flowKey／reviewFormFields，
@@ -63,16 +72,21 @@ export const REVIEW_CASES_COLLECTION = "reviewCases";
 export type ReviewCaseKind = "審閱" | "修訂" | "廢止" | "制定";
 export const REVIEW_CASE_KINDS: ReviewCaseKind[] = ["審閱", "修訂", "廢止", "制定"];
 
-/** 流程版本：v1＝舊流程（六關、待指派）；v2＝新流程（五關／廢止三關、待完成內容→待組長分派）。 */
-export type ReviewFlowVersion = "v1" | "v2";
+/** 流程版本：v1＝舊流程（六關、待指派）；v2＝五關／廢止三關（待完成內容→待組長分派）；
+ * v3＝八關／廢止四關（專家×2＋督導→組員審核→組長→召集人→副主任→公告；新案預設）。 */
+export type ReviewFlowVersion = "v1" | "v2" | "v3";
 
 /** 審查表案狀態：v1 待指派 → 審核中 → 核准生效／退回；
- * v2 待完成內容 → 待組長分派 → 審核中 → 核准生效／退回。 */
+ * v2 待完成內容 → 待組長分派 → 審核中 → 核准生效／退回；
+ * v3 待完成內容 → 審核中（專家審查→待派工→組員審核→…→公告）→ 核准生效／退回，
+ * 廢止案 v3 待完成內容 → 待組長分派 → 審核中 → 核准生效／退回；
+ * 「待回覆」為回覆循環中的暫留狀態（審核中 ↔ 待回覆，見 requestCaseRevision）。 */
 export type ReviewCaseStatus =
   | "待指派"
   | "待完成內容"
   | "待組長分派"
   | "審核中"
+  | "待回覆"
   | "核准生效"
   | "退回";
 export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
@@ -80,16 +94,18 @@ export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
   "待完成內容",
   "待組長分派",
   "審核中",
+  "待回覆",
   "核准生效",
   "退回",
 ];
 
-/** 進行中狀態（重複提案檢查與進行中案件查詢共用；v1＋v2 皆含）。 */
+/** 進行中狀態（重複提案檢查與進行中案件查詢共用；v1＋v2＋v3 皆含）。 */
 export const OPEN_REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
   "待指派",
   "待完成內容",
   "待組長分派",
   "審核中",
+  "待回覆",
 ];
 
 /** v2 提出後、審核前可編輯申請內容／審核表內容的狀態（沿用 v1 待指派的編輯窗口語義）。 */
@@ -126,6 +142,85 @@ export interface ReviewCasePublicSignature {
   method: "打字" | "手寫";
   signedAt: string;
 }
+
+/** 回覆對象（v3 回覆循環，Q9 B）：申請人／組員／組長。
+ * 各關可指定的回覆對象見 REPLY_TARGETS_BY_ROLE。 */
+export type ReviewCaseReplyTargetKind = "申請人" | "組員" | "組長";
+
+/** 各關「需修改」可指定的回覆對象（v3）：
+ * 專家／督導／組員審核 → 申請人；組長 → 申請人／組員；
+ * 召集人／副主任 → 申請人／組員／組長。公告關不可要求修改。 */
+export const REPLY_TARGETS_BY_ROLE: Record<string, ReviewCaseReplyTargetKind[]> = {
+  "專家": ["申請人"],
+  "督導": ["申請人"],
+  "組員審核": ["申請人"],
+  "審查員": ["申請人"],
+  "組長": ["申請人", "組員"],
+  "品管組召集人": ["申請人", "組員", "組長"],
+  "副主任": ["申請人", "組員", "組長"],
+};
+
+/** 回覆循環一輪（v3）：要求修改 → 被指定者回覆 → 回到回覆關重審。
+ * replyPending 為進行中的一輪（狀態「待回覆」時非 null）；回覆完成後
+ * 整輪移入 replyRounds（repliedAt／repliedBy／replyNote 補齊），replyPending 清空。
+ * returnStepIndex：回覆後回到重審的關卡序號——要求者為專家／督導／組員審核時
+ * 回到要求的那一關；組長／召集人／副主任要求時回到組員審核關；
+ * 無組員審核關（廢止路徑）時回到要求的那一關。 */
+export interface ReviewCaseReply {
+  round: number;
+  fromStepIndex: number;
+  fromStepRole: string;
+  targetKind: ReviewCaseReplyTargetKind;
+  targetId: string;
+  targetName: string;
+  reason: string;
+  requestedBy: string;
+  requestedByName: string;
+  requestedAt: string;
+  returnStepIndex: number;
+  returnStepRole: string;
+  repliedAt?: string;
+  repliedBy?: string;
+  repliedByName?: string;
+  replyNote?: string;
+}
+
+/** 附件（v3；只定欄位契約，不做上傳邏輯——上傳＋UI 由包 C 做）。
+ * action 建議值：提出／專家審查／組員審核／申請人回覆／組長上呈／召集人上呈／公告。
+ * stepIndex：所屬關卡序號（-1＝提出階段，無關卡）；stepRole 為該關角色名。 */
+export interface ReviewCaseAttachment {
+  id: string;
+  fileName: string;
+  fileUrl: string;
+  uploadedBy: string;
+  uploadedByName: string;
+  uploadedAt: string;
+  stepIndex: number;
+  stepRole: string;
+  action: string;
+  size?: number;
+  mimeType?: string;
+}
+
+export const REVIEW_CASE_ATTACHMENT_ACTIONS = [
+  "提出",
+  "專家審查",
+  "組員審核",
+  "申請人回覆",
+  "組長上呈",
+  "召集人上呈",
+  "公告",
+] as const;
+
+export function newReviewCaseAttachmentId(): string {
+  return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** 公告狀態（v3 接縫，Q4 C／Q5 A）：召集人手動按按鈕公告，系統同步公告 KM
+ * 與站內公告。公告關核准時由 decideCaseStep 寫入 announcedAt／announcedBy／
+ * announceChannels（["KM", "站內公告"]）；實際公告寫入動作（KM＋站內公告、
+ * 文件主檔 announceDate）由呼叫端（包 C）執行，本檔只留狀態／欄位接縫。 */
+export type ReviewCaseAnnounceStatus = "待公告" | "已公告";
 
 export interface ReviewCase {
   id: string;
@@ -188,6 +283,23 @@ export interface ReviewCase {
   formChecklist: ReviewFormChecklistItemState[];
   /** 民眾簽名（wizard 第 3 關，僅衛教教材適用；舊案／非衛教教材為 null）。 */
   publicSignature: ReviewCasePublicSignature | null;
+  /** 附件（v3 欄位契約；上傳＋UI 由包 C 做，見 ReviewCaseAttachment）。 */
+  attachments: ReviewCaseAttachment[];
+  /** 進行中的回覆（v3；狀態「待回覆」時非 null，其餘狀態為 null）。 */
+  replyPending: ReviewCaseReply | null;
+  /** 已完成的回覆輪次（v3；每輪回覆完成後由 replyPending 移入）。 */
+  replyRounds: ReviewCaseReply[];
+  /** 回覆輪次累計（v3；每完成一輪＋1）。 */
+  replyCount: number;
+  /** 公告狀態（v3 接縫；公告關核准時改「已公告」，見 ReviewCaseAnnounceStatus）。 */
+  announceStatus: ReviewCaseAnnounceStatus;
+  /** 公告時間（ISO；公告關核准時寫入）。 */
+  announcedAt: string;
+  /** 公告者職編／姓名（公告關核准者＝召集人）。 */
+  announcedBy: string;
+  announcedByName: string;
+  /** 公告管道（Q4 C：KM 與站內公告兩者都要；公告關核准時寫入）。 */
+  announceChannels: string[];
   history: DocumentHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -213,13 +325,17 @@ export function newReviewCaseId(): string {
 
 /**
  * 建審查表案（純函式）：
- * - flowVersion 未傳時預設 "v2"（新案一律新流程）；傳 "v1" 時走舊流程
- *   （狀態「待指派」、六關白名單含組長關），只供舊案相容路徑與測試使用。
- * - v2 狀態初值為「待完成內容」（暫存）：提出人填完審查表內容、
- *   以 submitCaseToLeader 送組長後才改「待組長分派」。
+ * - flowVersion 未傳時預設 "v3"（新案一律新流程）；傳 "v2"／"v1" 時走舊流程
+ *   （只供舊案相容路徑與測試使用；v2 狀態「待完成內容」、五關／廢止三關；
+ *   v1 狀態「待指派」、六關）。
+ * - v3 狀態初值為「待完成內容」（暫存）：提出人填完審查表內容、
+ *   以 submitCaseToLeader 送出後，非廢止案直接進「審核中」跑專家審查，
+ *   廢止案改「待組長分派」等組長收案。
+ * - v3 廢止案只有組長→召集人→副主任→公告（跳過組員審核，但仍需組長收案）：
+ *   建案時依角色過濾，stepAssigneeDefaults 依原序號對齊後同步過濾，不錯位。
  * - v2 廢止案只有行政三關（執行幹事→召集人→副主任）：建案時濾掉專業段，
  *   stepAssigneeDefaults 依原序號對齊後同步過濾，不錯位。
- * - 提出人不直接生效，須組長分派組員後才進審核中。
+ * - 提出人不直接生效，v3 須專家審查＋組長派工後才進組員審核。
  */
 export function buildReviewCase(args: {
   kind: ReviewCaseKind;
@@ -245,7 +361,7 @@ export function buildReviewCase(args: {
   /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
   reviewFormFields?: ReviewFormFieldSettings;
   flowKey?: string;
-  /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+  /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
   flowVersion?: ReviewFlowVersion;
   /**
    * 各關預設承接人（與 templateSteps 同順序對齊，見 orgStructure
@@ -256,26 +372,40 @@ export function buildReviewCase(args: {
   actor: { id: string; name: string };
 }): ReviewCase {
   const now = new Date().toISOString();
-  const flowVersion: ReviewFlowVersion = args.flowVersion ?? "v2";
+  const flowVersion: ReviewFlowVersion = args.flowVersion ?? "v3";
   let templateSteps = args.templateSteps;
   let stepAssigneeDefaults = args.stepAssigneeDefaults;
-  if (flowVersion === "v2" && args.kind === "廢止") {
-    // 廢止案 v2 只有行政三關：濾掉專業段，預設承接人依原序號同步過濾。
-    const kept: number[] = [];
-    templateSteps = args.templateSteps.filter((step, index) => {
-      const keep = step.phase === "行政審查";
-      if (keep) kept.push(index);
-      return keep;
-    });
-    if (stepAssigneeDefaults) {
-      stepAssigneeDefaults = kept.map((index) => stepAssigneeDefaults?.[index] ?? { assigneeId: "", assigneeName: "" });
+  if (args.kind === "廢止") {
+    if (flowVersion === "v3") {
+      // 廢止案 v3 只有組長→召集人→副主任→公告：依角色過濾，預設承接人依原序號同步過濾。
+      const kept: number[] = [];
+      const keepRoles = new Set(["組長", "品管組召集人", "副主任", "公告"]);
+      templateSteps = args.templateSteps.filter((step, index) => {
+        const keep = keepRoles.has(step.role);
+        if (keep) kept.push(index);
+        return keep;
+      });
+      if (stepAssigneeDefaults) {
+        stepAssigneeDefaults = kept.map((index) => stepAssigneeDefaults?.[index] ?? { assigneeId: "", assigneeName: "" });
+      }
+    } else if (flowVersion === "v2") {
+      // 廢止案 v2 只有行政三關：濾掉專業段，預設承接人依原序號同步過濾。
+      const kept: number[] = [];
+      templateSteps = args.templateSteps.filter((step, index) => {
+        const keep = step.phase === "行政審查";
+        if (keep) kept.push(index);
+        return keep;
+      });
+      if (stepAssigneeDefaults) {
+        stepAssigneeDefaults = kept.map((index) => stepAssigneeDefaults?.[index] ?? { assigneeId: "", assigneeName: "" });
+      }
     }
   }
   const approvalSteps = buildApprovalSteps(templateSteps, stepAssigneeDefaults, flowVersion);
   return {
     id: newReviewCaseId(),
     kind: args.kind,
-    status: flowVersion === "v2" ? "待完成內容" : "待指派",
+    status: flowVersion === "v1" ? "待指派" : "待完成內容",
     flowVersion,
     targetKind: args.targetKind,
     targetId: args.targetId,
@@ -316,6 +446,15 @@ export function buildReviewCase(args: {
     returnCount: 0,
     formChecklist: [],
     publicSignature: null,
+    attachments: [],
+    replyPending: null,
+    replyRounds: [],
+    replyCount: 0,
+    announceStatus: "待公告",
+    announcedAt: "",
+    announcedBy: "",
+    announcedByName: "",
+    announceChannels: [],
     history: [
       historyEntry(
         args.actor,
@@ -359,7 +498,7 @@ export function buildReviewCaseForDoc(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
-    /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+    /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
     flowVersion?: ReviewFlowVersion;
     /** 解析後的負責組別（見上方說明）；未傳＝文件本身綁定。 */
     responsibleGroup?: { reviewGroupId: string; reviewWorkGroupId: string };
@@ -402,7 +541,7 @@ export function buildReviewCaseForDoc(
     reviewGroupId: item.reviewGroupId,
     reviewWorkGroupId: item.reviewWorkGroupId,
   };
-  const flowVersion: ReviewFlowVersion = options?.flowVersion ?? "v2";
+  const flowVersion: ReviewFlowVersion = options?.flowVersion ?? "v3";
   const reviewCase = buildReviewCase({
     kind,
     targetKind: "文件",
@@ -436,7 +575,7 @@ export function buildReviewCaseForDoc(
     ...(kind === "修訂" ? { revisionSummary: input.revisionContent.trim() } : {}),
     history: [
       ...base.history,
-      historyEntry(actor, `提出${kind}審查表`, `審查表案已建立（流程 ${flowVersion}，${flowVersion === "v2" ? "待完成審查表內容" : "待指派"}），須走核准才生效`),
+      historyEntry(actor, `提出${kind}審查表`, `審查表案已建立（流程 ${flowVersion}，${flowVersion === "v1" ? "待指派" : "待完成審查表內容"}），須走核准才生效`),
     ],
   };
   return { ok: true, reason: "", reviewCase, doc: nextDoc };
@@ -446,9 +585,12 @@ export function buildReviewCaseForDoc(
  * 組長指派審查員（純函式，Q10 A）：
  * - v1：只在待指派時可指派；v2：只在待組長分派時可指派（提出人須先完成
  *   審查表內容並送組長）；v2 廢止案不需分派組員（組長收到後直接送行政審查）。
+ * - v3（Q2 A）：派工在專業審查全過後——只在「審核中」且目前待審為組員審核關
+ *   時可指派（待派工）；v3 廢止案跳過組員審核、不走此動作（走 startAbolishAdminReview
+ *   組長收案）。指派後該件由該組員負責，除非組長換人（換人請再呼叫本函式覆寫指派）。
  * - 指派者須為該小組組長、被指派者須為該小組組員、一次一位、同一案一人一角
  *   （沿用 assignReviewerToMember）。
- * - 指派完成：審查員關寫入具名指派、狀態改審核中（指派前審查員關不開放）。
+ * - 指派完成：組員審核關寫入具名指派；v1／v2 狀態改審核中（v3 本已在審核中，維持）。
  */
 export function assignCaseReviewer(
   item: ReviewCase,
@@ -457,7 +599,20 @@ export function assignCaseReviewer(
   users: OrgUserInput[],
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
   const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
-  if (flowVersion === "v2") {
+  if (flowVersion === "v3") {
+    if (item.kind === "廢止") {
+      return { ok: false, reason: "廢止案跳過組員審核、不需分派組員：請組長收案並送行政審查。" };
+    }
+    if (item.status !== "審核中") {
+      return { ok: false, reason: "v3 派工須在專業審查通過後（案件審核中、目前待審為組員審核關時）才可指派組員。" };
+    }
+    const currentIndex = currentCaseStepIndex(item);
+    const currentStep = item.approvalSteps[currentIndex];
+    if (!currentStep || currentStep.role !== "組員審核") {
+      return { ok: false, reason: "目前尚未輪到組員審核（須等專家審查與督導全部通過），不可派工。" };
+    }
+    // 已指派時允許組長換人（Q2 A：除非組長換人）；覆寫具名指派，不重設其他關卡。
+  } else if (flowVersion === "v2") {
     if (item.kind === "廢止") {
       return { ok: false, reason: "廢止案不需分派組員：組長收到後直接送行政審查。" };
     }
@@ -469,8 +624,9 @@ export function assignCaseReviewer(
   }
   const check = assignReviewerToMember(leader.id, member.id, item.reviewWorkGroupId, users);
   if (!check.ok) return check;
-  const reviewerIndex = item.approvalSteps.findIndex((step) => step.role === "審查員");
-  if (reviewerIndex < 0) return { ok: false, reason: "此案模板無審查員關卡，無法指派。" };
+  const reviewerRole = flowVersion === "v3" ? "組員審核" : "審查員";
+  const reviewerIndex = item.approvalSteps.findIndex((step) => step.role === reviewerRole);
+  if (reviewerIndex < 0) return { ok: false, reason: `此案模板無${reviewerRole}關卡，無法指派。` };
   const steps = item.approvalSteps.map((step, index) =>
     index === reviewerIndex
       ? { ...step, assigneeId: member.id.trim(), assigneeName: member.name.trim() }
@@ -489,16 +645,24 @@ export function assignCaseReviewer(
     updatedAt: now,
     history: [
       ...item.history,
-      historyEntry(leader, `組長指派審查員 ${member.name.trim()}`, "指派完成，案件進入審核中"),
+      historyEntry(
+        leader,
+        flowVersion === "v3"
+          ? `組長派工指派組員 ${member.name.trim()}`
+          : `組長指派審查員 ${member.name.trim()}`,
+        flowVersion === "v3" ? "派工完成，組員審核關開放" : "指派完成，案件進入審核中",
+      ),
     ],
   };
   return { ok: true, reason: "", reviewCase: next };
 }
 
 /**
- * 廢止案直送行政審查（純函式，v2 廢止案專用，Q3）：
+ * 廢止案直送行政審查（純函式，v2／v3 廢止案專用，Q3）：
  * 廢止案不需分派組員——組長在「待組長分派」收到案件後，以此動作直接送行政審查，
- * 狀態改「審核中」，第一關（執行幹事）即開放。assignCaseReviewer 對廢止案不適用。
+ * 狀態改「審核中」：v2 第一關為執行幹事、v3 第一關為組長審核。
+ * 廢止案仍需派工（組長收案即為派工，Q3 B 修正：v2 時期稱「不需分派組員」，
+ * v3 明確為組長收案派工）。assignCaseReviewer 對廢止案不適用。
  * 只限提出案的負責小組組長（leaderIds 任一）或管理員。
  */
 export function startAbolishAdminReview(
@@ -506,8 +670,8 @@ export function startAbolishAdminReview(
   leader: { id: string; name: string; isAdmin?: boolean },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
   const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
-  if (flowVersion !== "v2" || item.kind !== "廢止") {
-    return { ok: false, reason: "此動作只適用於新流程（v2）的廢止案。" };
+  if ((flowVersion !== "v2" && flowVersion !== "v3") || item.kind !== "廢止") {
+    return { ok: false, reason: "此動作只適用於新流程（v2／v3）的廢止案。" };
   }
   if (item.status !== "待組長分派") {
     return { ok: false, reason: `只有待組長分派的廢止案可以直接送行政審查（目前狀態：${item.status}）。` };
@@ -529,9 +693,13 @@ export function startAbolishAdminReview(
 }
 
 /**
- * 送組長（純函式，v2 專用，Q1）：
- * 狀態「待完成內容」→「待組長分派」，收案對象為案內 leaderIds（負責小組組長）。
- * - 只限 v1 以外的 v2 案件；v1 案件建案即為待指派，不走此動作。
+ * 送組長（純函式，v2／v3 專用，Q1）：
+ * - v2：狀態「待完成內容」→「待組長分派」，收案對象為案內 leaderIds（負責小組組長）。
+ * - v3：狀態「待完成內容」→「審核中」，直接開始專家審查（九關第 2 關）；
+ *   廢止案 v3 例外，改「待組長分派」等組長收案（走 startAbolishAdminReview）。
+ *   v3 非廢止案送出前須先選定 2 位專家（Q1 A，專家由送審人自選；專家關具名
+ *   未齊全時擋下——否則第一關無人可審；督導關承接人由 D10 在專家核准時再檢查）。
+ * - 只限 v1 以外的 v2／v3 案件；v1 案件建案即為待指派，不走此動作。
  * - 只限提出人本人或管理員送出。
  * - readiness 有傳時以它為準（UI 路先以 reviewFormWizard.isReviewFormReadyForLeader
  *   算出完整判定：適用關 100% 才算完成；非衛教類民眾簽名不適用不計入；
@@ -546,7 +714,7 @@ export function submitCaseToLeader(
   readiness?: { ready: boolean; reasons: string[] },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
   const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
-  if (flowVersion !== "v2") {
+  if (flowVersion === "v1") {
     return { ok: false, reason: "舊流程（v1）案件建案即為待指派，不需送組長。" };
   }
   if (item.status !== "待完成內容") {
@@ -559,14 +727,37 @@ export function submitCaseToLeader(
   if (!check.ready) {
     return { ok: false, reason: `審查表內容尚未完成，無法送組長：${check.reasons.join("；")}` };
   }
+  if (flowVersion === "v3" && item.kind !== "廢止") {
+    const expertSteps = item.approvalSteps.filter((step) => step.role === "專家");
+    const unassigned = expertSteps.filter((step) => !step.assigneeId?.trim());
+    if (expertSteps.length < 2) {
+      return { ok: false, reason: "v3 流程至少須有 2 位專家（請檢查子類流程設定是否保留兩關專家）。" };
+    }
+    if (unassigned.length > 0) {
+      return { ok: false, reason: "請先選定 2 位專家（送審人自選），再送出開始專家審查。" };
+    }
+  }
   const now = new Date().toISOString();
+  const isV3Abolish = flowVersion === "v3" && item.kind === "廢止";
   const next: ReviewCase = {
     ...item,
-    status: "待組長分派",
+    status: isV3Abolish ? "待組長分派" : flowVersion === "v3" ? "審核中" : "待組長分派",
     updatedAt: now,
     history: [
       ...item.history,
-      historyEntry(actor, "送組長（待組長分派）", "審查表內容已完成，請組長分派組員審核"),
+      historyEntry(
+        actor,
+        isV3Abolish
+          ? "送組長（待組長分派）"
+          : flowVersion === "v3"
+            ? "送出，開始專家審查"
+            : "送組長（待組長分派）",
+        isV3Abolish
+          ? "廢止案審查表內容已完成，請組長收案並送行政審查"
+          : flowVersion === "v3"
+            ? "審查表內容已完成，2 位專家審查開始"
+            : "審查表內容已完成，請組長分派組員審核",
+      ),
     ],
   };
   return { ok: true, reason: "", reviewCase: next };
@@ -614,6 +805,239 @@ export function assignCaseStepAssignee(
     history: [
       ...item.history,
       historyEntry(actor, `第 ${index + 1} 關（${step.role}）指派 ${assigneeName.trim()}`, ""),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/** 目前是否在等組長派工（v3，九關第 3 關）：審核中、目前待審為組員審核／
+ * 審查員關且尚未具名指派。審核作業「待派工」子頁即以此條件篩選（包 C）。 */
+export function isCaseAwaitingAssignment(item: ReviewCase): boolean {
+  if (item.status !== "審核中") return false;
+  const index = currentCaseStepIndex(item);
+  const step = item.approvalSteps[index];
+  if (!step) return false;
+  return (step.role === "組員審核" || step.role === "審查員") && !step.assigneeId?.trim();
+}
+
+/** 某人是否為目前待回覆的指定回覆者（v3）：
+ * 申請人→提出人本人；組員→被指派的組員；組長→負責小組組長任一位。 */
+export function isReplyTarget(item: ReviewCase, actorId: string): boolean {
+  const pending = item.replyPending;
+  if (!pending) return false;
+  if (pending.targetKind === "申請人") return actorId === item.submittedBy;
+  if (pending.targetKind === "組員") return actorId === item.assignedReviewerId;
+  return item.leaderIds.includes(actorId);
+}
+
+/**
+ * 要求修改（v3 回覆循環，Q8／Q9 B；純函式）：
+ * 不可復用 decideCaseStep 的「退回」整鏈重置——本動作不改任何關卡決定、
+ * 不改狀態為退回、不計 returnCount：只把狀態改「待回覆」，記一輪 replyPending，
+ * 等被指定者回覆後由 submitCaseReply 回到回覆關重審。
+ * - 只限審核中、目前待審關的決定者發起（canDecideCaseStep 閘門）。
+ * - 回覆對象依關卡限定（見 REPLY_TARGETS_BY_ROLE）：組員審核→申請人；
+ *   組長→申請人／組員；召集人→申請人／組員／組長；專家「需修改」亦走此循環。
+ * - 回到哪一關：專家／督導／組員審核要求時回到要求的那一關；
+ *   組長／召集人／副主任要求時回到組員審核關（無組員審核關的廢止路徑回到要求的那一關）。
+ * - 原因必填；已有待回覆事項時不可再要求（須等回覆完成）。
+ */
+export function requestCaseRevision(
+  item: ReviewCase,
+  index: number,
+  actor: ApprovalActor,
+  targetKind: ReviewCaseReplyTargetKind,
+  reason: string,
+  scope?: ApprovalScope,
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (item.status !== "審核中") {
+    return { ok: false, reason: `只有審核中的案件可以要求修改（目前狀態：${item.status}）。` };
+  }
+  if (item.replyPending) {
+    return { ok: false, reason: "已有待回覆事項，請等被指定者回覆完成後再要求修改。" };
+  }
+  if (index !== currentCaseStepIndex(item)) {
+    return { ok: false, reason: "只能由目前待審的關卡要求修改。" };
+  }
+  const gate = canDecideCaseStep(item, index, actor, scope);
+  if (!gate.ok) return gate;
+  const step = item.approvalSteps[index];
+  const allowedTargets = REPLY_TARGETS_BY_ROLE[step.role];
+  if (!allowedTargets) {
+    return { ok: false, reason: `「${step.role}」關不可要求修改。` };
+  }
+  if (!allowedTargets.includes(targetKind)) {
+    return { ok: false, reason: `「${step.role}」關只能指定回覆${allowedTargets.join("／")}，不可指定回覆${targetKind}。` };
+  }
+  if (!reason.trim()) {
+    return { ok: false, reason: "要求修改時必須填寫原因。" };
+  }
+  let targetId = "";
+  let targetName = "";
+  if (targetKind === "申請人") {
+    targetId = item.submittedBy;
+    targetName = item.submittedByName;
+  } else if (targetKind === "組員") {
+    targetId = item.assignedReviewerId;
+    targetName = item.assignedReviewerName;
+  } else {
+    targetId = item.leaderIds[0] ?? "";
+    targetName = item.leaderNames[0] ?? "";
+  }
+  if (!targetId.trim()) {
+    return { ok: false, reason: `無法指定回覆${targetKind}（該角色目前無人）。` };
+  }
+  const memberReviewIndex = item.approvalSteps.findIndex(
+    (row) => row.role === "組員審核" || row.role === "審查員",
+  );
+  const isSelfReturn = step.role === "專家" || step.role === "督導" || step.role === "組員審核" || step.role === "審查員";
+  const returnStepIndex = isSelfReturn || memberReviewIndex < 0 ? index : memberReviewIndex;
+  const returnStep = item.approvalSteps[returnStepIndex];
+  const now = new Date().toISOString();
+  const reply: ReviewCaseReply = {
+    round: item.replyCount + 1,
+    fromStepIndex: index,
+    fromStepRole: step.role,
+    targetKind,
+    targetId: targetId.trim(),
+    targetName: targetName.trim(),
+    reason: reason.trim(),
+    requestedBy: actor.id,
+    requestedByName: actor.name,
+    requestedAt: now,
+    returnStepIndex,
+    returnStepRole: returnStep?.role ?? step.role,
+  };
+  const next: ReviewCase = {
+    ...item,
+    status: "待回覆",
+    replyPending: reply,
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(actor, `第 ${index + 1} 關（${step.role}）要求修改，請${targetKind} ${targetName.trim()} 回覆`, reason.trim()),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
+ * 提交回覆（v3 回覆循環，Q9 B；純函式）：
+ * 只限待回覆的指定回覆者本人（或管理員代辦）；回覆說明必填。
+ * 回覆後狀態回「審核中」，該輪移入 replyRounds（replyCount＋1），
+ * 並把回覆關到要求關之間的已核准關卡重置為「待審核」（回到組員審核關重審；
+ * 要求關本身維持待審核，不動；已核准的專家／督導關不受影響——
+ * 回覆關在它們之後時不重置，見 returnStepIndex 計算）。
+ * 循環為組員審核→申請人回覆→原組員審核→（通過→組長／不通過→申請人），
+ * 直到組員通過（組員再次要求修改時再走 requestCaseRevision）。
+ */
+export function submitCaseReply(
+  item: ReviewCase,
+  actor: { id: string; name: string; isAdmin?: boolean },
+  note: string,
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  const pending = item.replyPending;
+  if (item.status !== "待回覆" || !pending) {
+    return { ok: false, reason: "目前沒有待回覆事項。" };
+  }
+  if (!actor.isAdmin && !isReplyTarget(item, actor.id)) {
+    return { ok: false, reason: "只有被指定的回覆者可以提交回覆。" };
+  }
+  if (!note.trim()) {
+    return { ok: false, reason: "請填寫回覆說明。" };
+  }
+  const now = new Date().toISOString();
+  const completed: ReviewCaseReply = {
+    ...pending,
+    repliedAt: now,
+    repliedBy: actor.id,
+    repliedByName: actor.name,
+    replyNote: note.trim(),
+  };
+  const steps = item.approvalSteps.map((step, idx) => {
+    if (idx < pending.returnStepIndex || idx >= pending.fromStepIndex) return step;
+    if (step.decision !== "核准") return step;
+    const { note: _note, decidedBy: _by, decidedAt: _at, ...rest } = step;
+    return { ...rest, decision: "待審核" as const };
+  });
+  const next: ReviewCase = {
+    ...item,
+    status: "審核中",
+    approvalSteps: steps,
+    replyPending: null,
+    replyRounds: [...item.replyRounds, completed],
+    replyCount: item.replyCount + 1,
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(
+        actor,
+        `${pending.targetKind} ${pending.targetName} 回覆（第 ${pending.round} 輪），回到「${pending.returnStepRole}」關重審`,
+        note.trim(),
+      ),
+    ],
+  };
+  return { ok: true, reason: "", reviewCase: next };
+}
+
+/**
+ * 加入附件（v3 欄位契約；純函式，只定欄位、不做上傳邏輯——上傳＋UI 由包 C 做）。
+ * 提出修訂時夾帶送審檔案；組員審核、申請人回覆、組長上呈、召集人上呈皆可夾帶。
+ * - 僅進行中案件可加（待指派／待完成內容／待組長分派／審核中／待回覆）；
+ *   已結案（核准生效／退回）不可再加。
+ * - fileName／fileUrl／action 必填；stepIndex 為 -1（提出階段）或有效關卡序號，
+ *   未傳時預設 -1；stepRole 未傳時以 stepIndex 對應關卡角色補齊。
+ */
+export function addCaseAttachment(
+  item: ReviewCase,
+  input: {
+    fileName: string;
+    fileUrl: string;
+    stepIndex?: number;
+    stepRole?: string;
+    action: string;
+    size?: number;
+    mimeType?: string;
+  },
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (
+    !(REVIEW_CASE_EDITABLE_STATUSES as readonly string[]).includes(item.status) &&
+    item.status !== "待回覆"
+  ) {
+    return { ok: false, reason: "案件已結案，不可再加入附件。" };
+  }
+  if (!input.fileName.trim() || !input.fileUrl.trim()) {
+    return { ok: false, reason: "請提供附件檔名與連結。" };
+  }
+  if (!input.action.trim()) {
+    return { ok: false, reason: "請註明附件上傳動作（例：提出／組員審核／申請人回覆）。" };
+  }
+  const stepIndex = input.stepIndex ?? -1;
+  if (stepIndex !== -1 && (stepIndex < 0 || stepIndex >= item.approvalSteps.length)) {
+    return { ok: false, reason: "附件所屬關卡序號無效。" };
+  }
+  const now = new Date().toISOString();
+  const attachment: ReviewCaseAttachment = {
+    id: newReviewCaseAttachmentId(),
+    fileName: input.fileName.trim(),
+    fileUrl: input.fileUrl.trim(),
+    uploadedBy: actor.id,
+    uploadedByName: actor.name,
+    uploadedAt: now,
+    stepIndex,
+    stepRole: input.stepRole?.trim() || (stepIndex >= 0 ? item.approvalSteps[stepIndex].role : ""),
+    action: input.action.trim(),
+    ...(typeof input.size === "number" ? { size: input.size } : {}),
+    ...(input.mimeType?.trim() ? { mimeType: input.mimeType.trim() } : {}),
+  };
+  const next: ReviewCase = {
+    ...item,
+    attachments: [...item.attachments, attachment],
+    updatedAt: now,
+    history: [
+      ...item.history,
+      historyEntry(actor, `加入附件「${attachment.fileName}」（${attachment.action}）`, ""),
     ],
   };
   return { ok: true, reason: "", reviewCase: next };
@@ -775,6 +1199,21 @@ export function canDecideCaseStep(
 ): { ok: boolean; reason: string } {
   if (item.status !== "審核中") {
     const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
+    if (item.status === "待回覆") {
+      const pending = item.replyPending;
+      return {
+        ok: false,
+        reason: pending
+          ? `案件待回覆：請等候${pending.targetKind} ${pending.targetName} 回覆完成後再審核。`
+          : "案件待回覆：請等候回覆完成後再審核。",
+      };
+    }
+    if (flowVersion === "v3" && item.status === "待組長分派") {
+      return { ok: false, reason: "案件待組長收案：廢止案請組長收案並送行政審查。" };
+    }
+    if (flowVersion === "v3" && item.status === "待完成內容") {
+      return { ok: false, reason: "案件尚未送出：請先完成審查表內容並送出，開始專家審查後才開放審核。" };
+    }
     if (flowVersion === "v2" && item.status === "待完成內容") {
       return { ok: false, reason: "案件尚未送組長：請先完成審查表內容並送組長，組長分派後才開放審核。" };
     }
@@ -822,7 +1261,14 @@ export interface ReviewCaseEffect {
  *   見 orgStructure.stepHasCandidate；D11 舊案亦以此為準，不回填預設承接人）；
  *   未確定時擋下核准、不寫入、不改狀態。最後一關不檢查下一關；
  *   退回不檢查（退回是整案退回，不需要下一關有人）。
+ *   v3 例外：下一關為組員審核／審查員關時不檢查——組員由組長於專業審查通過後
+ *   派工（九關第 3 關），核准督導時組員尚未指派是正常狀態，不可擋下。
+ *   v3 D10 覆蓋兩位專家關：第一位專家核准時檢查第二位專家是否已具名
+ *   （stepHasCandidate「專家」無具名即 false），未具名時擋下。
  *   users 未傳或為空時不檢查（呼叫端未載入人員名單時不擋，避免舊呼叫端卡死）。
+ * - 公告接縫（v3，Q4 C／Q5 A）：核准公告關時寫入 announceStatus「已公告」、
+ *   announcedAt／announcedBy／announceChannels（["KM", "站內公告"]）；
+ *   實際公告寫入動作（KM＋站內公告、文件主檔 announceDate）由呼叫端執行。
  * - signer（簽名模式，wizard 專家關用）：有傳時 decidedBy 記簽名人姓名
  *   （非經手人），history 註記簽核方式與經手人；簽屬日一律為送出當日（decidedAt＝now，
  *   無日期輸入欄，不可手改為過去日期）。未傳時行為完全不變。
@@ -849,7 +1295,8 @@ export function decideCaseStep(
   if (decision === "核准" && users && users.length > 0) {
     const nextIndex = index + 1;
     const nextStep = item.approvalSteps[nextIndex];
-    if (nextStep && !stepHasCandidate(nextStep, scope, users)) {
+    // 派工關不預檢（見上方 D10 說明）：下一關為組員審核／審查員時跳過檢查。
+    if (nextStep && nextStep.role !== "組員審核" && nextStep.role !== "審查員" && !stepHasCandidate(nextStep, scope, users)) {
       return {
         ok: false,
         reason: `下一關（${nextStep.phase}・${nextStep.role}）尚未設定承接人，請先指定承接人再核准。`,
@@ -890,10 +1337,22 @@ export function decideCaseStep(
   ]
     .filter(Boolean)
     .join("；");
+  // v3 公告接縫：核准公告關時記下公告狀態／時間／公告者／管道（Q4 C：KM＋站內公告），
+  // 實際公告寫入動作由呼叫端（包 C）執行。
+  const isAnnounceStep = item.approvalSteps[index]?.role === "公告";
   const next: ReviewCase = {
     ...item,
     approvalSteps: steps,
     ...(allApproved ? { status: "核准生效" as const } : {}),
+    ...(isAnnounceStep
+      ? {
+          announceStatus: "已公告" as const,
+          announcedAt: now,
+          announcedBy: actor.id,
+          announcedByName: actor.name,
+          announceChannels: ["KM", "站內公告"],
+        }
+      : {}),
     updatedAt: now,
     history: [
       ...item.history,
@@ -987,6 +1446,10 @@ export function applyCreateEffectToDoc(
  * 與整案退回（decideCaseStep「退回」）的區別：不改 status、不動主檔、
  * 不計入 returnCount／lastReturnReason（退回次數只計整案退回），
  * 只在 history 留一筆「第 N 關退回上一關」＋原因；不通知（D4／D12 預設值）。
+ * 與 v3 回覆循環（requestCaseRevision／submitCaseReply）的區別：本動作用於
+ * 「上一關重審」（退回已核准的上一關），回覆循環用於「需修改請對方回覆後
+ * 回到回覆關」——兩者不互通；v3 與 v2 共用同一上一關語義（按 flowVersion
+ * 分支檢查通過：v3 無額外限制，組員審核關的指派在退回後保留）。
  * 閘門：index > 0；案件須為「審核中」；發起人須通過 canDecideCaseStep
  * （即當前關的決定者）；上一關須為已核准（否則無關可退）；原因必填。
  */
@@ -1037,9 +1500,11 @@ export function docStatusAfterCaseReturn(item: ReviewCase): string {
 
 /**
  * 是否輪到登入者處理（待我審核清單用）：
- * - 待指派（v1）／待組長分派（v2）：登入者為該案負責小組組長（多位皆可）或管理員；
- * - 待完成內容（v2）：提出人填寫中，不列入待辦；
- * - 審核中：目前待審關卡可由登入者決定；
+ * - 待指派（v1）／待組長分派（v2／v3 廢止）：登入者為該案負責小組組長（多位皆可）或管理員；
+ * - 待完成內容（v2／v3）：提出人填寫中，不列入待辦；
+ * - 待回覆（v3）：登入者為被指定的回覆者（或管理員）；
+ * - 審核中：目前待審關卡可由登入者決定；v3 待派工（目前待審為組員審核關且尚未指派）
+ *   時，負責小組組長（或管理員）列入待辦；
  * - 其餘狀態不列入。
  */
 export function isCasePendingFor(
@@ -1050,7 +1515,13 @@ export function isCasePendingFor(
   if (item.status === "待指派" || item.status === "待組長分派") {
     return actor.isAdmin || item.leaderIds.includes(actor.id);
   }
+  if (item.status === "待回覆") {
+    return actor.isAdmin || isReplyTarget(item, actor.id);
+  }
   if (item.status === "審核中") {
+    if (isCaseAwaitingAssignment(item)) {
+      return actor.isAdmin || item.leaderIds.includes(actor.id);
+    }
     const index = currentCaseStepIndex(item);
     if (index < 0) return false;
     return canDecideCaseStep(item, index, actor, scope).ok;
@@ -1095,7 +1566,7 @@ export function buildReviewCaseForIndicator(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
-    /** 流程版本（未傳＝"v2"）；舊案相容時傳 "v1"。 */
+    /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
     flowVersion?: ReviewFlowVersion;
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
@@ -1140,7 +1611,7 @@ export function buildReviewCaseForIndicator(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     flowKey: templateKeyFor("護理指標", item.subCategory),
-    flowVersion: options?.flowVersion ?? "v2",
+    flowVersion: options?.flowVersion ?? "v3",
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
     actor,
   });
@@ -1244,6 +1715,70 @@ function normalizePublicSignature(raw: unknown): ReviewCasePublicSignature | nul
   };
 }
 
+function normalizeAttachments(raw: unknown): ReviewCaseAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReviewCaseAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const fileName = asString(row.fileName).trim();
+    const fileUrl = asString(row.fileUrl).trim();
+    if (!fileName || !fileUrl) continue;
+    const stepIndex = Number.isFinite(Number(row.stepIndex)) ? Math.floor(Number(row.stepIndex)) : -1;
+    out.push({
+      id: asString(row.id) || newReviewCaseAttachmentId(),
+      fileName,
+      fileUrl,
+      uploadedBy: asString(row.uploadedBy),
+      uploadedByName: asString(row.uploadedByName),
+      uploadedAt: asString(row.uploadedAt),
+      stepIndex,
+      stepRole: asString(row.stepRole),
+      action: asString(row.action),
+      ...(typeof row.size === "number" ? { size: row.size } : {}),
+      ...(asString(row.mimeType) ? { mimeType: asString(row.mimeType) } : {}),
+    });
+  }
+  return out;
+}
+
+function normalizeReply(raw: unknown): ReviewCaseReply | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const targetKind = asString(row.targetKind);
+  if (targetKind !== "申請人" && targetKind !== "組員" && targetKind !== "組長") return null;
+  if (!asString(row.targetId).trim()) return null;
+  const reply: ReviewCaseReply = {
+    round: Number.isFinite(Number(row.round)) ? Math.floor(Number(row.round)) : 1,
+    fromStepIndex: Number.isFinite(Number(row.fromStepIndex)) ? Math.floor(Number(row.fromStepIndex)) : 0,
+    fromStepRole: asString(row.fromStepRole),
+    targetKind,
+    targetId: asString(row.targetId),
+    targetName: asString(row.targetName),
+    reason: asString(row.reason),
+    requestedBy: asString(row.requestedBy),
+    requestedByName: asString(row.requestedByName),
+    requestedAt: asString(row.requestedAt),
+    returnStepIndex: Number.isFinite(Number(row.returnStepIndex)) ? Math.floor(Number(row.returnStepIndex)) : 0,
+    returnStepRole: asString(row.returnStepRole),
+    ...(asString(row.repliedAt) ? { repliedAt: asString(row.repliedAt) } : {}),
+    ...(asString(row.repliedBy) ? { repliedBy: asString(row.repliedBy) } : {}),
+    ...(asString(row.repliedByName) ? { repliedByName: asString(row.repliedByName) } : {}),
+    ...(asString(row.replyNote) ? { replyNote: asString(row.replyNote) } : {}),
+  };
+  return reply;
+}
+
+function normalizeReplyRounds(raw: unknown): ReviewCaseReply[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReviewCaseReply[] = [];
+  for (const item of raw) {
+    const reply = normalizeReply(item);
+    if (reply) out.push(reply);
+  }
+  return out;
+}
+
 function normalizeHistory(raw: unknown): DocumentHistoryEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -1266,10 +1801,11 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
   return {
     id,
     kind: kind === "修訂" || kind === "廢止" || kind === "制定" ? (kind as ReviewCaseKind) : "審閱",
-    status: (["待指派", "待完成內容", "待組長分派", "審核中", "核准生效", "退回"] as readonly string[]).includes(status)
+    status: (["待指派", "待完成內容", "待組長分派", "審核中", "待回覆", "核准生效", "退回"] as readonly string[]).includes(status)
       ? (status as ReviewCaseStatus)
       : "待指派",
-    flowVersion: asString(data.flowVersion) === "v2" ? "v2" : "v1",
+    // 缺欄位視為 "v1"（fallback 不可動，見檔頭）；"v2"／"v3" 原樣保留，未知值退回 "v1"。
+    flowVersion: asString(data.flowVersion) === "v2" ? "v2" : asString(data.flowVersion) === "v3" ? "v3" : "v1",
     targetKind: targetKind === "指標" ? "指標" : "文件",
     targetId: asString(data.targetId),
     targetCode: asString(data.targetCode),
@@ -1303,6 +1839,15 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
     formChecklist: normalizeFormChecklist(data.formChecklist),
     publicSignature: normalizePublicSignature(data.publicSignature),
+    attachments: normalizeAttachments(data.attachments),
+    replyPending: normalizeReply(data.replyPending),
+    replyRounds: normalizeReplyRounds(data.replyRounds),
+    replyCount: Number.isFinite(Number(data.replyCount)) ? Math.floor(Number(data.replyCount)) : 0,
+    announceStatus: asString(data.announceStatus) === "已公告" ? "已公告" : "待公告",
+    announcedAt: asString(data.announcedAt),
+    announcedBy: asString(data.announcedBy),
+    announcedByName: asString(data.announcedByName),
+    announceChannels: asStringArray(data.announceChannels),
     history: normalizeHistory(data.history),
     createdAt: asString(data.createdAt),
     updatedAt: asString(data.updatedAt),

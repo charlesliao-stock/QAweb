@@ -7,7 +7,10 @@
  * 3. 欄位解析鏈（子類→類別→預設）；衛教表面效度只在衛教教材顯示。
  * 4. 快照：建案後改設定，舊案流程與欄位不變；新案套用新設定；flowKey 正確。
  * 5. 舊案相容：normalizeReviewCase 無快照欄位時補全部顯示。
- * 6. Key 對照：文件 6 卡、指標 3 卡的模板 key 與欄位 key。
+ * 6. Key 對照：舊 lib 文件 6 卡、指標 3 卡的模板 key 與欄位 key 保留（舊案相容）；
+ *    2026-12-07 新增：送審設定主要入口改為新規六類方塊（REVIEW_SUBMISSION_TARGETS），
+ *    key 以 templateKeyFor(類別, 子類) 完整比對；「護理技術」類別 key 不可與
+ *    「照護標準／技術」混淆。
  * 7. 接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入
  *    reviewFormFields；rules／RLS 不需改（systemParams／reviewCases 無欄位白名單）。
  */
@@ -79,11 +82,11 @@ function makeDoc() {
 }
 
 check("無設定時回退預設五關＋全部欄位顯示", () => {
-  const steps = lib.resolveApprovalTemplateSteps({}, "照護標準", "");
+  const steps = lib.resolveApprovalTemplateSteps({}, "照護標準", "", "v2");
   assert(steps.length === 5, "預設模板應為五關");
-  assert(lib.buildApprovalSteps(steps).length === 5, "預設五關應全數建出");
+  assert(lib.buildApprovalSteps(steps, undefined, "v2").length === 5, "預設五關應全數建出");
   assert(
-    lib.buildApprovalSteps(steps).map((s) => s.role).join("、") ===
+    lib.buildApprovalSteps(steps, undefined, "v2").map((s) => s.role).join("、") ===
       "審查員、督導、執行幹事、品管組召集人、副主任",
     "預設五關順序應為審查員→督導→執行幹事→召集人→副主任",
   );
@@ -94,7 +97,7 @@ check("無設定時回退預設五關＋全部欄位顯示", () => {
     "非衛教類別確認項目應為 7 項（衛教表面效度不適用）",
   );
   assert(
-    lib.visibleStepSignatures(fields, lib.buildApprovalSteps(steps)).length === 5,
+    lib.visibleStepSignatures(fields, lib.buildApprovalSteps(steps, undefined, "v2")).length === 5,
     "預設五關簽章應全數顯示",
   );
   const indFields = lib.resolveReviewFormFields({}, "護理指標", "結果類");
@@ -105,8 +108,8 @@ check("每子類流程開關＋排序：關掉督導／副主任後建案只剩 
   const custom = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: !(step.role === "督導" || step.role === "副主任") }));
-  const resolved = lib.resolveApprovalTemplateSteps({ "照護標準": custom }, "照護標準", "");
-  const built = lib.buildApprovalSteps(resolved);
+  const resolved = lib.resolveApprovalTemplateSteps({ "照護標準": custom }, "照護標準", "", "v2");
+  const built = lib.buildApprovalSteps(resolved, undefined, "v2");
   assert(built.length === 3, "關掉 2 關後應剩 3 關");
   assert(
     built.map((s) => s.role).join("、") === "審查員、執行幹事、品管組召集人",
@@ -120,7 +123,9 @@ check("每子類流程開關＋排序：關掉督導／副主任後建案只剩 
     { phase: "行政審查", role: "副主任", enabled: true },
   ];
   const builtReordered = lib.buildApprovalSteps(
-    lib.resolveApprovalTemplateSteps({ "作業指導書": reordered }, "作業指導書", ""),
+    lib.resolveApprovalTemplateSteps({ "作業指導書": reordered }, "作業指導書", "", "v2"),
+    undefined,
+    "v2",
   );
   assert(builtReordered[0].role === "執行幹事", "上移後的順序應為建案順序");
 });
@@ -129,21 +134,21 @@ check("流程檢核：專業／行政各至少一關、審查員關必須開啟"
   const noProfessional = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: step.phase === "行政審查" }));
-  assert(!lib.validateTemplateSteps(noProfessional).ok, "專業全關應擋下");
+  assert(!lib.validateTemplateSteps(noProfessional, "v2").ok, "專業全關應擋下");
   const noAdmin = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: step.phase === "專業審查" }));
-  assert(!lib.validateTemplateSteps(noAdmin).ok, "行政全關應擋下");
+  assert(!lib.validateTemplateSteps(noAdmin, "v2").ok, "行政全關應擋下");
   const noReviewer = lib
     .cloneTemplateSteps()
     .map((step) => ({ ...step, enabled: step.role !== "審查員" }));
-  assert(lib.validateTemplateSteps(noReviewer).ok, "舊模板檢核不擋審查員關（既有缺口）");
+  assert(lib.validateTemplateSteps(noReviewer, "v2").ok, "舊模板檢核不擋審查員關（既有缺口）");
   assert(
-    !lib.validateSubCategoryFlowSteps(noReviewer).ok,
+    !lib.validateSubCategoryFlowSteps(noReviewer, { flowVersion: "v2" }).ok,
     "子類流程儲存檢核應擋下審查員關關閉（否則案件走不出待指派）",
   );
   assert(
-    lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps()).ok,
+    lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(), { flowVersion: "v2" }).ok,
     "預設五關應通過子類流程檢核",
   );
 });
@@ -211,9 +216,10 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
     "照護標準",
     "",
   );
-  const steps = lib.resolveApprovalTemplateSteps({}, "照護標準", "");
+  const steps = lib.resolveApprovalTemplateSteps({}, "照護標準", "", "v2");
   const r1 = lib.buildReviewCaseForDoc(makeDoc(), "審閱", input, steps, scope, actor, [], {
     reviewFormFields: fieldsV1,
+    flowVersion: "v2",
   });
   assert(r1.ok && r1.reviewCase, "建案應成功");
   assert(r1.reviewCase.flowKey === "照護標準", "文件案 flowKey 應為子類名");
@@ -244,6 +250,7 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
   );
   const r2 = lib.buildReviewCaseForDoc(makeDoc(), "審閱", input, steps, scope, actor, [], {
     reviewFormFields: fieldsV2,
+    flowVersion: "v2",
   });
   assert(
     r2.reviewCase.reviewFormFields.showSubmitterAnswers === false,
@@ -255,6 +262,7 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
     .map((step) => ({ ...step, enabled: !(step.role === "督導" || step.role === "副主任") }));
   const r3 = lib.buildReviewCaseForDoc(makeDoc(), "審閱", input, steps4, scope, actor, [], {
     reviewFormFields: fieldsV1,
+    flowVersion: "v2",
   });
   assert(r3.reviewCase.approvalSteps.length === 3, "自訂流程建案應只建出開啟的關卡");
   // 指標案 flowKey
@@ -271,11 +279,11 @@ check("快照：建案後改設定，舊案流程與欄位不變；新案套用�
     },
     "審閱",
     input,
-    lib.resolveApprovalTemplateSteps({}, "護理指標", "結果類"),
+    lib.resolveApprovalTemplateSteps({}, "護理指標", "結果類", "v2"),
     scope,
     actor,
     [],
-    { reviewFormFields: fieldsV1 },
+    { reviewFormFields: fieldsV1, flowVersion: "v2" },
   );
   assert(ind.ok && ind.reviewCase, "指標建案應成功");
   assert(ind.reviewCase.flowKey === "護理指標／結果類", "指標案 flowKey 應為模板 key");
@@ -316,11 +324,11 @@ check("舊案相容：normalizeReviewCase 無快照欄位時補全部顯示", ()
   );
 });
 
-check("Key 對照：文件 6 卡、指標 3 卡的模板 key 與欄位 key", () => {
+check("Key 對照：舊 lib 文件 6 卡、指標 3 卡的模板 key 與欄位 key（舊案相容）＋新規六類方塊 key", () => {
   assert(
     lib.DOCUMENT_FLOW_TARGETS.map((t) => t.label).join("、") ===
       "照護標準、護理技術、作業指導書、作業標準、護理指標、衛教教材",
-    "文件設定頁應為 6 個子類方塊",
+    "文件舊子類設定（lib DOCUMENT_FLOW_TARGETS，舊案相容區）應仍為 6 個子類方塊",
   );
   assert(
     lib.INDICATOR_FLOW_TARGETS.map((t) => lib.templateKeyFor(t.category, t.subCategory)).join(
@@ -349,21 +357,47 @@ check("Key 對照：文件 6 卡、指標 3 卡的模板 key 與欄位 key", () 
       norm.reviewFormFields["衛教教材"].confirmItems["內容"] === false,
     "normalize 應解析 reviewFormFields",
   );
+  // 2026-12-07：送審設定主要入口改為新規六類方塊（元件內 REVIEW_SUBMISSION_TARGETS），
+  // key 以 templateKeyFor(類別, 子類) 完整比對；「護理技術」類別 key 不可與「照護標準／技術」混淆。
+  const comp = readFileSync(
+    resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"),
+    "utf8",
+  );
+  assert(comp.includes("REVIEW_SUBMISSION_TARGETS"), "送審設定主要入口應為新規六類方塊 REVIEW_SUBMISSION_TARGETS");
+  for (const label of ["護理指標", "專科照護標準", "作業指導書", "衛教教材", "照護標準(管路)", "護理技術"]) {
+    assert(comp.includes(`label: "${label}"`), `六類方塊應含「${label}」`);
+  }
+  assert(lib.templateKeyFor("照護標準", "專科") === "照護標準／專科", "專科照護標準模板 key 應為類別／子類");
+  assert(lib.templateKeyFor("照護標準", "管路") === "照護標準／管路", "照護標準(管路)模板 key 應為類別／子類");
+  assert(lib.templateKeyFor("護理技術", "") === "護理技術", "護理技術模板 key 應為類別 key");
+  assert(lib.templateKeyFor("護理指標", "") === "護理指標", "護理指標模板 key 應為類別 key");
+  assert(
+    lib.templateKeyFor("照護標準", "技術") === "照護標準／技術" &&
+      lib.templateKeyFor("照護標準", "技術") !== lib.templateKeyFor("護理技術", ""),
+    "照護標準／技術與護理技術 key 應不同（不可簡名比對）",
+  );
+  assert(comp.includes("儲存負責小組設定"), "六類方塊編輯器應有隻存負責組別的儲存鈕");
+  assert(comp.includes("saveGroupSetting"), "六類方塊儲存應走只寫 responsibleGroups 的 saveGroupSetting");
+  assert(comp.includes("舊子類流程與審核表設定（舊案相容）"), "舊子類流程與審核表設定應保留在舊案相容區");
 });
 
 check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入快照", () => {
   const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(
     docsPage.includes("<SubCategoryFlowSettings") && docsPage.includes('scope="文件"'),
-    "文件管理設定視窗應掛載子類流程設定（文件 6 類）",
+    "文件管理設定視窗應掛載送審設定（scope 文件）",
+  );
+  assert(
+    docsPage.includes("送審設定（點方塊設定該類負責的工作小組）"),
+    "文件設定視窗應以六類方塊為送審設定入口",
   );
   assert(
     docsPage.includes("resolveReviewFormFields(settings?.reviewFormFields"),
     "文件建案應解析審核表欄位設定",
   );
   assert(
-    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults, responsibleGroup }"),
-    "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup）",
+    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults: expertDefaults, responsibleGroup }"),
+    "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup；v1.89.45 包 C 專家自選覆寫為 expertDefaults）",
   );
   const indPage = readFileSync(
     resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"),
@@ -371,12 +405,13 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
   );
   assert(
     indPage.includes("<SubCategoryFlowSettings") && indPage.includes('scope="指標"'),
-    "指標管理設定視窗應掛載子類流程設定（指標 3 類）",
+    "指標管理設定視窗應掛載送審設定（scope 指標）",
   );
   assert(indPage.includes("indSettingsOpen"), "指標頁應有設定入口");
+  assert(indPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
   assert(
-    indPage.includes("{ reviewFormFields: fieldsForIndicator, stepAssigneeDefaults }"),
-    "指標建案應快照審核表欄位設定與預設承接人",
+    indPage.includes("{ reviewFormFields: fieldsForIndicator, stepAssigneeDefaults: expertDefaults }"),
+    "指標建案應快照審核表欄位設定與預設承接人（v1.89.45 包 C 專家自選覆寫為 expertDefaults）",
   );
   const comp = readFileSync(
     resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"),

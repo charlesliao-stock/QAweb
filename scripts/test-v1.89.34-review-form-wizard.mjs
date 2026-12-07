@@ -113,6 +113,7 @@ function makeCase(kind = "修訂") {
     { leaderIds: scope.leaderIds, leaderNames: ["張組長"], convenerIds: scope.convenerIds },
     actor,
     [],
+    { flowVersion: "v2" },
   );
   assert(result.ok, `建案應成功（${kind}）：${result.reason}`);
   return { doc: result.doc, reviewCase: result.reviewCase };
@@ -152,12 +153,12 @@ check("六關順序：申請單位填寫→確認事項→民眾簽名→專業�
 
 /* ---------------- 2. 進度計算：不適用排除在分母之外 ---------------- */
 
-check("新案進度結構：申請 100%、確認 0%、非衛教民眾簽名 null、專業 0/2、行政 0/3、公告 null", () => {
+check("新案進度結構：申請 100%、確認 0%／9 項、非衛教民眾簽名 null、專業 0/2、行政 0/3、公告 null", () => {
   const { reviewCase } = makeCase("修訂");
   const { progress } = progressOf(reviewCase, "照護標準", "專科");
   const byId = Object.fromEntries(progress.steps.map((s) => [s.id, s]));
   assert(byId.apply.pct === 100, `申請必填全填應為 100%，實為 ${byId.apply.pct}`);
-  assert(byId.confirm.pct === 0 && byId.confirm.total === 7, `確認未勾選應為 0%／7 項，實為 ${byId.confirm.pct}%／${byId.confirm.total} 項`);
+  assert(byId.confirm.pct === 0 && byId.confirm.total === 9, `確認未勾選應為 0%／9 項，實為 ${byId.confirm.pct}%／${byId.confirm.total} 項`);
   assert(byId.public.pct === null, "非衛教教材的民眾簽名關應為 null（不適用）");
   assert(byId.professional.pct === 0 && byId.professional.total === 2, "專業審查應為 0%／2 關");
   assert(byId.admin.pct === 0 && byId.admin.total === 3, "行政審查應為 0%／3 關（v2：執行幹事→召集人→副主任）");
@@ -184,8 +185,8 @@ check("本案不適用項目排除分母：標 1 項不適用少 1 項，全不�
   const oneNa = [{ id: "format-margin", checked: false, notApplicable: true }];
   const { progress: p1 } = progressOf(reviewCase, "照護標準", "專科", oneNa);
   const confirm1 = p1.steps.find((s) => s.id === "confirm");
-  assert(confirm1.total === 6, `標 1 項不適用後分母應為 6，實為 ${confirm1.total}`);
-  assert(confirm1.detail.includes("2 項不適用不計入"), `明細應註明不適用數（管路大綱預設＋版面邊界手動），實為 ${confirm1.detail}`);
+  assert(confirm1.total === 8, `標 1 項不適用後分母應為 8（9-1），實為 ${confirm1.total}`);
+  assert(confirm1.detail.includes("3 項不適用不計入"), `明細應註明不適用數（技術／管路大綱預設＋版面邊界手動），實為 ${confirm1.detail}`);
   const template = lib.resolveReviewFormTemplate("照護標準");
   const fields = lib.resolveWizardCheckItems(template, reviewCase.reviewFormFields);
   const allNa = fields.map((item) => ({ id: item.id, checked: false, notApplicable: true }));
@@ -206,7 +207,7 @@ check("子類對不上的大綱變體預設不適用：專科排除管路大綱�
   assert(lib.isCheckItemDefaultNotApplicable(tubing, "") === false, "子類為空時不擅自排除");
   const { progress } = progressOf(makeCase("修訂").reviewCase, "照護標準", "專科");
   const confirm = progress.steps.find((s) => s.id === "confirm");
-  assert(confirm.total === 7, `專科案確認分母應為 8-1=7，實為 ${confirm.total}`);
+  assert(confirm.total === 9, `專科案確認分母應為 11-2=9（v1.89.45 補共通著作權／肖像項），實為 ${confirm.total}`);
 });
 
 check("該段 0 關不適用：模板無專業關時專業 pct 為 null 且不計總進度", () => {
@@ -552,11 +553,11 @@ check("提出後導向：文件／指標送出成功後呼叫 onGoToReview（新
   const overview = readFileSync(join(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
   for (const [name, text] of [["文件管理頁", docs], ["指標總覽頁", overview]]) {
     assert(text.includes("onGoToReview?: (caseId?: string) => void"), `${name} 應宣告 onGoToReview(caseId?)`);
-    assert(text.includes("onGoToReview?.(result.reviewCase.id)"), `${name} 送出成功後應以新建案件 id 呼叫 onGoToReview`);
+    assert(text.includes("onGoToReview?.(caseToSave.id)"), `${name} 送出成功後應以新建案件 id 呼叫 onGoToReview`);
   }
   // 送出成功才導向：失敗分支（setError 後 return）不得出現在導向呼叫之前。
-  assert(docs.indexOf("onGoToReview?.(result.reviewCase.id)") > docs.indexOf("setReviewFormTarget(null)"), "文件頁應先關 modal 再導向");
-  assert(overview.indexOf("onGoToReview?.(result.reviewCase.id)") > overview.indexOf("setReviewFormTarget(null)"), "指標頁應先關 modal 再導向");
+  assert(docs.indexOf("onGoToReview?.(caseToSave.id)") > docs.indexOf("setReviewFormTarget(null)"), "文件頁應先關 modal 再導向");
+  assert(overview.indexOf("onGoToReview?.(caseToSave.id)") > overview.indexOf("setReviewFormTarget(null)"), "指標頁應先關 modal 再導向");
 });
 
 check("提出後導向：App 把 goToReview 傳給文件／指標頁，待我審核頁接 initialOpenCaseId", () => {

@@ -4,7 +4,8 @@
  * 另以任務書的使用者最新定案為準（中間三段加「預設」前綴、卡片數字跟篩選變動）。
  *
  * 1. 修審排程五段文字（中間三段含「預設」前綴）＋顏色 class（獨立 class，不用 inline style）。
- * 2. 子類欄：清單第 3 欄（名稱之後），可排序，空值顯示 —（靜態斷言＋排序鍵）。
+ * 2. 類別欄（2026-12-07，取代舊子類欄）：清單第 1 欄（編號之前），文件大類，
+ *    可排序，空值顯示 —（靜態斷言＋排序鍵）；子類不再是清單欄位。
  * 3. 統計卡計數：總數／新增（嚴格版 status === 草稿）／送審中／逾期未完成
  *    （定義一：修訂到期日 < 今天且狀態正式）；計數跟著其他篩選條件變動
  *    （類別／子類／品管組／關鍵字過濾後計，但不含狀態／逾期條件本身）。
@@ -110,20 +111,21 @@ check("修審排程文字與 class 一致：有文字必有 class、無文字必
   }
 });
 
-/* ---------------- 2. 子類欄 ---------------- */
+/* ---------------- 2. 類別欄（2026-12-07：子類欄改為類別欄，移至第一欄） ---------------- */
 
-check("子類欄：清單第 3 欄（名稱之後），可排序，空值顯示 —", () => {
+check("類別欄：清單第 1 欄（編號之前），可排序，空值顯示 —", () => {
   const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
-  assert(page.includes('<SortTh label="子類" k="subCategory"'), "清單表頭應有可排序的「子類」欄");
-  // 子類欄在名稱欄之後、負責單位欄之前（以表頭 SortTh 為準）
+  assert(page.includes('<SortTh label="類別" k="category"'), "清單表頭應有可排序的「類別」欄");
+  // 類別欄在編號欄之前、名稱欄之前（以表頭 SortTh 為準）
+  const catAt = page.indexOf('<SortTh label="類別"');
+  const codeAt = page.indexOf('<SortTh label="編號"');
   const nameAt = page.indexOf('<SortTh label="名稱"');
-  const subAt = page.indexOf('<SortTh label="子類"');
-  const unitAt = page.indexOf('<SortTh label="負責單位"');
-  assert(nameAt > 0 && subAt > nameAt && unitAt > subAt, "子類欄位置應在名稱之後、負責單位之前");
-  assert(page.includes('subCategory: (row) => row.subCategory'), "排序鍵應含 subCategory");
-  assert(page.includes('type SortKey = "code" | "name" | "subCategory"'), "SortKey 型別應含 subCategory");
-  assert(page.includes('{item.subCategory || "—"}'), "子類空值應顯示 —");
-  assert(page.includes("表格共 12 欄"), "表格應為 12 欄（編號、名稱、子類、負責單位、負責人、制定日期、修訂日期、審閱日期、修審排程、狀態、備註、操作）");
+  assert(catAt > 0 && catAt < codeAt && codeAt < nameAt, "類別欄位置應在編號之前、名稱之前");
+  assert(!page.includes('<SortTh label="子類"'), "清單不應再有「子類」欄");
+  assert(page.includes("category: (row) => row.category"), "排序鍵應含 category");
+  assert(page.includes('type SortKey = "code" | "name" | "category"'), "SortKey 型別應含 category");
+  assert(page.includes('{item.category || "—"}'), "類別空值應顯示 —");
+  assert(page.includes("表格共 12 欄"), "表格應為 12 欄（類別、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、修審排程、狀態、備註、操作）");
 });
 
 check("子類來源沿用現有 resolveSubCategories／DOCUMENT_SUBCATEGORIES", () => {

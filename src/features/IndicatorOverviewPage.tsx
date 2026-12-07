@@ -1,11 +1,12 @@
 /**
  * 指標管理頁（原指標總覽，v1.88.31；v1.89.27 第三批重整）：
- * 一列一支指標的整合入口。清單 12 欄（編號、名稱、子類、負責單位、負責人、
+ * 一列一支指標的整合入口。清單 11 欄（編號、名稱、負責單位、負責人、
  * 制定日期、修訂日期、審閱日期、修審排程、狀態、備註、操作），狀態以審核流程
  * 三種呈現（--／送審中／送審完成，待公告，見 indicatorReviewStatusText）。
  * 上方四張統計卡（指標／新增／送審中／逾期未完成），點卡篩選＋自動搜尋。
- * 篩選器六項（年份、年別、品管組、狀態、子類、關鍵字＋搜尋按鈕），草稿化、
- * 按搜尋才套用（類別篩選不做：指標皆屬護理指標類別，無意義）。篩選列右上角
+ * 篩選器五項（年份、年別、品管組、狀態、關鍵字＋搜尋按鈕），草稿化、
+ * 按搜尋才套用（類別篩選不做：指標皆屬護理指標類別，無意義；子類篩選不做：
+ * 2026-12-07 定案 Q2 B，清單與篩選器皆拿掉子類）。篩選列右上角
  * 無搜尋按鈕（v1.89.29：與文件管理同版式去除，唯一搜尋按鈕在關鍵字旁）。
  * 名稱下方小字：閾值＋每年 4 區間。清單分頁每頁 50 筆（與文件管理頁同）。
  * 操作選單四項（編輯／審閱／修訂／廢止；審閱／修訂／廢止開審查表，走
@@ -39,6 +40,7 @@ import { toErrorMessage } from "../lib/errors";
 import { parseMemberships } from "../lib/roleIdentity";
 import {
   buildApprovalScope,
+  findExpertCandidates,
   resolveStepAssigneeDefaults,
   type ApprovalScope,
   type OrgUserInput,
@@ -59,7 +61,6 @@ import {
   indicatorISODate,
   indicatorNoteSummary,
   INDICATOR_REVIEW_STATUS_OPTIONS,
-  INDICATOR_SUBCATEGORIES,
   indicatorReviewStatusText,
   isIndicatorBatchDeleteConfirmed,
   batchDeletePartialFailureMessage,
@@ -70,6 +71,7 @@ import {
   planBatchDeleteIndicators,
 } from "../lib/indicators";
 import {
+  addCaseAttachment,
   buildReviewCaseForIndicator,
   loadReviewCases,
   openReviewCaseForTarget,
@@ -77,6 +79,7 @@ import {
   type ReviewCase,
   type ReviewCaseKind,
 } from "../lib/reviewCases";
+import { uploadReviewAttachment } from "../lib/reviewAttachments";
 import {
   canShowOverviewAction,
   filterOverviewRows,
@@ -117,7 +120,7 @@ export function IndicatorOverviewPage({
   onBatchCreateIndicator,
 }: {
   onAction: (message: string) => void;
-  /** 提出審查表成功後導向待我審核並自動展開新建案件的 wizard（與文件管理頁同）。 */
+  /** 提出審查表成功後導向審核作業並自動展開新建案件的 wizard（與文件管理頁同）。 */
   onGoToReview?: (caseId?: string) => void;
   onOpenAction: (action: OverviewAction, row: OverviewRow, year: number) => void;
   /** 指標管理頁首新增指標／批次新增（指標編輯頁無側邊欄入口後的新增進入點）。 */
@@ -148,12 +151,10 @@ export function IndicatorOverviewPage({
   // 篩選草稿（改動只改草稿，按「搜尋」才套用為 applied）。
   const [groupDraft, setGroupDraft] = useState("");
   const [statusDraft, setStatusDraft] = useState("");
-  const [subCategoryDraft, setSubCategoryDraft] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
   // 已套用的篩選條件。
   const [groupFilter, setGroupFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [subCategoryFilter, setSubCategoryFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [appliedOverdueOnly, setAppliedOverdueOnly] = useState(false);
   const [appliedRawStatus, setAppliedRawStatus] = useState("");
@@ -182,7 +183,12 @@ export function IndicatorOverviewPage({
   const [reviewFormImpact, setReviewFormImpact] = useState("");
   const [reviewFormAlternative, setReviewFormAlternative] = useState("");
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
-  // v1.89.34：設定 Modal（指標 3 子類的審核流程與審核表欄位設定）。
+  // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
+  const [reviewFormExpert1, setReviewFormExpert1] = useState("");
+  const [reviewFormExpert2, setReviewFormExpert2] = useState("");
+  const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
+  // 送審設定 Modal（2026-12-07：主要入口改為新規六類方塊，每類只設定負責的工作小組；
+  // 舊子類流程與審核表設定保留在設定器內的舊案相容區）。
   const [indSettingsOpen, setIndSettingsOpen] = useState(false);
 
   // 年別跟隨系統管理「統計週期」設定（與排程頁、結果分析頁讀同一份
@@ -326,12 +332,11 @@ export function IndicatorOverviewPage({
         groupId: groupFilter,
         keyword,
         status: statusFilter,
-        subCategory: subCategoryFilter,
         rawStatus: appliedRawStatus,
         overdueOnly: appliedOverdueOnly,
         todayISO,
       }),
-    [rows, groupFilter, keyword, statusFilter, subCategoryFilter, appliedRawStatus, appliedOverdueOnly, todayISO],
+    [rows, groupFilter, keyword, statusFilter, appliedRawStatus, appliedOverdueOnly, todayISO],
   );
 
   // 分頁（v1.89.29，與文件管理頁同：每頁 50 筆；頁碼隨篩選結果縮水自動收斂）。
@@ -349,7 +354,7 @@ export function IndicatorOverviewPage({
   }, [totalPages, safePage]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
-  // 統計卡計數（跟著篩選變動）：以當前其他篩選條件（品管組／子類／關鍵字）
+  // 統計卡計數（跟著篩選變動）：以當前其他篩選條件（品管組／關鍵字）
   // 過濾後的列數計，但不含狀態／逾期／原始狀態條件本身（同文件頁約定）。
   const statBaseRows = useMemo(
     () =>
@@ -357,9 +362,8 @@ export function IndicatorOverviewPage({
         groupId: groupFilter,
         keyword,
         status: "",
-        subCategory: subCategoryFilter,
       }),
-    [rows, groupFilter, keyword, subCategoryFilter],
+    [rows, groupFilter, keyword],
   );
   const indicatorStats = useMemo(
     () => countIndicatorStats(statBaseRows, todayISO),
@@ -380,14 +384,12 @@ export function IndicatorOverviewPage({
     keyword: string;
     group: string;
     status: string;
-    subCategory: string;
     overdueOnly: boolean;
     rawStatus: string;
   }) => {
     setKeyword(values.keyword);
     setGroupFilter(values.group);
     setStatusFilter(values.status);
-    setSubCategoryFilter(values.subCategory);
     setAppliedOverdueOnly(values.overdueOnly);
     setAppliedRawStatus(values.rawStatus);
   };
@@ -398,7 +400,6 @@ export function IndicatorOverviewPage({
       keyword: keywordDraft,
       group: groupDraft,
       status: statusDraft,
-      subCategory: subCategoryDraft,
       overdueOnly: appliedOverdueOnly,
       rawStatus: appliedRawStatus,
     });
@@ -412,8 +413,6 @@ export function IndicatorOverviewPage({
     setGroupFilter("");
     setStatusDraft("");
     setStatusFilter("");
-    setSubCategoryDraft("");
-    setSubCategoryFilter("");
     setAppliedOverdueOnly(false);
     setAppliedRawStatus("");
   };
@@ -431,7 +430,6 @@ export function IndicatorOverviewPage({
       keyword,
       group: groupFilter,
       status,
-      subCategory: subCategoryFilter,
       overdueOnly,
       rawStatus,
     });
@@ -444,8 +442,6 @@ export function IndicatorOverviewPage({
     groupFilter ||
     statusDraft ||
     statusFilter ||
-    subCategoryDraft ||
-    subCategoryFilter ||
     appliedOverdueOnly ||
     appliedRawStatus !== "";
 
@@ -484,7 +480,7 @@ export function IndicatorOverviewPage({
   const reviewGuard = (row: OverviewRow, kind: ReviewCaseKind): string => {
     if (!canEdit) return "無指標管理寫入權限，請聯絡系統管理員";
     if (openReviewCaseForTarget(row.id, approvalCases)) {
-      return "此指標已有進行中的審查表案，請先到「待我審核」追蹤。";
+      return "此指標已有進行中的審查表案，請先到「審核作業」追蹤。";
     }
     if (kind === "修訂") {
       if (row.status !== "啟用") return "只有啟用中的指標可以發起修訂。";
@@ -503,6 +499,9 @@ export function IndicatorOverviewPage({
     setReviewFormMain("");
     setReviewFormImpact("");
     setReviewFormAlternative("");
+    setReviewFormExpert1("");
+    setReviewFormExpert2("");
+    setReviewFormFiles([]);
     setReviewFormTarget({ row, kind });
     setError("");
   };
@@ -537,6 +536,38 @@ export function IndicatorOverviewPage({
       reviewWorkGroupId: row.reviewWorkGroupId,
       users,
     });
+    // v1.89.45 包 C：專家由送審人自選 2 位（Q1 A；廢止案無專家關，不選）。
+    // 未選齊 2 位（或重複／不在候選名單）時擋下，配合 submitCaseToLeader 的閘門。
+    let expertDefaults = stepAssigneeDefaults;
+    if (kind !== "廢止") {
+      const expertCandidates = findExpertCandidates(users);
+      const expertIndexes = stepsForIndicator
+        .map((step, index) => ({ step, index }))
+        .filter(({ step }) => step.role === "專家")
+        .map(({ index }) => index);
+      if (expertIndexes.length < 2) {
+        setError("本案流程模板專家關不足 2 關，請檢查子類流程設定。");
+        return;
+      }
+      const picked = [reviewFormExpert1, reviewFormExpert2];
+      if (picked.some((id) => !id) || picked[0] === picked[1]) {
+        setError("請選定 2 位不同的專家（送審人自選），再送出。");
+        return;
+      }
+      const pickedUsers = picked.map((id) =>
+        expertCandidates.find((user) => user.staffId === id),
+      );
+      if (pickedUsers.some((user) => !user)) {
+        setError("所選專家不在候選名單（資格不符或已停用），請重新選擇。");
+        return;
+      }
+      expertDefaults = stepAssigneeDefaults.map((entry, index) => {
+        const expertOrder = expertIndexes.indexOf(index);
+        if (expertOrder < 0) return entry;
+        const user = pickedUsers[expertOrder]!;
+        return { assigneeId: user.staffId, assigneeName: user.name };
+      });
+    }
     const result = buildReviewCaseForIndicator(
       {
         id: row.id,
@@ -565,7 +596,7 @@ export function IndicatorOverviewPage({
       },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForIndicator, stepAssigneeDefaults },
+      { reviewFormFields: fieldsForIndicator, stepAssigneeDefaults: expertDefaults },
     );
     if (!result.ok || !result.reviewCase) {
       setError(result.reason);
@@ -573,12 +604,40 @@ export function IndicatorOverviewPage({
     }
     setReviewFormSaving(true);
     setError("");
+    // v1.89.45 包 C：提出時夾帶送審檔案（Storage 上傳＋addCaseAttachment，動作「提出」；
+    // 上傳失敗時整案不建立，錯誤直接顯示）。
+    let caseToSave = result.reviewCase;
+    try {
+      for (const file of reviewFormFiles) {
+        const uploaded = await uploadReviewAttachment(file, result.reviewCase.id);
+        const added = addCaseAttachment(
+          caseToSave,
+          {
+            fileName: uploaded.fileName,
+            fileUrl: uploaded.fileUrl,
+            stepIndex: -1,
+            action: "提出",
+            size: uploaded.size,
+            mimeType: uploaded.mimeType,
+          },
+          { id: actorId, name: actorName },
+        );
+        if (!added.ok || !added.reviewCase) throw new Error(added.reason);
+        caseToSave = added.reviewCase;
+      }
+    } catch (cause) {
+      setError(
+        toErrorMessage(cause, "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。"),
+      );
+      setReviewFormSaving(false);
+      return;
+    }
     try {
       await saveReviewCase(
-        result.reviewCase,
+        caseToSave,
         { id: actorId, name: actorName },
         `提出${kind}審查表`,
-        `${row.code}｜${row.name}｜待指派（組長收案指派後進七階）`,
+        `${row.code}｜${row.name}｜待完成內容（提出人填完審查表內容後送出）`,
       );
       await updateDoc(doc(getFirebaseDb(), "indicators", row.id), {
         status: "送審",
@@ -589,16 +648,19 @@ export function IndicatorOverviewPage({
         action: `提出${kind}審查表`,
         targetType: "indicator",
         targetId: row.id,
-        detail: `${row.code}｜已送審（審查表案待指派）`,
+        detail: `${row.code}｜已送審（審查表案待完成內容）`,
       });
-      setApprovalCases((current) => [result.reviewCase!, ...current]);
+      setApprovalCases((current) => [caseToSave!, ...current]);
       setRows((current) =>
         current.map((r) => (r.id === row.id ? { ...r, status: "送審" } : r)),
       );
       setReviewFormTarget(null);
-      onAction(`已提出${kind}審查表，已為你展開該案的六關審查表，請依序填寫（待指派：組長收案指派審查員後才進七階，核准才生效）`);
-      // 提出後直接導向待我審核並自動展開新建案件的 wizard（不再只留吐司提示）。
-      onGoToReview?.(result.reviewCase.id);
+      setReviewFormExpert1("");
+      setReviewFormExpert2("");
+      setReviewFormFiles([]);
+      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）`);
+      // 提出後直接導向審核作業並自動展開新建案件的 wizard（不再只留吐司提示）。
+      onGoToReview?.(caseToSave.id);
     } catch (cause) {
       setError(toErrorMessage(cause, "審查表送出失敗，請確認指標管理權限與資料庫連線。"));
     } finally {
@@ -948,18 +1010,6 @@ export function IndicatorOverviewPage({
             </option>
           ))}
         </FormSelect>
-        <FormSelect
-          label="子類"
-          value={subCategoryDraft}
-          onChange={(e) => setSubCategoryDraft(e.target.value)}
-        >
-          <option value="">全部子類</option>
-          {INDICATOR_SUBCATEGORIES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </FormSelect>
         <FilterSearchField
           label="指標名稱"
           placeholder="搜尋指標名稱或編號"
@@ -1011,7 +1061,7 @@ export function IndicatorOverviewPage({
       ) : filtered.length === 0 ? (
         <EmptyState
           title="沒有符合篩選條件的指標"
-          description="請調整品管組、狀態、子類或關鍵字，或清除篩選。"
+          description="請調整品管組、狀態或關鍵字，或清除篩選。"
         />
       ) : (
         <>
@@ -1023,7 +1073,7 @@ export function IndicatorOverviewPage({
               {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
             </div>
           )}
-          {/* 桌機版：12 欄表格（寬度 ≥768px 顯示，見 CSS）。 */}
+          {/* 桌機版：11 欄表格（寬度 ≥768px 顯示，見 CSS）。 */}
           <div className="table-scroll indicator-overview-table">
             <table className="data-table has-select">
               <thead>
@@ -1043,7 +1093,6 @@ export function IndicatorOverviewPage({
                   )}
                   <th>編號</th>
                   <th>名稱</th>
-                  <th>子類</th>
                   <th>負責單位</th>
                   <th>負責人</th>
                   <th>制定日期</th>
@@ -1078,7 +1127,6 @@ export function IndicatorOverviewPage({
                         閾值 {row.threshold}% · 每年 4 區間
                       </span>
                     </td>
-                    <td>{row.subCategory || "—"}</td>
                     <td>{row.groupName}</td>
                     <td>{row.ownerDisplay}</td>
                     <td>{row.createdDate || "—"}</td>
@@ -1116,10 +1164,6 @@ export function IndicatorOverviewPage({
                     <dd title={indicatorCodeOf(row.id)}>
                       {indicatorCodeOf(row.id)}
                     </dd>
-                  </div>
-                  <div>
-                    <dt>子類</dt>
-                    <dd>{row.subCategory || "—"}</dd>
                   </div>
                   <div>
                     <dt>負責單位</dt>
@@ -1229,11 +1273,12 @@ export function IndicatorOverviewPage({
         </Modal>
       )}
 
-      {/* 審查表 Modal（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。 */}
+      {/* 審查表 Modal（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。
+          v1.89.45 包 C：專家自選 2 位（廢止案除外）＋提出時夾帶送審檔案。 */}
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.row.code || "未填編號"}）`}
-          note="送出後建立審查表案（待指派）、指標改送審中，組長收案指派審查員後才進七階，核准才生效；廢止核准後狀態才改停用。"
+          note="送出後建立審查表案（待完成內容）、指標改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（2 位專家＋督導），專業審查通過後由組長派工、組員審核，核准才生效；廢止核准後狀態才改停用。"
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
@@ -1285,6 +1330,66 @@ export function IndicatorOverviewPage({
               />
             </label>
           )}
+          {reviewFormTarget.kind !== "廢止" && (
+            <>
+              <p className="settings-note">專家由送審人自選 2 位（資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。</p>
+              <label className="form-field">
+                專家 1（必填）
+                <select
+                  className="text-input"
+                  value={reviewFormExpert1}
+                  onChange={(event) => setReviewFormExpert1(event.target.value)}
+                  aria-label="專家 1"
+                >
+                  <option value="">（請選專家）</option>
+                  {findExpertCandidates(users)
+                    .filter((user) => user.staffId !== reviewFormExpert2)
+                    .map((user) => (
+                      <option key={user.staffId} value={user.staffId}>
+                        {user.name}（{user.staffId}
+                        {user.title ? `・${user.title}` : ""}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="form-field">
+                專家 2（必填）
+                <select
+                  className="text-input"
+                  value={reviewFormExpert2}
+                  onChange={(event) => setReviewFormExpert2(event.target.value)}
+                  aria-label="專家 2"
+                >
+                  <option value="">（請選專家）</option>
+                  {findExpertCandidates(users)
+                    .filter((user) => user.staffId !== reviewFormExpert1)
+                    .map((user) => (
+                      <option key={user.staffId} value={user.staffId}>
+                        {user.name}（{user.staffId}
+                        {user.title ? `・${user.title}` : ""}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </>
+          )}
+          <label className="form-field">
+            夾帶送審檔案（可多選，單檔上限 10MB）
+            <input
+              type="file"
+              multiple
+              onChange={(event) => setReviewFormFiles(Array.from(event.target.files ?? []))}
+              aria-label="夾帶送審檔案"
+            />
+          </label>
+          {reviewFormFiles.length > 0 && (
+            <p>
+              <small>
+                已選 {reviewFormFiles.length} 個檔案：
+                {reviewFormFiles.map((file) => file.name).join("、")}
+              </small>
+            </p>
+          )}
           <div className="capa-action-bar">
             <button
               type="button"
@@ -1299,7 +1404,9 @@ export function IndicatorOverviewPage({
               onClick={() => void submitReviewForm()}
               disabled={
                 reviewFormSaving ||
-                (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim())
+                (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim()) ||
+                (reviewFormTarget.kind !== "廢止" &&
+                  (!reviewFormExpert1 || !reviewFormExpert2 || reviewFormExpert1 === reviewFormExpert2))
               }
             >
               {reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}
@@ -1308,11 +1415,11 @@ export function IndicatorOverviewPage({
         </Modal>
       )}
 
-      {/* v1.89.34：設定視窗（管理員）：指標 3 子類的審核流程與審核表欄位設定。 */}
+      {/* 送審設定視窗（管理員）：新規六類方塊，每類只設定負責的工作小組。 */}
       {indSettingsOpen && isAdmin && (
         <Modal
           title="設定"
-          note="各子類的審查流程與審核表欄位只在這裡設定：點子類方塊設定該子類的流程與欄位；改設定只影響新案，已送審案件照原流程與原欄位走完。"
+          note="送審設定：點六類方塊設定該類負責的工作小組；派工由組長派工。改設定只影響新案，已送審案件照原流程與原欄位走完。"
           onClose={() => setIndSettingsOpen(false)}
           wide
         >
@@ -1323,7 +1430,7 @@ export function IndicatorOverviewPage({
             users={users}
             onSaved={(next) => {
               setSettings(next);
-              onAction("子類審核流程與審核表欄位已儲存（只影響該子類的新案，已送審案件不受影響）");
+              onAction("送審設定已儲存（只影響該類的新案，已送審案件不受影響）");
             }}
             onError={setError}
           />

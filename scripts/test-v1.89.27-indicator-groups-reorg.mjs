@@ -10,8 +10,9 @@
  * 3. 修審排程沿用文件 reviewScheduleText 同一公式＋同一五段顏色 class；
  *    逾期定義：修訂到期日（修訂日，無則制定日＋36 個月）＜今天且仍啟用。
  * 4. 統計卡四張（指標／新增嚴格版草稿／送審中／逾期未完成），數字跟著其他篩選變動。
- * 5. 篩選器：年份、年別、品管組、狀態、子類、關鍵字＋搜尋按鈕，草稿化按搜尋才套用；
- *    類別篩選不做（指標皆屬護理指標類別）。
+ * 5. 篩選器：年份、年別、品管組、狀態、關鍵字＋搜尋按鈕，草稿化按搜尋才套用；
+ *    類別篩選不做（指標皆屬護理指標類別）；子類篩選不做（2026-12-07 定案 Q2 B，
+ *    清單與篩選器皆拿掉子類，子類只留在資料模型／匯入／模板解析）。
  * 6. 操作選單四項（編輯基本資料／提出審閱／發起修訂／發起廢止，v1.89.34 改標籤）＋「更多功能」分組（管理／排程／審查／
  *    結果／CAPA；「管理」深連現有編輯頁）；審閱／修訂／廢止開審查表走 reviewCases
  *   （targetKind=指標），廢止核准後狀態改停用，歷史區間資料保留查詢。
@@ -404,31 +405,34 @@ check("匯出：基本資料表含子類／三日期欄", () => {
 
 /* ---------------- 9. 指標管理頁接線（靜態） ---------------- */
 
-check("指標管理頁：12 欄順序、統計卡、六篩選草稿化、搜尋按鈕", () => {
+check("指標管理頁：11 欄順序（無子類）、統計卡、五篩選草稿化、搜尋按鈕", () => {
   const page = readFileSync(resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
-  const heads = ["編號", "名稱", "子類", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "修審排程", "狀態", "備註", "操作"];
+  const heads = ["編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "修審排程", "狀態", "備註", "操作"];
   let lastAt = -1;
   for (const h of heads) {
     const at = page.indexOf(`<th>${h}</th>`);
-    assert(at > lastAt, `清單表頭應依序含「${h}」欄（12 欄）`);
+    assert(at > lastAt, `清單表頭應依序含「${h}」欄（11 欄）`);
     lastAt = at;
   }
+  assert(!page.includes("<th>子類</th>"), "清單不應再有「子類」欄");
+  assert(!page.includes("<dt>子類</dt>"), "手機卡片版不應再有「子類」欄");
   assert(page.includes('className="doc-stats"'), "指標管理頁上方應有四張統計卡（沿用 doc-stats）");
   assert(page.includes("onStatCardClick"), "點卡應設對應篩選＋自動搜尋");
   assert(page.includes("countIndicatorStats"), "統計卡計數應走 countIndicatorStats");
-  assert(page.includes("groupDraft") && page.includes("statusDraft") && page.includes("subCategoryDraft"), "品管組／狀態／子類篩選應草稿化");
-  assert(page.includes("setSubCategoryFilter"), "子類篩選應有 applied");
+  assert(page.includes("groupDraft") && page.includes("statusDraft"), "品管組／狀態篩選應草稿化");
+  assert(!page.includes("subCategoryDraft"), "子類篩選草稿應已移除");
+  assert(!page.includes("setSubCategoryFilter"), "子類篩選 applied 應已移除");
   // v1.89.29：篩選列右上角「搜尋」按鈕已去除（與文件管理 v1.89.28 同版式）；
   // 唯一搜尋按鈕是關鍵字旁 FilterSearchField 的長方形按鈕（onSearch=runSearch）。
   assert(!page.includes('{loading ? "載入中…" : "搜尋"}'), "篩選列右上角不應再有「搜尋」按鈕");
   assert(page.includes("onSearch={runSearch}"), "關鍵字旁「搜尋」按鈕應保留（FilterSearchField onSearch=runSearch）");
   assert(page.includes("清除篩選") && page.includes("setAppliedOverdueOnly(false)"), "清除篩選應一併清逾期旗標");
-  assert(page.includes('label="品管組"') && page.includes('label="子類"'), "篩選列應有品管組與子類下拉");
+  assert(page.includes('label="品管組"'), "篩選列應有品管組下拉");
+  assert(!page.includes('label="子類"'), "篩選列不應再有子類下拉");
   assert(page.includes("INDICATOR_REVIEW_STATUS_OPTIONS"), "狀態下拉應為 INDICATOR_REVIEW_STATUS_OPTIONS");
   assert(page.includes("reviewScheduleText(row.lastRevisionDate, row.createdDate)"), "修審排程格應沿用文件 reviewScheduleText（無修訂日以制定日期 fallback，v1.89.34）");
   assert(page.includes("reviewScheduleClass(row.lastRevisionDate, row.createdDate)"), "修審排程格應套同一五段顏色 class（無修訂日以制定日期 fallback，v1.89.34）");
   assert(page.includes("indicatorReviewStatusText"), "狀態格應以 indicatorReviewStatusText 呈現");
-  assert(page.includes('{row.subCategory || "—"}'), "子類空值應顯示 —");
   assert(page.includes('{row.createdDate || "—"}'), "制定日期空值應顯示 —");
   assert(page.includes("formatIndicatorOwners"), "負責人欄應走 formatIndicatorOwners（空為「尚未指派」，多位「等 N 位」）");
   assert(page.includes("row.ownerDisplay"), "負責人欄應顯示 ownerDisplay（職編反查姓名後的多位格式）");

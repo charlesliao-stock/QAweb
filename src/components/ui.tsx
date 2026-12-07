@@ -37,8 +37,8 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "管理照護標準、護理技術、作業指導書、護理指標與衛教教材的制定、修訂、審閱與廢止",
     },
     "my-review": {
-      title: "待我審核",
-      description: "輪到你這一關的審查表案：組長收案指派審查員、依序通過或退回，核准生效後才套用到文件",
+      title: "審核作業",
+      description: "待派工、待審核、待回覆、進度查詢：只顯示與你相關的審查表案，核准生效後才套用到文件",
     },
     indicators: {
       title: "指標管理",

@@ -48,6 +48,16 @@ service firebase.storage {
                    && request.resource.contentType.matches('image/.*|audio/.*');
       allow delete: if canWriteReview(reviewId);
     }
+    // 審查表案附件（v1.89.45 包 C）：路徑 reviewCases/{caseId}/{file}；
+    // 登入者可讀；上傳限登入者、單檔 <10MB；刪除限管理員／幹事。
+    // 注意：本檔須隨 firebase deploy 部署才生效；未部署前上傳會被擋。
+    match /reviewCases/{caseId}/{file} {
+      allow read: if isAuth();
+      allow create, update: if isAuth()
+                   && request.resource.size < 10 * 1024 * 1024;
+      allow delete: if isAuth()
+                   && (hasRole('系統管理員') || hasRole('品管組執行幹事'));
+    }
     // 指引文件：登入者可讀；上傳限品管幹事／管理員。
     match /guidelines/{file} {
       allow read: if isAuth();

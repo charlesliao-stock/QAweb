@@ -36,6 +36,7 @@ import {
   checkSingleRolePerCase,
   ORG_ROLE_CONVENER,
   ORG_ROLE_OFFICER,
+  ORG_ROLE_REVIEWER,
   type ApprovalScope,
 } from "./orgStructure";
 
@@ -202,9 +203,37 @@ export const DEFAULT_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
 ];
 
 /**
+ * 預設模板（v3，2026-12-07 審查流程改版；取代 v2，新案預設走 v3）：
+ * 八關＝專家→專家→督導（專業審查段）→組員審核→組長→品管組召集人→
+ * 副主任→公告（行政審查段）。九關流程的第 1 關「提出申請」與第 3 關
+ * 「待派工」是流程動作、不是決定關：第 1 關為提出人填寫審查表內容
+ * （狀態「待完成內容」）；第 3 關為組長派工給組員（見 reviewCases.ts
+ * assignCaseReviewer，須等專業審查全過、目前待審為組員審核關時才可派）；
+ * 第 9 關「舊版保留備查」是核准生效後的 effect（舊版快照留存），不是關卡。
+ * 專家關有兩關（同角色名、不同序號與具名指派）：2 位專家＋督導都通過
+ * 才進行政審查（Q10）；專家由送審人自選、系統依資格帶候選名單
+ * （見 orgStructure.findExpertCandidates）。
+ * 公告關為最後一關：副主任核准後，召集人手動按按鈕公告（Q5 A），
+ * 核准此關才算全部核准、狀態改「核准生效」；實際公告寫入（KM＋站內公告、
+ * 文件主檔 announceDate）由呼叫端依案內公告接縫欄位執行（見 reviewCases.ts）。
+ * 廢止案 v3 只取行政段的組長→召集人→副主任→公告（跳過組員審核，
+ * 見 reviewCases.ts buildReviewCase，建案時依角色過濾）。
+ */
+export const V3_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
+  { phase: "專業審查", role: "專家", enabled: true },
+  { phase: "專業審查", role: "專家", enabled: true },
+  { phase: "專業審查", role: "督導", enabled: true },
+  { phase: "行政審查", role: "組員審核", enabled: true },
+  { phase: "行政審查", role: "組長", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", enabled: true },
+  { phase: "行政審查", role: "副主任", enabled: true },
+  { phase: "行政審查", role: "公告", enabled: true },
+];
+
+/**
  * 舊流程 v1 預設六關（審查員→督導→組長→執行幹事→召集人→副主任）：
- * 只供已建舊案的相容路徑與測試建 v1 案件使用；新案一律走 v2，
- * normalizeTemplateSteps／resolveApprovalTemplateSteps（預設 v2）會把組長關濾掉，
+ * 只供已建舊案的相容路徑與測試建 v1 案件使用；新案一律走 v3，
+ * normalizeTemplateSteps／resolveApprovalTemplateSteps（預設 v3）會把組長關濾掉，
  * 新案不再建出。
  */
 export const LEGACY_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
@@ -216,10 +245,25 @@ export const LEGACY_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
   { phase: "行政審查", role: "副主任", enabled: true },
 ];
 
-/** 模板允許的（段別，角色）組合——設定頁只開關／排序這些，不新增。 */
+/** 模板允許的（段別，角色）組合——設定頁只開關／排序這些，不新增。
+ * v2 白名單（審查員／督導／執行幹事／召集人／副主任）：只供 v2 相容路徑使用。 */
 export const APPROVAL_TEMPLATE_STEP_KEYS = DEFAULT_APPROVAL_TEMPLATE_STEPS.map(
   (step) => `${step.phase}／${step.role}`,
 );
+
+/** v3 白名單（專家×2／督導／組員審核／組長／召集人／副主任／公告）：新案預設。 */
+export const V3_APPROVAL_TEMPLATE_STEP_KEYS = V3_APPROVAL_TEMPLATE_STEPS.map(
+  (step) => `${step.phase}／${step.role}`,
+);
+
+/** 依流程版本取白名單（v1 舊六關／v2 五關／v3 八關）。 */
+export function approvalTemplateStepKeysFor(
+  flowVersion: "v1" | "v2" | "v3",
+): string[] {
+  if (flowVersion === "v1") return LEGACY_APPROVAL_TEMPLATE_STEP_KEYS;
+  if (flowVersion === "v2") return APPROVAL_TEMPLATE_STEP_KEYS;
+  return V3_APPROVAL_TEMPLATE_STEP_KEYS;
+}
 
 /** 舊流程 v1 允許的組合（含組長複審關；只供 v1 相容路徑使用）。 */
 export const LEGACY_APPROVAL_TEMPLATE_STEP_KEYS = LEGACY_APPROVAL_TEMPLATE_STEPS.map(
@@ -239,22 +283,34 @@ export function templateKeyFor(category: string, subCategory: string): string {
   return "預設";
 }
 
-/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設五關）。
- * 舊設定檔若含已取消的關卡（例 專家、v1 的組長複審關）一律濾掉，避免舊模板把已取消的關卡帶進新案。
- * flowVersion "v1" 時改用舊版六關白名單（含組長關），只供舊案相容路徑使用；新案一律 "v2"。 */
+/** 依文件種類取模板（子類→類別→預設，缺值一律退回預設關卡）。
+ * 舊設定檔若含已取消的關卡（例 v2 模板內的審查員／執行幹事、v1 的組長複審關）
+ * 一律濾掉，避免舊模板把已取消的關卡帶進新案。
+ * flowVersion "v1" 時改用舊版六關白名單（含組長關），"v2" 時用五關白名單，
+ * 只供舊案相容路徑使用；新案一律 "v3"（預設）。未傳 flowVersion 時的
+ * fallback 亦依版本取預設模板（v3 八關／v2 五關／v1 六關）。 */
 export function resolveApprovalTemplateSteps(
   templates: Record<string, DocumentApprovalTemplateStep[]>,
   category: string,
   subCategory: string,
-  flowVersion: "v1" | "v2" = "v2",
+  flowVersion: "v1" | "v2" | "v3" = "v3",
 ): DocumentApprovalTemplateStep[] {
-  const allowed = new Set(
-    flowVersion === "v1" ? LEGACY_APPROVAL_TEMPLATE_STEP_KEYS : APPROVAL_TEMPLATE_STEP_KEYS,
-  );
+  const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
   const pick = (steps: DocumentApprovalTemplateStep[] | undefined): DocumentApprovalTemplateStep[] | null => {
     if (!Array.isArray(steps) || steps.length === 0) return null;
     const kept = cloneTemplateSteps(steps).filter((step) => allowed.has(`${step.phase}／${step.role}`));
-    return kept.length > 0 ? kept : null;
+    if (kept.length === 0) return null;
+    // 跨版本過濾（例 v2 模板在 v3 解析下被濾掉審查員／執行幹事）後，
+    // 若殘留關卡缺該版本核心關，整份模板視為不相容、退回下一層解析
+    // （不可把殘缺鏈〔督導、召集人、副主任〕帶進新案）：
+    // v3 核心＝專家＋組員審核；v2／v1 核心＝審查員。
+    // 同版本自訂模板（無任何關卡被濾掉）不受此限——關卡開關由
+    // validateSubCategoryFlowSteps 在儲存時把關，解析不擅自替換。
+    if (kept.length < steps.length) {
+      const core = flowVersion === "v3" ? ["專家", "組員審核"] : ["審查員"];
+      if (!core.every((role) => kept.some((step) => step.role === role))) return null;
+    }
+    return kept;
   };
   const key = templateKeyFor(category, subCategory);
   const exact = pick(templates[key]);
@@ -265,17 +321,25 @@ export function resolveApprovalTemplateSteps(
   }
   const fallback = pick(templates["預設"]);
   if (fallback) return fallback;
-  return cloneTemplateSteps();
+  return flowVersion === "v1"
+    ? cloneTemplateSteps(LEGACY_APPROVAL_TEMPLATE_STEPS)
+    : flowVersion === "v2"
+      ? cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS)
+      : cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS);
 }
 
 /** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。
  * 注意：審查員關是否開啟不在此檢核（既有缺口，見測試「舊模板檢核不擋審查員關」；
- * 子類流程儲存時由 validateSubCategoryFlowSteps 另行硬擋）。 */
-export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
+ * 子類流程儲存時由 validateSubCategoryFlowSteps 另行硬擋）。
+ * flowVersion 決定白名單（預設 "v3"；舊路徑請傳 "v2"／"v1"）。 */
+export function validateTemplateSteps(
+  steps: DocumentApprovalTemplateStep[],
+  flowVersion: "v1" | "v2" | "v3" = "v3",
+): {
   ok: boolean;
   reason: string;
 } {
-  const allowed = new Set(APPROVAL_TEMPLATE_STEP_KEYS);
+  const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
   for (const step of steps) {
     if (!allowed.has(`${step.phase}／${step.role}`)) {
       return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
@@ -292,16 +356,52 @@ export function validateTemplateSteps(steps: DocumentApprovalTemplateStep[]): {
 }
 
 /**
- * 子類流程儲存檢核（validateTemplateSteps 之外，另要求審查員關開啟）：
- * 審查員關是案件進入「審核中」的入口——關掉它，案件永遠無法分派
- * （v2：走不出「待組長分派」；v1：走不出「待指派」）。
+ * 子類流程儲存檢核：
+ * - v2／v1：審查員關開啟（審查員關是案件進入「審核中」的入口——關掉它，
+ *   案件永遠無法分派；v2：走不出「待組長分派」；v1：走不出「待指派」）。
+ * - v3（預設）：以「組員審核」關取代審查員關（至少保留一關開啟的組員審核），
+ *   且至少保留兩關開啟的專家關（Word 表：至少二位專家審查通過）。
+ * - 廢止路徑（opts.abolishPath，建案時濾掉專業段後的檢核）：跳過組員審核
+ *   亦須通過——改要求至少一關行政審查＋組長關開啟（廢止鏈：組長→召集人→
+ *   副主任→公告）；專業段要求在此路徑不適用（廢止案無專業審查）。
+ * 儲存時的完整模板（未過濾）一律走非廢止路徑檢核；廢止過濾發生在建案時。
  */
-export function validateSubCategoryFlowSteps(steps: DocumentApprovalTemplateStep[]): {
+export function validateSubCategoryFlowSteps(
+  steps: DocumentApprovalTemplateStep[],
+  opts?: { flowVersion?: "v1" | "v2" | "v3"; abolishPath?: boolean },
+): {
   ok: boolean;
   reason: string;
 } {
-  const base = validateTemplateSteps(steps);
+  const flowVersion = opts?.flowVersion ?? "v3";
+  if (opts?.abolishPath) {
+    const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
+    for (const step of steps) {
+      if (!allowed.has(`${step.phase}／${step.role}`)) {
+        return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
+      }
+    }
+    const enabled = steps.filter((step) => step.enabled);
+    if (!enabled.some((step) => step.phase === "行政審查")) {
+      return { ok: false, reason: "廢止流程至少須保留一關行政審查。" };
+    }
+    if (!enabled.some((step) => step.role === "組長")) {
+      return { ok: false, reason: "廢止流程至少須保留「組長」關（派工後第一關），否則案件無法進入行政審查。" };
+    }
+    return { ok: true, reason: "" };
+  }
+  const base = validateTemplateSteps(steps, flowVersion);
   if (!base.ok) return base;
+  if (flowVersion === "v3") {
+    const expertCount = steps.filter((step) => step.enabled && step.role === "專家").length;
+    if (expertCount < 2) {
+      return { ok: false, reason: "流程至少須保留兩關「專家」（至少二位專家審查通過），否則無法完成專業審查。" };
+    }
+    if (!steps.some((step) => step.enabled && step.role === "組員審核")) {
+      return { ok: false, reason: "流程至少須保留「組員審核」關，否則案件無法分派、永遠走不出待派工狀態。" };
+    }
+    return { ok: true, reason: "" };
+  }
   if (!steps.some((step) => step.enabled && step.role === "審查員")) {
     return { ok: false, reason: "流程至少須保留「審查員」關，否則案件無法分派、永遠走不出待分派狀態。" };
   }
@@ -412,27 +512,28 @@ export function visibleStepSignatures(
 }
 
 /** 由模板建出文件當次的關卡（只取開啟的關卡，順序即模板順序）。
- * 已取消的關卡（例 舊案模板內的專家、v1 的組長複審關）一律濾掉，不帶進新案；
- * flowVersion "v1" 時改用舊版六關白名單（含組長關），只供舊案相容路徑使用。
+ * 已取消的關卡（例 v2 模板內的審查員／執行幹事、v1 的組長複審關）一律濾掉，
+ * 不帶進新案；flowVersion "v1" 時改用舊版六關白名單（含組長關）、
+ * "v2" 時用五關白名單，只供舊案相容路徑使用；新案一律 "v3"（預設）。
  * 預設承接人（2026-12-06，D6／D7／P1＋P2）：每關的承接人優先取模板預設值
  * （defaultAssigneeId／defaultAssigneeName，子類設定頁由管理員填）；
  * 模板未填時取 derivedDefaults（與 templateSteps 同順序對齊，由組織即時推導補，
  * 見 orgStructure.resolveStepAssigneeDefaults）；兩者皆無時留空，
  * 承接人改由 canDecideStep 的角色／職稱／scope 名單制判斷。
- * 審查員關一律不帶預設承接人（維持組長指派，D6）。 */
+ * 審查員／組員審核關一律不帶預設承接人（維持組長指派，D6）；專家關可帶
+ * 預設承接人（由送審人自選，經 stepAssigneeDefaults 寫入；組織推導不自動
+ * 指派專家，見 orgStructure.resolveStepAssigneeDefaults）。 */
 export function buildApprovalSteps(
   templateSteps: DocumentApprovalTemplateStep[],
   derivedDefaults?: Array<{ assigneeId: string; assigneeName: string }>,
-  flowVersion: "v1" | "v2" = "v2",
+  flowVersion: "v1" | "v2" | "v3" = "v3",
 ): DocumentApprovalStep[] {
-  const allowed = new Set(
-    flowVersion === "v1" ? LEGACY_APPROVAL_TEMPLATE_STEP_KEYS : APPROVAL_TEMPLATE_STEP_KEYS,
-  );
+  const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
   return templateSteps
     .map((step, index) => {
       if (!step.enabled || !allowed.has(`${step.phase}／${step.role}`)) return null;
       const base: DocumentApprovalStep = { phase: step.phase, role: step.role, decision: "待審核" as const };
-      if (step.role === "審查員") return base;
+      if (step.role === "審查員" || step.role === "組員審核") return base;
       const templateDefault =
         step.defaultAssigneeId?.trim() && step.defaultAssigneeName?.trim()
           ? { assigneeId: step.defaultAssigneeId.trim(), assigneeName: step.defaultAssigneeName.trim() }
@@ -490,7 +591,7 @@ export interface SubCategoryResponsibleGroup {
 
 /** 審核設定（模板＋T4 佔位＋子類管理），存 systemParams/documentApprovalSettings。 */
 export interface DocumentApprovalSettings {
-  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設五關。 */
+  /** 模板：key（類別或類別／子類）→ 關卡清單；缺 key 者用預設關卡（v3 八關）。 */
   templates: Record<string, DocumentApprovalTemplateStep[]>;
   /** 審核表欄位設定：key（類別或類別／子類）→ 欄位勾選；缺 key 者全部顯示（見 resolveReviewFormFields）。 */
   reviewFormFields: Record<string, ReviewFormFieldSettings>;
@@ -860,7 +961,31 @@ export function canDecideStep(
           : "此關卡須由此案負責品管組的召集人審核。",
     };
   }
-  if (!step.assigneeId && (actor.roles.includes(step.role) || (actor.title && actor.title.includes(step.role)))) {
+  // v3 組員審核關（Q2 A）：有綁定時只認組長指派的組員一人（具名指派已在
+  // 上方 D7 處理）；未指派時無人可審（請組長先派工）。
+  if (scope && step.role === "組員審核") {
+    return { ok: false, reason: "此案組員審核尚未指派，請組長先派工指派組員。" };
+  }
+  // v3 公告關（Q5 A）：由負責品管組的召集人手動公告；無綁定舊檔時認召集人角色／職稱。
+  if (step.role === "公告") {
+    if (scope) {
+      if (scope.convenerIds.includes(actor.id)) return { ok: true, reason: "" };
+      return {
+        ok: false,
+        reason:
+          scope.convenerIds.length === 0
+            ? "此案負責品管組尚無召集人，請先指派召集人。"
+            : "此關卡須由此案負責品管組的召集人公告。",
+      };
+    }
+    if (actor.roles.includes(ORG_ROLE_CONVENER) || (actor.title && actor.title.includes("召集人"))) {
+      return { ok: true, reason: "" };
+    }
+    return { ok: false, reason: "此關卡須由「品管組召集人」公告。" };
+  }
+  if (!step.assigneeId && (actor.roles.includes(step.role) || (actor.title && actor.title.includes(step.role)) ||
+    // v3 組員審核關無綁定時：品管組審查員角色亦可審（與 v1／v2 審查員關同義）。
+    (step.role === "組員審核" && actor.roles.includes(ORG_ROLE_REVIEWER)))) {
     return { ok: true, reason: "" };
   }
   // 執行幹事關：角色名為「品管組執行幹事」（ORG_ROLE_OFFICER），關卡名用短名「執行幹事」；
@@ -871,10 +996,11 @@ export function canDecideStep(
     }
     return { ok: false, reason: "此關卡須由「執行幹事」審核。" };
   }
-  // 舊案相容：2026-12-06 前建案的專家關（新案已無專家關）仍沿用舊規則——
-  // 專家無對應職稱／角色，須先具名指派，否則無人可審（刻意擋下）。
+  // 專家關（v1 舊案相容＋v3 新案）：專家無對應職稱／角色，須先具名指派，
+  // 否則無人可審（刻意擋下）。v3 專家由送審人自選（具名寫入關卡 assigneeId），
+  // 具名者已在上方「assigneeId === actor.id」放行。
   if (step.role === "專家") {
-    return { ok: false, reason: "專家須先具名指派（請管理員／幹事指定專家職編與姓名）。" };
+    return { ok: false, reason: "專家須先具名指派（請送審人自選專家，或管理員／幹事指定專家職編與姓名）。" };
   }
   return { ok: false, reason: `此關卡須由「${step.role}」審核。` };
 }
@@ -891,9 +1017,10 @@ export function submitForReview(
   if (item.status !== "草稿") return { ok: false, reason: "只有草稿可以送審（退回修改後會回到草稿再重送）。" };
   if (!item.code.trim()) return { ok: false, reason: "請先填寫編號。" };
   if (!item.name.trim()) return { ok: false, reason: "請先填寫文件名稱／主題。" };
-  const templateCheck = validateTemplateSteps(templateSteps);
+  // 舊直審路徑（v2 模板）：維持 v2 白名單與五關，不隨新案預設 v3 更動。
+  const templateCheck = validateTemplateSteps(templateSteps, "v2");
   if (!templateCheck.ok) return templateCheck;
-  const steps = buildApprovalSteps(templateSteps);
+  const steps = buildApprovalSteps(templateSteps, undefined, "v2");
   const next: GuidelineDoc = {
     ...item,
     status: "送審中",
