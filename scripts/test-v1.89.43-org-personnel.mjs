@@ -74,17 +74,18 @@ const scheduleData = readFileSync(resolve(ROOT, "src/features/schedule/hooks/use
 const myReview = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
 const pageUiState = readFileSync(resolve(ROOT, "src/features/groups/model/pageUiState.ts"), "utf8");
 
-/* ---------- 1. 五頁順序＋段落標題（Q1 A／Q2 A） ---------- */
-check("1. 側邊欄順序品管組、單位、人員、角色、職稱，段落標題「組織與人員管理」", () => {
-  has(app, '{ section: "組織與人員管理" }', "段落標題應為「組織與人員管理」");
+/* ---------- 1. 單一入口＋頁內五頁籤（v1.89.49 合併；順序品管組、單位、人員、角色、職稱） ---------- */
+check("1. 側邊欄單一入口「組織與人員管理」，頁內五頁籤順序品管組、單位、人員、角色、職稱", () => {
+  has(app, '{ id: "groups", label: "組織與人員管理"', "側邊欄應為單一入口「組織與人員管理」");
+  lacks(app, '{ section: "組織與人員管理" }', "「組織與人員管理」不應再是段落標題");
   const order = ["groups", "units", "people", "roles", "titles"].map((id) =>
-    app.indexOf(`{ id: "${id}", label:`),
+    groupsPage.indexOf(`["${id}",`),
   );
   for (let i = 1; i < order.length; i++) {
-    assert(order[i] > order[i - 1], "五頁順序應為品管組、單位、人員、角色、職稱");
+    assert(order[i] > order[i - 1], "頁籤順序應為品管組、單位、人員、角色、職稱");
   }
   lacks(app, '{ section: "品管組與人員" }', "舊段落標題「品管組與人員」不應再出現");
-  has(ui, 'groups: {\n      title: "品管組設定"', "品管組頁首改為「品管組設定」（v1.89.44 13 B，推翻 Q2 A 頁首部分）");
+  has(ui, 'groups: {\n      title: "品管組設定"', "品管組頁首維持「品管組設定」（PAGE_COPY groups）");
 });
 
 /* ---------- 2. 單位護理長推導（Q3 A：多位／零位／職稱覆核） ---------- */
@@ -162,7 +163,7 @@ check("5b. loader 三路分流：單位小組（unitCode）與品管組小組互
 });
 
 /* ---------- 6. 單位編輯獨立頁（另一個頁面，非彈窗；三方塊直向排列） ---------- */
-check("6a. 單位編輯為獨立頁（PageId／權限／頁首／App 導覽／回單位頁）", () => {
+check("6a. 單位編輯為獨立頁（PageId／權限／頁首／App 導覽／回單位頁籤）", () => {
   has(pageIds, '"unit-edit"', "PageId 應有 unit-edit");
   has(perms, '"unit-edit": "page.groups"', "unit-edit 應共用 page.groups 權限，不新增權限鍵");
   has(ui, '"unit-edit": {\n      title: "編輯單位"', "PAGE_COPY 應有 unit-edit 頁首");
@@ -170,14 +171,15 @@ check("6a. 單位編輯為獨立頁（PageId／權限／頁首／App 導覽／�
   has(app, "openUnitEditPage", "App 應有 openUnitEditPage");
   has(app, "closeUnitEditPage", "App 應有 closeUnitEditPage");
   has(app, 'page === "unit-edit"', "App 應渲染 unit-edit 分支");
-  has(app, "onOpenUnitEditPage", "App 應把 onOpenUnitEditPage 傳進各頁殼");
+  has(app, "onOpenUnitEditPage", "App 應把 onOpenUnitEditPage 傳進組織殼");
   has(groupsPage, "UnitEditPage", "GroupsPage 應在 unitEditCode 時渲染 UnitEditPage");
 });
-check("6b. 單位編輯頁返回按 2026-12-07 返回規則回單位頁（navPage 與 closeUnitEditPage 一致）", () => {
+check("6b. 單位編輯頁返回按 2026-12-07 返回規則回單位頁籤（navPage 與 closeUnitEditPage 一致）", () => {
   const closeBlock = app.slice(app.indexOf("const closeUnitEditPage"));
-  has(closeBlock, 'setPage("units")', "closeUnitEditPage 應回單位頁");
+  has(closeBlock, 'setPage("groups")', "closeUnitEditPage 應回殼 groups");
+  has(closeBlock, 'setOrgTab({ tab: "units", nonce: 0 })', "closeUnitEditPage 應回單位頁籤");
   has(unitEditPage, "返回單位管理", "單位編輯頁返回鈕文字應為「返回單位管理」");
-  has(app, 'page === "unit-edit"', "navPage 應把 unit-edit 標示為單位（側邊欄使用中）");
+  has(app, 'page === "unit-edit"', "navPage 應把 unit-edit 標示為組織殼（側邊欄使用中）");
 });
 check("6c. 單位編輯頁含基本資料＋幹部／工作小組／人員三方塊直向排列", () => {
   has(unitEditPage, "基本資料", "單位編輯頁應有基本資料區塊");

@@ -1,11 +1,16 @@
+import { useState } from "react";
 import { ChevronLeft, RefreshCw } from "lucide-react";
 import { EmptyState, PageHeading } from "../components/ui";
 import type { PageId } from "../types";
 import { displayRoleName } from "../lib/orgLevels";
-import type { GroupsPageProps } from "./groups/model/pageProps";
+import type { GroupsPageProps, OrgTab } from "./groups/model/pageProps";
 import { useGroupsCtx } from "./groups/hooks/useGroupsCtx";
 import type { GroupsCtx } from "./groups/hooks/useGroupsCtx";
 import { OrgStructureTab } from "./groups/tabs/OrgStructureTab";
+import { UnitsTab } from "./groups/tabs/UnitsTab";
+import { PeopleTab } from "./groups/tabs/PeopleTab";
+import { RolesTab } from "./groups/tabs/RolesTab";
+import { TitlesTab } from "./groups/tabs/TitlesTab";
 import { UnitEditPage } from "./groups/tabs/units/UnitEditPage";
 import { GroupFormTab } from "./groups/tabs/groups/GroupFormTab";
 import { UnitFormTab } from "./groups/tabs/units/UnitFormTab";
@@ -13,6 +18,7 @@ import { TitleFormTab } from "./groups/tabs/titles/TitleFormTab";
 import { UserFormTab } from "./groups/tabs/users/UserFormTab";
 import { RoleEditDialog } from "./groups/tabs/roles/RoleEditDialog";
 export { type OrgMemberTarget } from "./groups/model/types";
+export type { OrgTab } from "./groups/model/pageProps";
 
 // ================= 主頁 =================
 
@@ -30,6 +36,21 @@ export { type OrgMemberTarget } from "./groups/model/types";
  * model/pageUiState（Q5 A）。成員子頁（role-members 等）返回一律回上一層
  * （2026-12-07 返回規則，取代 Q4 B）：角色成員←角色頁、職稱成員←職稱頁、
  * 單位成員←單位頁、督導負責單位←職稱成員頁（parent 鏈）。
+ *
+ * v1.89.49（2026-12-08）：五個獨立頁合併回單一入口（PageId groups），頁內
+ * 五個頁籤（比照結果分析頁內頁籤制：單一入口、頁內原生 <button> 頁籤、
+ * .results-tabs 膠囊樣式、頂層 section state 存在父層 useState、子元件常駐
+ * JSX 以條件渲染、無路由、無 URL 變化、單一 PageHeading）。側邊欄單一入口
+ * 「組織與人員管理」（PageId groups）。PeoplePage／UnitsPage／RolesPage／
+ * TitlesPage 四檔刪除（內容只剩 PageHeading＋XxxTab＋GroupsFormOverlays，
+ * 功能全數移入本殼）。切頁籤保留狀態：瀏覽狀態靠 model/pageUiState 模組級
+ * 快取（進出成員子頁／單位編輯頁仍會卸載整個殼，責任改為「進出子頁保留」），
+ * 表單草稿／勾選等操作中狀態切頁籤後保留（現行切頁即丟棄，合併後變成切頁籤
+ * 仍保留，與結果分析一致）。兩層導覽並存不合併：頂部頁籤切主頁，左側導覽
+ * （品管組左組清單、角色／職稱層級導覽卡）維持切組／層級，實作與版式不動。
+ * 五個頁籤全部顯示，不做權限條件渲染；寫入 gate 仍留在各 Tab 內部既有的
+ * isAdmin 判斷。資料載入：殼掛載時一次載入全量主檔（管理員預載人員清單，
+ * 非管理員維持各 Tab 內補載），不再按頁籤分段載入。
  */
 
 /** 各頁共用的表單／對話框覆蓋層：依 ctx 內的 view 狀態顯示，平时不渲染內容。 */
@@ -45,8 +66,35 @@ export function GroupsFormOverlays({ ctx }: { ctx: GroupsCtx }) {
   );
 }
 
+/** 頁籤順序：品管組、單位、人員、角色、職稱（沿用 v1.89.43 五頁順序）。 */
+const ORG_TABS: [OrgTab, string][] = [
+  ["groups", "品管組"],
+  ["units", "單位"],
+  ["people", "人員"],
+  ["roles", "角色"],
+  ["titles", "職稱"],
+];
+
+/** 各頁籤的麵包屑第三段與說明文字（沿用 v1.89.43 五頁的 PAGE_COPY 描述）。 */
+const ORG_TAB_COPY: Record<OrgTab, { leaf: string; description: string }> = {
+  groups: { leaf: "品管組", description: "維護品管組幹部、工作小組與所屬單位" },
+  units: { leaf: "單位", description: "管理單位主檔，編輯單位幹部、工作小組及所屬人員" },
+  people: { leaf: "人員", description: "維護人員主檔與在職狀態，資料與組織架構連動" },
+  roles: { leaf: "角色", description: "依層級維護角色清單與成員" },
+  titles: { leaf: "職稱", description: "依層級維護職稱、成員及其負責管理的下層單位" },
+};
+
 export function GroupsPage(props: GroupsPageProps) {
-  const ctx = useGroupsCtx(props);
+  // v1.89.49：頁內頁籤 state（比照 MyReviewPage 的 initialTab／onTabChange
+  // 模式：initialTab 只在掛載時生效；頁內切換只改 tab、不換 key、不重掛，
+  // 經 onTabChange 回寫 App；由成員子頁／單位編輯頁返回時 App 以 initialTab
+  // 指定回到哪個頁籤，殼因 key 變化重新掛載而套用）。
+  const [orgTab, setOrgTabState] = useState<OrgTab>(props.initialTab ?? "groups");
+  const setOrgTab = (tab: OrgTab) => {
+    setOrgTabState(tab);
+    props.onTabChange?.(tab);
+  };
+  const ctx = useGroupsCtx({ ...props, orgTab });
   const { memberPage, managingRole, managingTitle, units, titles, titleUnitSupervisor, onOpenMemberPage, onBackToGroups, isAdmin, renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, loadMaster, loadUsers, roleLevels, titleLevels } = ctx;
 
   // v1.89.43：單位編輯獨立頁（基本資料＋幹部／工作小組／人員三方塊直向排列，
@@ -156,6 +204,9 @@ export function GroupsPage(props: GroupsPageProps) {
     <>
       <PageHeading
         page="groups"
+        titleOverride="組織與人員設定"
+        descriptionOverride={ORG_TAB_COPY[orgTab].description}
+        breadcrumbLeaf={ORG_TAB_COPY[orgTab].leaf}
         action={
           <button
             type="button"
@@ -171,7 +222,26 @@ export function GroupsPage(props: GroupsPageProps) {
         }
       />
 
-      <OrgStructureTab ctx={ctx} />
+      <div className="results-tabs" role="tablist" aria-label="組織與人員管理">
+        {ORG_TABS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={orgTab === id}
+            className={orgTab === id ? "active" : ""}
+            onClick={() => setOrgTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {orgTab === "groups" && <OrgStructureTab ctx={ctx} />}
+      {orgTab === "units" && <UnitsTab ctx={ctx} />}
+      {orgTab === "people" && <PeopleTab ctx={ctx} />}
+      {orgTab === "roles" && <RolesTab ctx={ctx} />}
+      {orgTab === "titles" && <TitlesTab ctx={ctx} />}
 
       <GroupsFormOverlays ctx={ctx} />
     </>

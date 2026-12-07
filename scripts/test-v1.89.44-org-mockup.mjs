@@ -32,6 +32,7 @@ const has = (text, sub, msg) => assert(text.includes(sub), msg ?? `缺少：${su
 const lacks = (text, sub, msg) => assert(!text.includes(sub), msg ?? `不應出現：${sub}`);
 
 const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
+const groupsPage = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
 const orgTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/OrgStructureTab.tsx"), "utf8");
 const unitsTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/UnitsTab.tsx"), "utf8");
 const peopleTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/PeopleTab.tsx"), "utf8");
@@ -63,17 +64,15 @@ check("1 B. 呈報鏈 UI 已自品管組頁移除（資料層保留）", () => {
   has(orgLib, "DEFAULT_REPORT_CHAIN", "orgStructure 應保留 DEFAULT_REPORT_CHAIN");
 });
 
-/* ---------- 13 B：頁首「ＸＸ設定」＋麵包屑 ---------- */
-check("13 B. 五頁頁首改為「ＸＸ設定」＋麵包屑（管理設定／組織與人員設定／當前頁）", () => {
-  for (const [id, title] of [
-    ["groups", "品管組設定"],
-    ["units", "單位設定"],
-    ["people", "人員設定"],
-    ["roles", "角色設定"],
-    ["titles", "職稱設定"],
-  ]) {
-    has(ui, `${id}: {\n      title: "${title}"`, `PAGE_COPY ${id} 頁首應為「${title}」`);
+/* ---------- 13 B：頁首「ＸＸ設定」＋麵包屑（v1.89.49：五頁合併為單一入口頁內五頁籤） ---------- */
+check("13 B. 組織殼頁首固定「組織與人員設定」＋麵包屑（管理設定／組織與人員設定／當前頁籤）", () => {
+  has(ui, 'groups: {\n      title: "品管組設定"', "PAGE_COPY groups 頁首應為「品管組設定」");
+  for (const id of ["units", "people", "roles", "titles"]) {
+    lacks(ui, `${id}: {`, `PAGE_COPY 不應再列獨立頁 ${id}（已合併為頁籤）`);
   }
+  has(groupsPage, 'titleOverride="組織與人員設定"', "殼標題應固定「組織與人員設定」");
+  has(groupsPage, "breadcrumbLeaf={ORG_TAB_COPY[orgTab].leaf}", "麵包屑第三段應隨頁籤變動（breadcrumbLeaf）");
+  has(ui, "breadcrumbLeaf?: string", "PageHeading 應支援 breadcrumbLeaf prop");
   has(ui, 'className="breadcrumb"', "PageHeading 應渲染麵包屑");
   has(ui, '"管理設定"', "麵包屑第一層應為「管理設定」");
   has(ui, '"組織與人員設定"', "麵包屑第二層應為「組織與人員設定」");
@@ -189,11 +188,11 @@ check("15 A／9 A 守衛：人員篩選維持草稿＋按「搜尋」才套用�
   has(peopleTab, "輸入「刪除」二字確認", "人員刪除應維持輸入「刪除」確認");
 });
 
-/* ---------- 版號 v1.89.48 ---------- */
-check("版號升至 v1.89.48 且兩處同步", () => {
-  has(versionTs, 'export const VERSION = "1.89.48"', "src/version.ts 應為 1.89.48");
-  assert(pkg.version === "1.89.48", "package.json 應為 1.89.48");
-  has(versionTs, 'export const BUILD_DATE = "2026-12-07"', "BUILD_DATE 應為當日 2026-12-07");
+/* ---------- 版號 v1.89.49 ---------- */
+check("版號升至 v1.89.49 且兩處同步", () => {
+  has(versionTs, 'export const VERSION = "1.89.49"', "src/version.ts 應為 1.89.49");
+  assert(pkg.version === "1.89.49", "package.json 應為 1.89.49");
+  has(versionTs, 'export const BUILD_DATE = "2026-12-08"', "BUILD_DATE 應為當日 2026-12-08");
 });
 
 console.log(`\nPASS ${pass} checks`);

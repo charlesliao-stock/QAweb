@@ -393,10 +393,6 @@
       "suite": "bundle",
       "expect": "pass"
     },
-    "scripts/test-v1.89.43-groups-split-pages.mjs": {
-      "suite": "static",
-      "expect": "pass"
-    },
     "scripts/test-v1.89.43-org-personnel.mjs": {
       "suite": "bundle",
       "expect": "pass"
@@ -422,6 +418,10 @@
       "expect": "pass"
     },
     "scripts/test-v1.89.47-review-flow-v3-feedback.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.49-org-tabs.mjs": {
       "suite": "static",
       "expect": "pass"
     }

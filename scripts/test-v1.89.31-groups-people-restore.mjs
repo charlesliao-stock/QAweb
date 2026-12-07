@@ -11,7 +11,8 @@
  *    指定角色與職稱（UserFormTab 既有，不重寫）。
  * 4. v1.89.43：三頁籤制拆除，「職稱・角色・單位」頁籤改為三個獨立頁
  *    （TitlesPage／RolesPage／UnitsPage，各掛 TitlesTab／RolesTab／UnitsTab）；
- *    職稱、角色、單位三份基礎清單連同各自人數一併保留維護。
+ *    v1.89.49：三獨立頁合併回殼內三頁籤；職稱、角色、單位三份基礎清單
+ *    連同各自人數一併保留維護。
  * 5. 呈報鏈設定入口 v1.89.31 找回，v1.89.44 1 B 再拿掉：組織架構頁不再有
  *    「四、呈報鏈」區塊與各工作小組方塊內的編輯器；reportChain 資料欄位與
  *    審查流程讀取保留，rules 仍放行（不需改 rules）。
@@ -173,27 +174,35 @@ check("3b. 新增／編輯人員視窗可同時指定角色與職稱", () => {
   assert(userForm.includes("userForm.titleId"), "人員視窗應以職稱主檔 titles 選職稱");
 });
 
-/* ---------- 4. 職稱／角色／單位三個獨立頁（v1.89.43，拆自 BasicsTab） ---------- */
-check("4. 職稱／角色／單位三個獨立頁存在且各掛對應清單", () => {
+/* ---------- 4. 職稱／角色／單位三個頁籤（v1.89.49，合併回殼，拆自 BasicsTab） ---------- */
+check("4. 職稱／角色／單位三個頁籤存在於殼內且各掛對應清單", () => {
   assert(
-    !page.includes('tab === "basics"'),
-    "GroupsPage 不應再有 basics 頁籤",
+    page.includes('orgTab === "titles"'),
+    "GroupsPage 應有職稱頁籤分支",
+  );
+  assert(
+    page.includes('orgTab === "roles"'),
+    "GroupsPage 應有角色頁籤分支",
+  );
+  assert(
+    page.includes('orgTab === "units"'),
+    "GroupsPage 應有單位頁籤分支",
   );
   assert(
     !existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
-    "BasicsTab.tsx 應已刪除（拆為三頁）",
+    "BasicsTab.tsx 應已刪除（拆為三頁籤）",
   );
   assert(
-    existsSync(resolve(ROOT, "src/features/TitlesPage.tsx")),
-    "TitlesPage.tsx 應存在",
+    !existsSync(resolve(ROOT, "src/features/TitlesPage.tsx")),
+    "TitlesPage.tsx 應已刪除（合併為殼內頁籤）",
   );
   assert(
-    existsSync(resolve(ROOT, "src/features/RolesPage.tsx")),
-    "RolesPage.tsx 應存在",
+    !existsSync(resolve(ROOT, "src/features/RolesPage.tsx")),
+    "RolesPage.tsx 應已刪除（合併為殼內頁籤）",
   );
   assert(
-    existsSync(resolve(ROOT, "src/features/UnitsPage.tsx")),
-    "UnitsPage.tsx 應存在",
+    !existsSync(resolve(ROOT, "src/features/UnitsPage.tsx")),
+    "UnitsPage.tsx 應已刪除（合併為殼內頁籤）",
   );
   assert(
     existsSync(resolve(ROOT, "src/features/groups/tabs/TitlesTab.tsx")),

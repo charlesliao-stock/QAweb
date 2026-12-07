@@ -66,25 +66,12 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "維護品管組幹部、工作小組與所屬單位",
     },
     // v1.89.43：品管組與人員拆為五個獨立頁（Q1–Q8，2026-12-07）；
-    // 品管組沿用 groups，其餘四頁為新 PageId，共用 page.groups 權限。
+    // v1.89.49（2026-12-08）：五頁合併回單一入口 groups，頁內五頁籤
+    // （品管組／單位／人員／角色／職稱）；各頁籤標題與說明改由殼
+    // GroupsPage 的 ORG_TAB_COPY 帶入 PageHeading（titleOverride／
+    // descriptionOverride／breadcrumbLeaf），PAGE_COPY 不再列四頁。
     // v1.89.44（13 B，示意圖定案）：頁首改為「ＸＸ設定」，並加麵包屑
     // （管理設定／組織與人員設定／當前頁，見 PageHeading）。
-    people: {
-      title: "人員設定",
-      description: "維護人員主檔與在職狀態，資料與組織架構連動",
-    },
-    units: {
-      title: "單位設定",
-      description: "管理單位主檔，編輯單位幹部、工作小組及所屬人員",
-    },
-    roles: {
-      title: "角色設定",
-      description: "依層級維護角色清單與成員",
-    },
-    titles: {
-      title: "職稱設定",
-      description: "依層級維護職稱、成員及其負責管理的下層單位",
-    },
     // v1.86.0：成員／單位管理獨立頁（由角色頁／職稱頁／單位頁的成員管理按鈕跳轉進入；返回回上一層）
     "role-members": {
       title: "角色成員管理",
@@ -321,6 +308,9 @@ export function PageHeading({
   /** v1.89.43：成員子頁標題覆寫（「層級」-「角色／職稱」-成員管理，動態帶入層級與名稱）。 */
   titleOverride,
   descriptionOverride,
+  /** v1.89.49：麵包屑第三段覆寫（組織殼標題固定「組織與人員設定」時，
+   * 第三段須隨頁籤變動：品管組／單位／人員／角色／職稱）。 */
+  breadcrumbLeaf,
 }: {
   page: PageId;
   action?: ReactNode;
@@ -328,18 +318,17 @@ export function PageHeading({
   hideDescription?: boolean;
   titleOverride?: string;
   descriptionOverride?: string;
+  breadcrumbLeaf?: string;
 }) {
   const copy = PAGE_COPY[page];
   // v1.89.44（13 B，示意圖定案）：組織與人員管理五頁加麵包屑
   // 「管理設定／組織與人員設定／當前頁」（當前頁為頁首去「設定」，如品管組）；
   // 其餘頁（成員子頁、單位編輯頁等）不加。側邊欄段落標題仍為「組織與人員管理」不動。
+  // v1.89.49：五頁合併為單一入口 groups 頁內五頁籤，麵包屑第三段改由
+  // breadcrumbLeaf prop 傳入（標題已固定為「組織與人員設定」，不再取 copy.title）。
   const breadcrumb =
-    page === "groups" ||
-    page === "units" ||
-    page === "people" ||
-    page === "roles" ||
-    page === "titles"
-      ? ["管理設定", "組織與人員設定", (titleOverride ?? copy.title).replace(/設定$/, "")]
+    page === "groups"
+      ? ["管理設定", "組織與人員設定", breadcrumbLeaf ?? (titleOverride ?? copy.title).replace(/設定$/, "")]
       : null;
   return (
     <div className="page-heading">

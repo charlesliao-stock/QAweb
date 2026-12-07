@@ -34,11 +34,13 @@ function assert(cond, msg) {
 
 check("側邊欄：審核作業獨立成區，五子項依序列出", () => {
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
-  const orgIdx = app.indexOf('{ section: "組織與人員管理" }');
+  // v1.89.49：組織與人員管理合併為單一入口（不再是段落標題＋五子項），
+  // 仍在「審核作業」區之前。
+  const orgIdx = app.indexOf('{ id: "groups", label: "組織與人員管理"');
   const auditIdx = app.indexOf('{ section: "審核作業" }');
-  assert(orgIdx !== -1, "側邊欄應有「組織與人員管理」段落");
+  assert(orgIdx !== -1, "側邊欄應有單一入口「組織與人員管理」");
   assert(auditIdx !== -1, "側邊欄應有獨立「審核作業」段落");
-  assert(auditIdx > orgIdx, "「審核作業」區應在「組織與人員管理」段落之後");
+  assert(auditIdx > orgIdx, "「審核作業」區應在「組織與人員管理」入口之後");
   const subItems = [
     '{ id: "my-review", reviewTab: "assign", label: "待派工"',
     '{ id: "my-review", reviewTab: "review", label: "待審核"',
@@ -105,11 +107,11 @@ check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
   assert(!flow.includes("hideSubmissionTargets"), "設定器不應再支援隱藏六類方塊（v1.89.47 Q4 B：指標區已移除）");
 });
 
-check("版號：src/version.ts 與 package.json 同為 1.89.48", () => {
+check("版號：src/version.ts 與 package.json 同為 1.89.49", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.48"'), "src/version.ts 應為 1.89.48");
+  assert(version.includes('VERSION = "1.89.49"'), "src/version.ts 應為 1.89.49");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.48", "package.json 應為 1.89.48");
+  assert(pkg.version === "1.89.49", "package.json 應為 1.89.49");
 });
 
 console.log(`\n${pass} checks passed`);

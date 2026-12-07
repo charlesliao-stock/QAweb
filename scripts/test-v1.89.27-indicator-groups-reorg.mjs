@@ -23,7 +23,7 @@
  *    呈報鏈設定區塊亦於 v1.89.31 找回（四、呈報鏈）。
  */
 import { createRequire } from "node:module";
-import { writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -538,20 +538,22 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   assert(people.includes("openUserEdit"), "人員頁點人應可編輯該人");
 });
 
-check("五個獨立頁：品管組／人員／職稱／角色／單位（v1.89.43，三頁籤制拆除）", () => {
+check("五個頁籤：品管組／單位／人員／角色／職稱（v1.89.49，合併回單一入口頁內五頁籤）", () => {
   const page = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
-  assert(!page.includes('tab === "groups"'), "不應再有「品管組」頁籤分支");
-  assert(!page.includes('tab === "users"'), "不應再有「人員」頁籤分支");
-  assert(!page.includes('tab === "basics"'), "不應再有「職稱・角色・單位」頁籤分支");
-  assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁應掛組織架構");
-  const peoplePage = readFileSync(resolve(ROOT, "src/features/PeoplePage.tsx"), "utf8");
-  assert(peoplePage.includes("<PeopleTab ctx={ctx} />"), "人員頁應掛全員清單與角色總覽");
-  const titlesPage = readFileSync(resolve(ROOT, "src/features/TitlesPage.tsx"), "utf8");
-  assert(titlesPage.includes("<TitlesTab ctx={ctx} />"), "職稱頁應掛職稱主檔清單");
-  const rolesPage = readFileSync(resolve(ROOT, "src/features/RolesPage.tsx"), "utf8");
-  assert(rolesPage.includes("<RolesTab ctx={ctx} />"), "角色頁應掛角色主檔清單");
-  const unitsPage = readFileSync(resolve(ROOT, "src/features/UnitsPage.tsx"), "utf8");
-  assert(unitsPage.includes("<UnitsTab ctx={ctx} />"), "單位頁應掛單位主檔清單");
+  assert(page.includes('role="tablist"'), "殼應有頁籤列");
+  assert(page.includes('orgTab === "groups"'), "應有「品管組」頁籤分支");
+  assert(page.includes('orgTab === "people"'), "應有「人員」頁籤分支");
+  assert(page.includes('orgTab === "units"'), "應有「單位」頁籤分支");
+  assert(page.includes('orgTab === "roles"'), "應有「角色」頁籤分支");
+  assert(page.includes('orgTab === "titles"'), "應有「職稱」頁籤分支");
+  assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁籤應掛組織架構");
+  assert(page.includes("<PeopleTab ctx={ctx} />"), "人員頁籤應掛全員清單與角色總覽");
+  assert(page.includes("<TitlesTab ctx={ctx} />"), "職稱頁籤應掛職稱主檔清單");
+  assert(page.includes("<RolesTab ctx={ctx} />"), "角色頁籤應掛角色主檔清單");
+  assert(page.includes("<UnitsTab ctx={ctx} />"), "單位頁籤應掛單位主檔清單");
+  for (const f of ["PeoplePage.tsx", "TitlesPage.tsx", "RolesPage.tsx", "UnitsPage.tsx"]) {
+    assert(!existsSync(resolve(ROOT, `src/features/${f}`)), `五獨立頁已合併，${f} 應已刪除`);
+  }
 });
 
 /* ---------------- 13. 規則層與雙寫層 ---------------- */

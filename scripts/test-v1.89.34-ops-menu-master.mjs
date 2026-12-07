@@ -5,7 +5,8 @@
  *    「請先到「審核作業」追蹤」；編輯基本資料不經守衛、直接改。
  * 3. 操作選單不透明：純白底＋深陰影（示意圖 #actionMenu）；文件清單面板右緣內收 34px，≤760px 歸 0。
  * 4. v1.89.43：職稱・角色・單位左右版拆除，改為三個獨立頁
- *    （TitlesTab／RolesTab／UnitsTab，各掛於 TitlesPage／RolesPage／UnitsPage）：
+ *    （TitlesTab／RolesTab／UnitsTab，各掛於 TitlesPage／RolesPage／UnitsPage）；
+ *    v1.89.49：三獨立頁合併回殼內三頁籤；
  *    左邊三方塊切換（masterCat）移除，各頁直接顯示對應清單（重用現行渲染／表單）。
  * 5. 刪除：職稱／角色刪除有成員擋下（R4 A）；單位刪除 v1.89.44 起有人時擋下
  *    （10 B，推翻舊「不擋刪＋刪後人員單位變空白」）；合併歷史來源防呆保留。
@@ -97,19 +98,23 @@ check("3. ListPanel 接受 className（共用元件最小擴充）", () => {
   has(ui, "className?: string;", "ListPanel 缺少 className 參數");
 });
 
-/* ---------- 4. 三個獨立頁（v1.89.43，左右版拆除） ---------- */
-check("4. 三獨立頁：各直接顯示對應清單，不再有左邊三方塊切換", () => {
+/* ---------- 4. 三個頁籤（v1.89.49，合併回殼；左右版拆除） ---------- */
+check("4. 三頁籤：各直接顯示對應清單，不再有左邊三方塊切換", () => {
   assert(
     !existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
     "BasicsTab.tsx 應已刪除",
   );
+  const groupsPage = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
   for (const [file, tab] of [
     ["TitlesPage.tsx", "TitlesTab"],
     ["RolesPage.tsx", "RolesTab"],
     ["UnitsPage.tsx", "UnitsTab"],
   ]) {
-    const pageSrc = readFileSync(resolve(ROOT, `src/features/${file}`), "utf8");
-    has(pageSrc, `<${tab} ctx={ctx} />`, `${file} 應掛 ${tab}`);
+    assert(
+      !existsSync(resolve(ROOT, `src/features/${file}`)),
+      `${file} 應已刪除（合併為殼內頁籤）`,
+    );
+    has(groupsPage, `<${tab} ctx={ctx} />`, `殼應掛 ${tab}`);
   }
   lacks(titlesTab, "masterCat", "職稱頁不應再有三方塊切換狀態");
   lacks(rolesTab, "masterCat", "角色頁不應再有三方塊切換狀態");

@@ -92,18 +92,22 @@ check("R1/R2/R3. 層級純函式：排序／分組／下一個／刪除擋下／
   assert(lib.canDeleteLevel(items, "tl-missing") === true, "R3 A：空層級可以刪");
 });
 
-/* ---------- 返回規則 ---------- */
-check("返回規則. App：成員子頁與單位編輯回上一層，側邊欄標示上一層", () => {
+/* ---------- 返回規則（v1.89.49：上一層改為殼內頁籤） ---------- */
+check("返回規則. App：成員子頁與單位編輯回上一層頁籤，側邊欄標示組織殼", () => {
   has(app, "memberOwnerPage", "App 應有 memberOwnerPage 對映");
-  has(app, 'kind === "role" ? "roles"', "角色成員上一層為角色頁");
-  has(app, 'kind === "title" ? "titles"', "職稱成員上一層為職稱頁");
-  has(app, 'kind === "unit" ? "units"', "單位成員上一層為單位頁");
+  has(app, 'kind === "role" ? "roles"', "角色成員上一層頁籤為 roles");
+  has(app, 'kind === "title" ? "titles"', "職稱成員上一層頁籤為 titles");
+  has(app, 'kind === "unit" ? "units"', "單位成員上一層頁籤為 units");
   const closeMember = app.slice(app.indexOf("const closeMemberPage"));
-  has(closeMember, "memberOwnerPage(memberTarget.kind)", "closeMemberPage 應回上一層");
+  has(closeMember, "memberOwnerPage(memberTarget.kind)", "closeMemberPage 應回上一層頁籤");
+  has(closeMember, 'setPage("groups")', "closeMemberPage 應回殼 groups");
   const closeUnit = app.slice(app.indexOf("const closeUnitEditPage"));
-  has(closeUnit, 'setPage("units")', "closeUnitEditPage 應回單位頁");
-  has(app, "memberOwnerPage(memberTarget!.kind)", "navPage 成員子頁應標示上一層為使用中");
-  has(app, '? "units"', "navPage 單位編輯應標示單位為使用中");
+  has(closeUnit, 'setPage("groups")', "closeUnitEditPage 應回殼 groups");
+  has(closeUnit, 'setOrgTab({ tab: "units", nonce: 0 })', "closeUnitEditPage 應回單位頁籤");
+  const navBlock = app.slice(app.indexOf("const navPage"), app.indexOf("const navPage") + 300);
+  has(navBlock, '"groups"', "navPage 成員子頁／單位編輯應標示組織殼為使用中");
+  lacks(navBlock, "memberOwnerPage", "navPage 不應再以 memberOwnerPage 對映");
+  lacks(app, 'setPage("units")', "App 不應再切到 units 頁");
   lacks(groupsPage, "返回人員管理", "GroupsPage 成員子頁不應再有「返回人員管理」");
   lacks(panels, "返回人員管理", "成員面板不應再有「返回人員管理」");
   lacks(unitEditPage, "返回人員管理", "單位編輯頁不應再有「返回人員管理」");

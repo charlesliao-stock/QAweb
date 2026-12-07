@@ -10,16 +10,18 @@ import { deriveRoleScope } from "../../../lib/roleDerivation";
 import type { GroupsPageProps } from "../model/pageProps";
 
 export function useGroupsState(props: GroupsPageProps) {
-  const { page, memberPage } = props;
+  const { orgTab, initialTab, memberPage } = props;
 
   const { user } = useAuth();
   // v1.56.0：組織與設定整區塊只限系統管理員（原管理員或品管執行幹事可維護已收掉）。
   const isAdmin = (user?.roles ?? []).includes("系統管理員");
 
-  // v1.89.43：三頁籤制拆除，tab 改由獨立頁衍生（僅供內部判斷用，不再是可切換狀態）：
-  // 品管組頁＝groups、人員頁＝users、職稱／角色／單位頁＝basics。
-  // 人員頁掛載時載入人員清單（見 useGroupsLoaders）即靠此值。
-  const tab = page === "people" ? "users" : page === "units" || page === "roles" || page === "titles" ? "basics" : "groups";
+  // v1.89.49：五頁合併回單一入口 groups 頁內五頁籤，tab 改由殼的當前頁籤
+  // 衍生（僅供內部判斷用，決定 import bar／form tab 是否顯示與人員清單
+  // 補載）：品管組頁籤＝groups、人員頁籤＝users、職稱／角色／單位頁籤＝basics。
+  // 人員頁籤掛載／切入時載入人員清單（見 useGroupsLoaders）即靠此值。
+  const currentTab = orgTab ?? initialTab ?? "groups";
+  const tab = currentTab === "people" ? "users" : currentTab === "units" || currentTab === "roles" || currentTab === "titles" ? "basics" : "groups";
   const { sortKey: listSortKey, sortDir: listSortDir, toggleSort, tableSort } = useSortState<string>("");
   const [userUnitFilter, setUserUnitFilter] = useState("");
   const [userSearch, setUserSearch] = useState("");

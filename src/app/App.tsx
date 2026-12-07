@@ -57,19 +57,6 @@ const DocumentsPage = lazy(() =>
 const GroupsPage = lazy(() =>
   import("../features/GroupsPage").then((m) => ({ default: m.GroupsPage })),
 );
-// v1.89.43：品管組與人員拆為五個獨立頁（Q1–Q8）；品管組沿用 groups，
-const PeoplePage = lazy(() =>
-  import("../features/PeoplePage").then((m) => ({ default: m.PeoplePage })),
-);
-const TitlesPage = lazy(() =>
-  import("../features/TitlesPage").then((m) => ({ default: m.TitlesPage })),
-);
-const RolesPage = lazy(() =>
-  import("../features/RolesPage").then((m) => ({ default: m.RolesPage })),
-);
-const UnitsPage = lazy(() =>
-  import("../features/UnitsPage").then((m) => ({ default: m.UnitsPage })),
-);
 const PermissionManagementPage = lazy(() =>
   import("../features/PermissionManagementPage").then((m) => ({
     default: m.PermissionManagementPage,
@@ -113,7 +100,7 @@ const SchedulePage = lazy(() =>
 import type { PageId } from "../types";
 import type { ReviewWorkbenchTab } from "../lib/reviewWorkbench";
 import type { OverviewAction, OverviewRow } from "../lib/indicatorOverview";
-import type { OrgMemberTarget } from "../features/GroupsPage";
+import type { OrgMemberTarget, OrgTab } from "../features/GroupsPage";
 import { toErrorMessage } from "../lib/errors";
 
 type CapaLaunchContext = {
@@ -145,17 +132,11 @@ const NAV_GROUPS = [
       // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
       { id: "overview", label: "指標管理", kind: "overview" as BottomNavIconKind },
-      // v1.89.43：品管組與人員拆為五個獨立頁（2026-12-07 Q1 A／Q2 A）：
-      // 總入口「組織與人員管理」留作段落標題（非頁面），其下為五頁入口
-      // （順序：品管組、單位、人員、角色、職稱；品管組沿用 groups，其餘新 id；
-      // 五頁共用 page.groups 權限，見 permissions.ts）。
+      // v1.89.49（2026-12-08）：五個獨立頁合併回單一入口（比照結果分析
+      // 頁內頁籤制）：側邊欄只留單一入口「組織與人員管理」（PageId groups），
+      // 進入頁面後以頁內五個頁籤切換品管組／單位／人員／角色／職稱。
       // 示意圖導覽順序：總覽／文件管理／指標管理／組織與人員管理／審核作業。
-      { section: "組織與人員管理" },
-      { id: "groups", label: "品管組", kind: "groups" as BottomNavIconKind },
-      { id: "units", label: "單位", kind: "groups" as BottomNavIconKind },
-      { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
-      { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
-      { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
+      { id: "groups", label: "組織與人員管理", kind: "groups" as BottomNavIconKind },
       // v1.89.46：審核作業獨立成區（與「組織與人員管理」段落同層級）：
       // 原單一入口改為五子項直達——待派工／待審核／待回覆／進度查詢
       // （同一頁 my-review 的四子頁，Sidebar 以 reviewTab 直達；角標與計數
@@ -773,8 +754,9 @@ function Shell() {
   // 督導負責單位←職稱成員頁（經 parent 鏈，見 handleMemberBack）、
   // 單位編輯←單位頁。
   const [memberTarget, setMemberTarget] = useState<OrgMemberTarget | null>(null);
-  /** 成員子頁的上一層頁（title-units 另由 parent 鏈回職稱成員頁）。 */
-  const memberOwnerPage = (kind: OrgMemberTarget["kind"]): PageId =>
+  /** 成員子頁的上一層頁籤（title-units 另由 parent 鏈回職稱成員頁）。
+   * v1.89.49：五頁合併回單一入口，上一層改為殼內頁籤（OrgTab）而非 PageId。 */
+  const memberOwnerPage = (kind: OrgMemberTarget["kind"]): OrgTab =>
     kind === "role" ? "roles" : kind === "title" ? "titles" : kind === "unit" ? "units" : "titles";
   const memberPageId: PageId | null = memberTarget
     ? memberTarget.kind === "role"
@@ -797,9 +779,19 @@ function Shell() {
             : "unit-members",
     );
   }, []);
+  // v1.89.49：組織殼當前頁籤（比照 MyReviewPage 的 reviewTab 模式：
+  // 頁內切換只改 tab、不換 key、不重掛，經 onTabChange 回寫；由成員子頁／
+  // 單位編輯頁返回時經 initialTab 指定回到哪個頁籤）。
+  const [orgTab, setOrgTab] = useState<{ tab: OrgTab; nonce: number } | null>(null);
+  // v1.89.49：頁內切換頁籤時回寫當前頁籤（只同步返回目的地，不重新掛載）。
+  const handleOrgTabChange = useCallback((tab: OrgTab) => {
+    setOrgTab((current) => (current ? { ...current, tab } : { tab, nonce: 0 }));
+  }, []);
   const closeMemberPage = useCallback(() => {
     // v1.89.43 返回規則：回上一層（呼叫它的那一頁），不再回人員頁。
-    setPage(memberTarget ? memberOwnerPage(memberTarget.kind) : "roles");
+    // v1.89.49：上一層改為殼內頁籤，經 initialTab 指定（殼因 key 變化重新掛載而套用）。
+    setOrgTab(memberTarget ? { tab: memberOwnerPage(memberTarget.kind), nonce: 0 } : null);
+    setPage("groups");
     setMemberTarget(null);
   }, [memberTarget]);
   // v1.87.0：成員管理下層頁（職稱下層／督導單位）的返回先回上層，沒有上層才回上一層（見 closeMemberPage）
@@ -818,16 +810,17 @@ function Shell() {
   }, []);
   const closeUnitEditPage = useCallback(() => {
     setUnitEditCode(null);
-    setPage("units");
+    // v1.89.49：回殼＋單位頁籤（經 initialTab 指定，殼重新掛載而套用）。
+    setOrgTab({ tab: "units", nonce: 0 });
+    setPage("groups");
   }, []);
   // 子頁是呼叫它的那一頁的子頁：側邊欄／手機導覽標示上一層為使用中
-  // （角色成員→角色、職稱成員→職稱、單位成員→單位、
-  // 督導負責單位→職稱、單位編輯→單位）。
+  // （成員子頁／單位編輯→組織殼 groups）。
   const navPage: PageId =
     memberPageId && page === memberPageId
-      ? memberOwnerPage(memberTarget!.kind)
+      ? "groups"
       : page === "unit-edit"
-        ? "units"
+        ? "groups"
         : page;
   const [capaLaunch, setCapaLaunch] = useState<CapaLaunchContext | null>(null);
   const clearCapaLaunch = useCallback(() => setCapaLaunch(null), []);
@@ -884,7 +877,7 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "people", "titles", "roles", "units", "admin", "permissions"];
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
   // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -1229,39 +1222,10 @@ function Shell() {
                 )}
                 {page === "groups" && (
                   <GroupsPage
+                    key={`groups-${orgTab?.nonce ?? 0}`}
                     onAction={notify}
-                    onOpenMemberPage={openMemberPage}
-                    onOpenUnitEditPage={openUnitEditPage}
-                  />
-                )}
-                {page === "people" && (
-                  <PeoplePage
-                    page="people"
-                    onAction={notify}
-                    onOpenMemberPage={openMemberPage}
-                    onOpenUnitEditPage={openUnitEditPage}
-                  />
-                )}
-                {page === "titles" && (
-                  <TitlesPage
-                    page="titles"
-                    onAction={notify}
-                    onOpenMemberPage={openMemberPage}
-                    onOpenUnitEditPage={openUnitEditPage}
-                  />
-                )}
-                {page === "roles" && (
-                  <RolesPage
-                    page="roles"
-                    onAction={notify}
-                    onOpenMemberPage={openMemberPage}
-                    onOpenUnitEditPage={openUnitEditPage}
-                  />
-                )}
-                {page === "units" && (
-                  <UnitsPage
-                    page="units"
-                    onAction={notify}
+                    initialTab={orgTab?.tab}
+                    onTabChange={handleOrgTabChange}
                     onOpenMemberPage={openMemberPage}
                     onOpenUnitEditPage={openUnitEditPage}
                   />
@@ -1350,11 +1314,7 @@ function Shell() {
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },
                 { id: "capa", label: "CAPA", kind: "capa" as BottomNavIconKind },
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },
-                { id: "groups", label: "品管組", kind: "groups" as BottomNavIconKind },
-                { id: "units", label: "單位", kind: "groups" as BottomNavIconKind },
-                { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
-                { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
-                { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
+                { id: "groups", label: "組織與人員管理", kind: "groups" as BottomNavIconKind },
                 { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
                 { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
               ].filter((item) => canViewPage(item.id as PageId)).map((item) => {

@@ -1,13 +1,24 @@
 import type { OrgMemberTarget } from "./types";
 
-/** v1.89.43：五個獨立頁（品管組沿用 groups，其餘為新 PageId；Q7 A）。 */
-export type GroupsPageId = "groups" | "people" | "units" | "roles" | "titles";
+/**
+ * v1.89.49（2026-12-08）：組織與人員管理合併回單一入口（PageId groups），
+ * 頁內五個頁籤（比照結果分析頁內頁籤制）：品管組／單位／人員／角色／職稱。
+ * 字面量沿用舊獨立頁 id，僅作頁籤值，不再是 PageId。
+ */
+export type OrgTab = "groups" | "units" | "people" | "roles" | "titles";
 
 export interface GroupsPageProps {
   onAction: (message: string) => void;
-  /** v1.89.43：此頁實例對應的獨立頁（預設 groups；決定內部 tab 衍生值）。
-   * v1.89.42 前的 initialTab／onTabChange（頁籤制）已隨拆頁移除。 */
-  page?: GroupsPageId;
+  /** v1.89.49：殼掛載時的初始頁籤（僅供 App 返回成員子頁／單位編輯頁時
+   * 指定回到哪個頁籤；頁內切換不經 props，見 onTabChange；比照
+   * MyReviewPage 的 initialTab／onTabChange 模式）。 */
+  initialTab?: OrgTab;
+  /** v1.89.49（內部）：殼當前頁籤，由 GroupsPage 自身 state 帶入
+   * useGroupsCtx（決定內部 tab 衍生值）；App 不傳此值。 */
+  orgTab?: OrgTab;
+  /** v1.89.49：頁內切換頁籤時回寫 App（只同步側邊欄／返回目的地，
+   * 不重新掛載；比照 MyReviewPage 的 onTabChange）。 */
+  onTabChange?: (tab: OrgTab) => void;
   /** v1.86.0：指定時只渲染該成員／單位管理獨立頁（不顯示頁籤與清單） */
   memberPage?: OrgMemberTarget | null;
   /** v1.86.0：成員／單位管理改跳獨立頁（App 切換 PageId） */
