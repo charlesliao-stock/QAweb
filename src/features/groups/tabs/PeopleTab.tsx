@@ -1,10 +1,13 @@
 /**
- * 人員頁籤（示意圖「品管組與人員」頁，2026-12-06）：
+ * 人員獨立頁（v1.89.43，拆自三頁籤制「人員」頁籤）：
  * 全員清單與角色總覽，一人兼多組／多角時一人多列；點姓名可編輯人員資料；
- * 組織角色請在「品管組」頁籤的組織架構中設定。
- * 六向篩選（品管組／工作小組／單位／角色／職稱／關鍵字）：改動只改草稿，
+ * 組織角色請在「品管組」頁的組織架構中設定。
+ * 七向篩選（品管組／工作小組／單位／角色／職稱／狀態／關鍵字）：改動只改草稿，
  * 按「搜尋」才套用（沿用文件管理查詢後顯示的做法）；計數隨篩選結果更新。
- * 人員建立／停用／啟用保留（舊人員清單的管理功能併入此表）。
+ * 人員建立／停用／啟用／刪除保留（舊人員清單的管理功能併入此表）；
+ * 刪除須輸入「刪除」二字確認（Q7 B），不可刪除自己。
+ * 人員批次匯入列（v1.89.43 拆頁遺漏，v1.89.43 補回掛載）。
+ * 篩選草稿與已套用篩選切頁保留（Q5 A，見 model/pageUiState）。
  */
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
@@ -12,6 +15,7 @@ import {
   FilterPanel,
   FormSelect,
   FilterSearchField,
+  Modal,
   SectionTitle,
 } from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
@@ -23,27 +27,16 @@ import {
   type OrgRoleRow,
 } from "../../../lib/orgStructure";
 import type { GroupsCtx } from "../hooks/useGroupsCtx";
+import type { UserRow } from "../model/types";
+import { UserImportBar } from "./users/UserImportBar";
+import {
+  EMPTY_PEOPLE_FILTER,
+  groupsPageUiState,
+  type PeopleFilter,
+} from "../model/pageUiState";
 
 /** 組織角色篩選選項（短名；「無角色」篩尚無任何組織角色者）。 */
 const ROLE_FILTER_OPTIONS = ["召集人", "副召集人", "執行幹事", "組長", "組員"] as const;
-
-interface PeopleFilter {
-  groupId: string;
-  workGroupId: string;
-  unitCode: string;
-  role: string;
-  title: string;
-  keyword: string;
-}
-
-const EMPTY_FILTER: PeopleFilter = {
-  groupId: "",
-  workGroupId: "",
-  unitCode: "",
-  role: "",
-  title: "",
-  keyword: "",
-};
 
 export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
   const {
@@ -57,11 +50,24 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
     openUserCreate,
     openUserEdit,
     handleToggleStatus,
+    handleUserDelete,
+    roleMeta,
     onOpenMemberPage,
   } = ctx;
   // 草稿篩選（改動不立即套用）與已套用篩選（按「搜尋」才更新）。
-  const [draft, setDraft] = useState<PeopleFilter>(EMPTY_FILTER);
-  const [applied, setApplied] = useState<PeopleFilter>(EMPTY_FILTER);
+  // v1.89.43 Q5 A：以快取為初始值、異動同步寫回快取，切頁回來篩選條件還在。
+  const [draft, setDraft] = useState<PeopleFilter>({
+    ...groupsPageUiState.peopleDraft,
+  });
+  const [applied, setApplied] = useState<PeopleFilter>({
+    ...groupsPageUiState.peopleApplied,
+  });
+  useEffect(() => {
+    groupsPageUiState.peopleDraft = draft;
+  }, [draft]);
+  useEffect(() => {
+    groupsPageUiState.peopleApplied = applied;
+  }, [applied]);
 
   // 人員清單是總覽的來源；管理員掛載時已預載，非管理員在此補載。
   useEffect(() => {
@@ -77,6 +83,17 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
     () => new Map(users.map((u) => [u.staffId, u])),
     [users],
   );
+  // v1.89.43 Q7 B：刪除確認（輸入「刪除」二字才放行；不可刪除自己由 handler 擋）。
+  const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
+  const [deleteInput, setDeleteInput] = useState("");
+  function openDeleteConfirm(person: UserRow) {
+    setDeleteTarget(person);
+    setDeleteInput("");
+  }
+  function closeDeleteConfirm() {
+    setDeleteTarget(null);
+    setDeleteInput("");
+  }
 
   // 工作小組選項隨品管組連動：選了品管組只列其小組，未選則列全部小組。
   const draftWorkGroupOptions = useMemo(
@@ -91,8 +108,9 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
 
   // 全員清單與角色總覽（一人多列）：有組織角色者逐角色列出；尚無任何
   // 組織角色者亦列一列（角色「—」），點姓名即可編輯。
+  // v1.89.43 Q5：角色分類改讀 roles 集合（roleMeta 供 scope 判定）。
   const rows: OrgRoleRow[] = useMemo(() => {
-    const roster = buildOrgRoleRows(users, orgGroups, units);
+    const roster = buildOrgRoleRows(users, orgGroups, units, roleMeta);
     const withRole = new Set(roster.map((r) => r.staffId));
     const extra: OrgRoleRow[] = users
       .filter((u) => !withRole.has(u.staffId))
@@ -110,7 +128,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
         roleLabel: "—",
       }));
     return [...roster, ...extra];
-  }, [users, orgGroups, units]);
+  }, [users, orgGroups, units, roleMeta]);
 
   const visibleRows = useMemo(() => {
     const kw = applied.keyword.trim().toLowerCase();
@@ -128,6 +146,12 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
         return false;
       }
       if (applied.title && r.title !== applied.title) return false;
+      // v1.89.43：狀態篩選（在職／停用；一人多列時整人一起篩）。
+      if (
+        applied.status &&
+        (userById.get(r.staffId)?.status ?? "在職") !== applied.status
+      )
+        return false;
       if (
         kw &&
         !(
@@ -138,7 +162,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
         return false;
       return true;
     });
-  }, [rows, applied]);
+  }, [rows, applied, userById]);
 
   const hasDraftFilter = Object.values(draft).some((v) => v !== "");
   const hasAppliedFilter = Object.values(applied).some((v) => v !== "");
@@ -148,15 +172,15 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
   }
 
   function clearFilter() {
-    setDraft(EMPTY_FILTER);
-    setApplied(EMPTY_FILTER);
+    setDraft(EMPTY_PEOPLE_FILTER);
+    setApplied(EMPTY_PEOPLE_FILTER);
   }
 
   return (
     <section className="panel data-panel list-panel">
       <SectionTitle
         title="人員"
-        note="全員清單與角色總覽：一人兼多組／多角時一人多列；點姓名可編輯人員資料。組織角色請在「品管組」頁籤的組織架構中設定。"
+        note="全員清單與角色總覽：一人兼多組／多角時一人多列；點姓名可編輯人員資料。組織角色請在「品管組」頁的組織架構中設定。"
         action={
           isAdmin ? (
             <button
@@ -170,6 +194,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
           ) : undefined
         }
       />
+      <UserImportBar ctx={ctx} />
       <FilterPanel
         actions={
           (hasDraftFilter || hasAppliedFilter) && (
@@ -262,6 +287,18 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
               {t.name}
             </option>
           ))}
+        </FormSelect>
+        <FormSelect
+          label="狀態"
+          value={draft.status}
+          aria-label="依狀態篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, status: event.target.value }))
+          }
+        >
+          <option value="">全部狀態</option>
+          <option value="在職">在職</option>
+          <option value="停用">停用</option>
         </FormSelect>
         <FilterSearchField
           label="人員關鍵字"
@@ -363,6 +400,15 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                           >
                             {status === "停用" ? "啟用" : "停用"}
                           </button>
+                        )}{" "}
+                        {person && (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => openDeleteConfirm(person)}
+                          >
+                            刪除
+                          </button>
                         )}
                       </td>
                     )}
@@ -372,6 +418,46 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
             </tbody>
           </table>
         </div>
+      )}
+      {deleteTarget && (
+        <Modal
+          title={`刪除人員 ${deleteTarget.staffId}`}
+          note="此動作無法復原：人員主檔將刪除（含 memberships），審查員名單殘留一併清除；登入帳號由每小時對帳流程隨名單刪除而停用／刪除，不在此直接刪帳號。"
+          onClose={closeDeleteConfirm}
+        >
+          <p>
+            確定刪除 {maskName(deleteTarget.name)}（{deleteTarget.staffId}
+            ）嗎？請輸入「刪除」二字確認。
+          </p>
+          <div className="form-field">
+            <label className="field-label" htmlFor="delete-confirm-input">
+              輸入「刪除」確認
+            </label>
+            <input
+              id="delete-confirm-input"
+              className="text-input"
+              value={deleteInput}
+              placeholder="請輸入「刪除」"
+              onChange={(event) => setDeleteInput(event.target.value)}
+            />
+          </div>
+          <div className="form-actions">
+            <button
+              className="button button-danger-line"
+              disabled={deleteInput.trim() !== "刪除"}
+              onClick={() => {
+                const target = deleteTarget;
+                closeDeleteConfirm();
+                void handleUserDelete(target);
+              }}
+            >
+              確認刪除
+            </button>
+            <button className="button button-outline" onClick={closeDeleteConfirm}>
+              取消
+            </button>
+          </div>
+        </Modal>
       )}
     </section>
   );

@@ -57,10 +57,28 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "追蹤各項品質指標的趨勢與達標狀況",
     },
     groups: {
-      title: "品管組與人員",
+      title: "品管組",
       description: "維護品管組、幹部、工作小組與所屬單位",
     },
-    // v1.86.0：成員／單位管理獨立頁（由人員管理的成員管理／單位管理按鈕跳轉進入）
+    // v1.89.43：品管組與人員拆為五個獨立頁（Q1–Q8，2026-12-07）；
+    // 品管組沿用 groups，其餘四頁為新 PageId，共用 page.groups 權限。
+    people: {
+      title: "人員",
+      description: "全員清單與角色總覽：一人兼多組／多角時一人多列",
+    },
+    units: {
+      title: "單位",
+      description: "單位主檔：同一單位可加入多個品管組",
+    },
+    roles: {
+      title: "角色",
+      description: "角色主檔：角色以名稱唯一，成員管理與權限請到權限管理設定",
+    },
+    titles: {
+      title: "職稱",
+      description: "職稱主檔：職稱以名稱唯一",
+    },
+    // v1.86.0：成員／單位管理獨立頁（由角色頁／職稱頁／單位頁的成員管理按鈕跳轉進入；返回回上一層）
     "role-members": {
       title: "角色成員管理",
       description: "管理此角色的成員（加入／移出）",
@@ -69,7 +87,7 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "職稱成員管理",
       description: "管理此職稱的成員（加入即轉任此職稱）",
     },
-    // v1.86.1：單位成員管理獨立頁（由組織架構「所屬單位」的成員管理按鈕跳轉進入）
+    // v1.86.1：單位成員管理獨立頁（由單位頁的成員管理按鈕跳轉進入；返回回單位頁）
     "unit-members": {
       title: "單位成員管理",
       description: "管理此單位的成員（加入／移出）",
@@ -78,6 +96,12 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
     "title-units": {
       title: "督導負責單位管理",
       description: "管理此督導的負責單位（加入／移出）",
+    },
+    // v1.89.43：單位編輯獨立頁（由單位頁「編輯」跳轉進入；基本資料＋幹部／
+    // 工作小組／人員三方塊直向排列，版式比照品管組頁）
+    "unit-edit": {
+      title: "編輯單位",
+      description: "編輯單位基本資料、幹部、工作小組與人員",
     },
     handoff: {
       title: "任務交接",
@@ -287,18 +311,23 @@ export function PageHeading({
   page,
   action,
   hideDescription = false,
+  /** v1.89.43：成員子頁標題覆寫（「層級」-「角色／職稱」-成員管理，動態帶入層級與名稱）。 */
+  titleOverride,
+  descriptionOverride,
 }: {
   page: PageId;
   action?: ReactNode;
   /** v1.89.30：文件管理依示意圖移除標題下方說明（其餘頁不動）。 */
   hideDescription?: boolean;
+  titleOverride?: string;
+  descriptionOverride?: string;
 }) {
   const copy = PAGE_COPY[page];
   return (
     <div className="page-heading">
       <div>
-        <h1>{copy.title}</h1>
-        {!hideDescription && copy.description && <p>{copy.description}</p>}
+        <h1>{titleOverride ?? copy.title}</h1>
+        {!hideDescription && (descriptionOverride ?? copy.description) && <p>{descriptionOverride ?? copy.description}</p>}
       </div>
       {action && <div className="heading-action">{action}</div>}
     </div>

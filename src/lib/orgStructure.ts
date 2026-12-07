@@ -15,6 +15,8 @@ import {
   type Membership,
 } from "./roleIdentity";
 import { displayRoleName } from "./orgLevels";
+import { deriveRoleCategory, deriveRoleScope } from "./roleDerivation";
+import type { RoleMetaMap } from "./orgMeta";
 
 /* ================= 角色名（沿用現有角色集合名稱） ================= */
 
@@ -103,6 +105,9 @@ export interface OrgGroupInput {
   name: string;
   /** Q5 A：有值＝工作小組（指向所屬品管組）；空＝品管組。 */
   parentGroupId?: string;
+  /** v1.89.43：有值＝單位層級工作小組（指向所屬單位代號）；與品管組
+   * 工作小組分屬兩套（Q4 B），loader 分流時明確排除、互不出現。 */
+  unitCode?: string;
   /** Q13 B：自訂呈報鏈（層級名陣列）；未填／空＝預設鏈。 */
   reportChain?: string[];
   /** Q7 C：遷移建議確認紀錄（確認後才生效）。 */
@@ -116,6 +121,8 @@ export interface OrgUserInput {
   unitCode: string;
   /** 職稱（找「副主任」層用；無則空字串）。 */
   title?: string;
+  /** 在職狀態（v1.89.43 Q6：值為「停用」者不列入找人結果；缺值＝未知，視為可選）。 */
+  status?: string;
   memberships: Membership[];
 }
 
@@ -128,21 +135,84 @@ export interface OrgUnitInput {
 
 /* ================= 群組結構 ================= */
 
-/** 是否為工作小組（groups 文件含 parentGroupId）。 */
+/** 是否為品管組工作小組（groups 文件含 parentGroupId；單位層級工作小組
+ * 有 unitCode、無 parentGroupId，不算品管組工作小組，見 Q4 B）。 */
 export function isWorkGroup(group: OrgGroupInput): boolean {
+  if (typeof group.unitCode === "string" && group.unitCode.trim() !== "")
+    return false;
   return typeof group.parentGroupId === "string" && group.parentGroupId.trim() !== "";
 }
 
-/** 頂層品管組（排除工作小組）。 */
-export function topLevelGroups<T extends OrgGroupInput>(groups: T[]): T[] {
-  return groups.filter((g) => !isWorkGroup(g));
+/** 是否為單位層級工作小組（groups 文件含 unitCode）。 */
+export function isUnitWorkGroup(group: OrgGroupInput): boolean {
+  return typeof group.unitCode === "string" && group.unitCode.trim() !== "";
 }
 
-/** 某品管組下的工作小組（Q2 A：只屬於此組）。 */
+/** 頂層品管組（排除工作小組與單位層級工作小組）。 */
+export function topLevelGroups<T extends OrgGroupInput>(groups: T[]): T[] {
+  return groups.filter((g) => !isWorkGroup(g) && !isUnitWorkGroup(g));
+}
+
+/** 某品管組下的工作小組（Q2 A：只屬於此組；單位層級小組不在此列）。 */
 export function workGroupsOf<T extends OrgGroupInput>(groups: T[], parentGroupId: string): T[] {
   return groups
-    .filter((g) => g.parentGroupId === parentGroupId)
+    .filter((g) => g.parentGroupId === parentGroupId && !isUnitWorkGroup(g))
     .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+}
+
+/** 某單位下的工作小組（Q4 B：單位層級小組只屬於此單位）。 */
+export function unitWorkGroupsOf<T extends OrgGroupInput>(groups: T[], unitCode: string): T[] {
+  return groups
+    .filter((g) => g.unitCode === unitCode)
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+}
+
+/* ================= 角色層級分類（v1.89.43 Q5：幹部／小組下拉讀 roles 集合） =================
+ * 角色、職稱皆由管理者自行設定，不寫死名單；幹部／小組下拉改以 roles 集合
+ * 的 scope（群組／單位）＋名稱關鍵字分類篩選：
+ * - 工作小組層級角色：已知「品管組組長／品管組審查員」，或名稱含「組長」／「審查員」
+ *   （自訂「單位組長」「工作小組審查員」等亦歸入此類）；
+ * - 幹部層級角色：身分類別為召集人或執行幹事（含「執行秘書」，見 roleDerivation）。
+ * 呈報鏈／權限推導仍以 orgStructure.ts、orgLevels.ts 的已知五角常數為準，不動。 */
+
+/** 工作小組層級角色（組長／組員類）。 */
+export function isWorkgroupLevelRole(role: string): boolean {
+  return (
+    role === ORG_ROLE_LEADER ||
+    role === ORG_ROLE_REVIEWER ||
+    role.includes("組長") ||
+    role.includes("審查員")
+  );
+}
+
+/** 幹部層級角色（召集人／執行幹事／執行秘書類）。 */
+export function isOfficerLevelRole(role: string): boolean {
+  const category = deriveRoleCategory(role);
+  return category === "convener" || category === "officer";
+}
+
+/** 角色適用範圍：有詮釋資料時以其 scope 為準，無則以名稱推導（見 roleDerivation）。 */
+export function roleScopeOf(role: string, roleMeta?: RoleMetaMap): "group" | "unit" {
+  return roleMeta?.get(role)?.scope ?? deriveRoleScope({ name: role });
+}
+
+/** 單位護理長推導（v1.89.43 Q3 A）：該單位中職稱名稱含「護理長」者全列
+ * （現行職稱為合併名「護理長/副護理長」）；titleId 有值時以職稱主檔名稱覆核。
+ * 回傳人名（依職編排序），零位回傳空陣列（畫面顯示「—」）。 */
+export function unitHeadNurseNames(
+  users: Array<{ staffId: string; name: string; unitCode: string; title: string; titleId?: string }>,
+  titles: Array<{ id: string; name: string }>,
+  unitCode: string,
+): string[] {
+  const titleNameById = new Map(titles.map((t) => [t.id, t.name]));
+  return users
+    .filter((u) => u.unitCode === unitCode)
+    .filter((u) => {
+      const name = u.titleId ? (titleNameById.get(u.titleId) ?? u.title) : u.title;
+      return (name ?? "").includes("護理長");
+    })
+    .sort((a, b) => a.staffId.localeCompare(b.staffId, "zh-Hant"))
+    .map((u) => u.name);
 }
 
 export interface QiSubgroupLabels {
@@ -177,14 +247,18 @@ export function resolveQiSubgroupLabels(
 
 /* ================= 找人（memberships＋角色名） ================= */
 
-/** 在指定群組（品管組或工作小組）持有指定角色的人。 */
+/** 在指定群組（品管組或工作小組）持有指定角色的人。
+ * v1.89.43 Q6：狀態為「停用」者排除（不能再被選取／執行任務）；
+ * 未載入狀態者（status 缺值）視為可選，不誤擋。 */
 export function membersWithRole(
   users: OrgUserInput[],
   groupId: string,
   role: string,
 ): OrgUserInput[] {
-  return users.filter((u) =>
-    u.memberships.some((m) => m.groupId === groupId && m.roles.includes(role)),
+  return users.filter(
+    (u) =>
+      u.status !== "停用" &&
+      u.memberships.some((m) => m.groupId === groupId && m.roles.includes(role)),
   );
 }
 
@@ -338,15 +412,21 @@ export interface OrgRoleRow {
 
 /**
  * 角色清單列（Q11 B）：
- * - 品管組層級（召集人／副召集人／執行幹事）：品管組、單位、職編、姓名；
- * - 工作小組層級（組長／組員）：品管組、工作小組、單位、職編、姓名；
+ * - 品管組層級（幹部：召集人／副召集人／執行幹事等，見 isOfficerLevelRole）：
+ *   品管組、單位、職編、姓名；
+ * - 工作小組層級（組長／組員類，見 isWorkgroupLevelRole）：品管組、工作小組、單位、職編、姓名；
  * - 一人兼多組時一人多列（每小組一列，職編相同）。
  * 單位欄顯示人員所屬單位（unitCode），非小組單位（小組無自己的單位歸屬）。
+ * v1.89.43 Q5：角色由管理者自行設定，不再只認已知五角——幹部／小組改以
+ * scope＋層級分類篩選（自訂「品管組執行秘書」等亦列出；單位級角色不進品管組表）。
+ * roleMeta 有值時以其 scope 為準，無則以名稱推導。停用者仍列出（既有指派的呈現，
+ * 非新選取；新選取由 PersonPicker／handleAddRole／membersWithRole 擋）。
  */
 export function buildOrgRoleRows(
   users: OrgUserInput[],
   groups: OrgGroupInput[],
   units: OrgUnitInput[],
+  roleMeta?: RoleMetaMap,
 ): OrgRoleRow[] {
   const groupById = new Map(groups.map((g) => [g.id, g]));
   const unitByCode = new Map(units.map((u) => [u.code, u]));
@@ -358,8 +438,8 @@ export function buildOrgRoleRows(
       const unit = unitByCode.get(user.unitCode);
       for (const role of m.roles) {
         if (isWorkGroup(group)) {
-          // 工作小組層級：只列組長／組員兩種角色
-          if (role !== ORG_ROLE_LEADER && role !== ORG_ROLE_REVIEWER) continue;
+          // 工作小組層級：組長／組員類角色（已知兩角或名稱含「組長」／「審查員」）
+          if (!isWorkgroupLevelRole(role)) continue;
           const parent = groupById.get(group.parentGroupId ?? "");
           rows.push({
             groupId: parent?.id ?? "",
@@ -375,11 +455,11 @@ export function buildOrgRoleRows(
             roleLabel: displayRoleName(role),
           });
         } else {
-          // 品管組層級：只列召集人／副召集人／執行幹事三種角色
+          // 品管組層級：幹部類角色（召集人／執行幹事／執行秘書類），且須為群組範圍；
+          // 單位級角色（如單位召集人）不進品管組表。
           if (
-            role !== ORG_ROLE_CONVENER &&
-            role !== ORG_ROLE_VICE_CONVENER &&
-            role !== ORG_ROLE_OFFICER
+            roleScopeOf(role, roleMeta) !== "group" ||
+            !isOfficerLevelRole(role)
           )
             continue;
           rows.push({

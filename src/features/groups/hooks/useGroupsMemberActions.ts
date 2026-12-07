@@ -165,22 +165,26 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
+  /** v1.89.43 R4 A：刪除角色時已有成員，擋下，須先移除成員（不再順便從人員移除）。 */
   async function handleRoleDelete(row: RoleRow) {
     if (!user) return;
+    const targets = users.filter(
+      (u) =>
+        u.roles.includes(row.name) ||
+        u.memberships.some((m) => m.roles.includes(row.name)),
+    );
+    if (targets.length > 0) {
+      onAction(
+        `角色「${displayRoleName(row.name)}」已有 ${targets.length} 位成員，請先移除成員再刪除角色`,
+      );
+      return;
+    }
     const ok = window.confirm(
-      `確定刪除角色「${row.name}」？將同時從所有人員的角色中移除此角色，此動作無法復原。`,
+      `確定刪除角色「${row.name}」？此動作無法復原。`,
     );
     if (!ok) return;
     setRoleBusy(true);
     try {
-      const targets = users.filter(
-        (u) =>
-          u.roles.includes(row.name) ||
-          u.memberships.some((m) => m.roles.includes(row.name)),
-      );
-      await commitInBatches(
-        targets.map((u) => removeRoleFromUser(u, row.name)),
-      );
       const db = getFirebaseDb();
       const batch = writeBatch(db);
       batch.delete(doc(db, "roles", row.id));
@@ -203,34 +207,10 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      onAction(
-        `角色「${row.name}」已刪除（已從 ${targets.length} 位人員移除）`,
-      );
+      onAction(`角色「${row.name}」已刪除`);
       setManagingRoleId("");
       await loadRoles();
       await loadUsers();
-      // v1.51.0：刪除角色後同步審查員名單
-      try {
-        for (const u of targets) {
-          // v1.58.0：roles 一律由移除後的分工表重算
-          await syncReviewerDoc(
-            db,
-            u.staffId,
-            deriveStoredRoles(
-              u.memberships
-                .map((m) => ({
-                  ...m,
-                  roles: m.roles.filter((r) => r !== row.name),
-                }))
-                .filter((m) => m.roles.length > 0),
-              u.roles,
-            ),
-            roleMeta,
-          );
-        }
-      } catch {
-        onAction("審查員名單連動失敗，請聯絡系統管理員手動調整");
-      }
     } catch (error) {
       onAction(`刪除失敗：${toErrorMessage(error)}`);
     } finally {
@@ -558,6 +538,48 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
+  /** v1.89.43：職稱成員表逐列「刪除」——單人移出此職稱（與批次移出同一寫入）。 */
+  async function handleTitleMemberRemoveOne(staffId: string) {
+    const title = titles.find((item) => item.id === managingTitleId);
+    if (!title) return;
+    const target = users.find((item) => item.staffId === staffId);
+    if (!target) return;
+    const ok = window.confirm(
+      `確定將 ${maskName(target.name)}（${target.staffId}）移出職稱「${title.name}」？`,
+    );
+    if (!ok) return;
+    setTitleBusy(true);
+    try {
+      const me = user?.staffId ?? "";
+      const db = getFirebaseDb();
+      const batch = writeBatch(db);
+      batch.update(doc(db, "users", target.staffId), {
+        title: "",
+        titleId: "",
+        ...auditFields(me, false),
+      });
+      batch.set(doc(collection(db, "auditLogs")), {
+        actor: me,
+        actorName: user?.name ?? "",
+        action: "人員職稱異動",
+        targetType: "user",
+        targetId: target.staffId,
+        detail: `移除職編 ${target.staffId} 的職稱「${target.title}」`,
+        before: { titleId: target.titleId, title: target.title, unitCode: target.unitCode },
+        after: { titleId: "", title: "", unitCode: target.unitCode },
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      onAction(`已將 ${maskName(target.name)}移出職稱「${title.name}」`);
+      await loadUsers();
+      await loadTitles();
+    } catch (error) {
+      onAction(`移除失敗：${toErrorMessage(error)}`);
+    } finally {
+      setTitleBusy(false);
+    }
+  }
+
   /** v1.56.0：職稱加入成員改勾選批次加入，與角色頁同一流程（每人寫入內容與單筆加入相同）。 */
   async function handleTitleMembersAdd() {
     const title = titles.find((item) => item.id === managingTitleId);
@@ -853,6 +875,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     handleRoleMembersRemove,
     childTitlesFor,
     handleTitleMembersRemove,
+    handleTitleMemberRemoveOne,
     handleTitleMembersAdd,
     handleGroupUnitsRemove,
     handleGroupUnitAdd,

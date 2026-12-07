@@ -1,6 +1,6 @@
 import { emptyUserForm, auditFields } from "../model/forms";
 import { UNGROUPED_GROUP_ID, COMMITTEE_GROUP_ID, mergeMembership, applyMembershipEdit, removeMembership, deriveStoredRoles, isReviewerRole, resolveUngroupedMemberships, deriveGroupIds } from "../../../lib/roleIdentity";
-import { getDoc, doc, writeBatch, collection, serverTimestamp, type WriteBatch } from "../../../lib/db";
+import { getDoc, doc, writeBatch, collection, serverTimestamp, type WriteBatch, getDocs, query, where } from "../../../lib/db";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { isSupervisorTitleName } from "../../../lib/orgLevels";
 import { syncReviewerDoc, backfillReviewerDocs } from "../../../lib/reviewerSync";
@@ -168,6 +168,15 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
 
   /** [加入]／[更新]：加入時同群組合併、零勾選擋下；編輯到零角色刪列 */
   function handleMembershipAddOrUpdate() {
+    // v1.89.43 Q6：停用者不可再被選取——編輯已停用人員時，不再加入／更新群組與角色
+    //（移除既有角色仍可，由 removeMembershipByGroup 處理）。
+    if (userView.kind === "edit") {
+      const target = users.find((u) => u.staffId === userView.staffId);
+      if (target?.status === "停用") {
+        setMembershipError("該人員已停用，無法再加入群組與角色（請先啟用）。");
+        return;
+      }
+    }
     // v1.88.1：委員會層級以 groupId "ALL" 登記一列，不要求選品管組（與 v1.87.0 角色成員管理頁一致）
     // v1.88.2：單位層級不選品管組，範圍以人員基本資料的所屬單位為準，
     // 以該單位所屬品管組（品管組頁籤設定，unit.groupId）登記一列；
@@ -434,6 +443,48 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
     }
   }
 
+  /** v1.89.43 Q7 B：刪除人員（直接執行；畫面須先輸入「刪除」二字確認）。
+   * - 不可刪除自己（比照停用禁止停用自己）；
+   * - 刪 users 文件：memberships 存於文件內，連帶消失；
+   * - reviewReviewers 名單文件有該員者一併清除（personId == staffId，手動／自動皆清）；
+   * - Firebase Auth 帳號不直接刪：每小時對帳流程依名單刪除帳號（見 UserImportBar 說明）；
+   * - 已指派未完成的任務（如排程分工、審查表案）無現成收回機制，不自動轉派，留待人工處理。
+   */
+  async function handleUserDelete(row: UserRow) {
+    if (!user) return;
+    if (row.staffId === user.staffId) {
+      onAction("不能刪除自己的帳號");
+      return;
+    }
+    try {
+      const db = getFirebaseDb();
+      const reviewersSnap = await getDocs(
+        query(collection(db, "reviewReviewers"), where("personId", "==", row.staffId)),
+      );
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "users", row.staffId));
+      for (const d of reviewersSnap.docs) {
+        batch.delete(doc(db, "reviewReviewers", d.id));
+      }
+      batch.set(doc(collection(db, "auditLogs")), {
+        actor: user.staffId,
+        actorName: user.name,
+        action: "刪除人員",
+        targetType: "user",
+        targetId: row.staffId,
+        detail: `刪除人員 ${row.staffId}（${maskName(row.name)}），連同 ${reviewersSnap.docs.length} 筆審查員名單清除；登入帳號由每小時對帳流程隨名單刪除`,
+        before: { staffId: row.staffId, name: row.name, status: row.status },
+        after: {},
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      onAction(`人員 ${row.staffId} 已刪除（審查員名單清除 ${reviewersSnap.docs.length} 筆）`);
+      await loadUsers();
+    } catch (error) {
+      onAction(`刪除失敗：${toErrorMessage(error)}`);
+    }
+  }
+
   async function handleToggleStatus(row: UserRow) {
     if (!user) return;
     const next = row.status === "停用" ? "在職" : "停用";
@@ -559,6 +610,7 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
     handleBackfillReviewers,
     openUserEdit,
     handleToggleStatus,
+    handleUserDelete,
     resetMembershipAddArea,
     membershipAddIsCommittee,
     membershipAddIsUnit,

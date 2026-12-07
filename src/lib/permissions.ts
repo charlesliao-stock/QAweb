@@ -13,12 +13,21 @@ export const PAGE_PERMISSION_KEYS = {
   results: "page.results",
   capa: "page.capa",
   groups: "page.groups",
+  // v1.89.43：品管組與人員拆為五個獨立頁（Q6 A／Q7 A）：五頁共用
+  // page.groups 權限（不新增權限鍵，權限模型不變），其餘四頁用新 PageId。
+  people: "page.groups",
+  units: "page.groups",
+  roles: "page.groups",
+  titles: "page.groups",
   // v1.86.0：成員／單位管理獨立頁沿用「品管組與人員」權限（不新增權限鍵，權限模型不變）
   "role-members": "page.groups",
   "title-members": "page.groups",
   "unit-members": "page.groups",
   // v1.87.0：督導負責單位管理獨立頁（職稱成員管理下層），同樣沿用「品管組與人員」權限
   "title-units": "page.groups",
+  // v1.89.43：單位編輯獨立頁（幹部／工作小組／人員三方塊），同樣沿用
+  // 「組織與人員管理」權限（不新增權限鍵，權限模型不變）
+  "unit-edit": "page.groups",
   handoff: "page.handoff",
   admin: "page.admin",
   permissions: "page.permissions",

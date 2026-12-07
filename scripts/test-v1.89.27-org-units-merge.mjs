@@ -2,14 +2,15 @@
  * 品管組與人員組織架構改版斷言測試（示意圖「品管組與人員」頁，靜態接線，無需 emulator）：
  * 1. 單位管理併入組織架構「三、所屬單位」：不再有獨立「單位」頁籤／入口，
  *    也不做舊資料遷移建議；舊單位資料保留（只改 groupId／groupIds，不刪主檔）。
- * 2. 上方三個子頁籤（品管組／人員／職稱・角色・單位；v1.89.31 找回職稱／角色／單位
- *    基礎清單入口，舊「角色／職稱／組織架構」獨立頁籤仍不恢復）；品管組頁籤即組織架構
- *    （左選組右詳情），人員頁籤為全員清單與角色總覽（一人多列）。
+ * 2. v1.89.43：五個獨立頁（品管組／人員／職稱／角色／單位；原三頁籤
+ *    品管組／人員／職稱・角色・單位已拆除）；品管組頁即組織架構
+ *    （左選組右詳情），人員頁為全員清單與角色總覽（一人多列），
+ *    職稱／角色／單位三頁由 BasicsTab 三段拆出（TitlesTab／RolesTab／UnitsTab）。
  * 3. 左側品管組清單：標題「品管組清單」，名稱下顯示「工作小組N個，成員N人」，
  *    下方註「共 N 個品管組」。
  * 4. 右側組織架構：表頭「組織架構」＋組名徽章＋「編輯品管組」按鈕，無說明文字；
  *    呈報鏈設定區塊在 v1.89.31 找回（下方「四、呈報鏈」＋各工作小組方塊內），
- *    成員與角色表仍在人員頁籤。
+ *    成員與角色表仍在人員頁。
  * 5. 一、幹部（淡藍 #eef4fb／#c3d9ef）：角色表比照角色設定 UI，欄位選取、角色、
  *    單位、職編、人名、操作（編輯／刪除）；右上「＋新增人員（指定角色）」「刪除選取」；
  *    新增時指定角色（召集人／副召集人／執行幹事），召集人一位、取代須提示。
@@ -92,52 +93,81 @@ const importers = readFileSync(
   "utf8",
 );
 
-/* ---------- 1. 無獨立單位頁籤／入口 ---------- */
-check("1. 無獨立「單位」頁籤：GroupsPage 與 Tab 型別皆無 units", () => {
+/* ---------- 1. 無獨立單位頁籤／入口（v1.89.43：三頁籤制拆除） ---------- */
+check("1. 無獨立「單位」頁籤：三頁籤制拆除，Tab 型別同步刪除", () => {
   assert(!groupsPage.includes('tab === "units"'), "GroupsPage 不應再有單位頁籤分支");
-  assert(!types.includes('"units"'), "Tab 型別不應再含 units");
+  assert(!groupsPage.includes('tab === "groups"'), "GroupsPage 不應再有頁籤分支（已拆為獨立頁）");
+  assert(!groupsPage.includes('role="tablist"'), "GroupsPage 不應再有頁籤列");
+  assert(!types.includes('export type Tab ='), "Tab 型別應已刪除（改由獨立 PageId）");
   assert(!types.includes('kind: "role" | "title" | "group"'), "OrgMemberTarget 不應再有 group 入口");
   assert(!app.includes("group-units"), "App 不應再有 group-units 獨立頁");
   assert(!tab.includes("suggestOrgMigration"), "組織架構頁不應再顯示遷移建議");
   assert(!tab.includes("舊資料遷移建議 — "), "組織架構頁不應再有遷移建議區塊");
   assert(!tab.includes("handleConfirmMigration"), "組織架構頁不應再有遷移確認處理");
+  assert(
+    !existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
+    "三頁籤共用的 BasicsTab 應已刪除（改拆為 TitlesTab／RolesTab／UnitsTab）",
+  );
 });
 check("1b. 單位表單改由組織架構頁開啟（不再只限單位頁籤）", () => {
-  assert(unitForm.includes('unitView.kind !== "list"'), "UnitFormTab 應以 unitView 判斷顯示");
+  assert(unitForm.includes('unitView.kind === "create"'), "UnitFormTab 應僅新增時顯示（編輯改走 unit-edit 獨立頁）");
   assert(!unitForm.includes('tab === "units"'), "UnitFormTab 不應再限單位頁籤才顯示");
   assert(tab.includes("handleCreateUnitForGroup"), "組織架構頁須有新增單位（預設歸屬目前品管組）");
   assert(tab.includes("openUnitEdit"), "單位矩陣須能開單位編輯");
 });
 
-/* ---------- 2. 三個子頁籤 ---------- */
-check("2. 上方三個子頁籤：品管組／人員／職稱・角色・單位", () => {
-  assert(
-    types.includes('export type Tab = "groups" | "users" | "basics"'),
-    "Tab 型別應為 groups／users／basics",
-  );
-  assert(groupsPage.includes('tab === "groups"'), "GroupsPage 應有品管組頁籤");
-  assert(groupsPage.includes('tab === "users"'), "GroupsPage 應有人員頁籤");
-  assert(groupsPage.includes('tab === "basics"'), "GroupsPage 應有職稱・角色・單位頁籤");
-  assert(!groupsPage.includes('tab === "roles"'), "角色不應再是獨立頁籤");
-  assert(!groupsPage.includes('tab === "titles"'), "職稱不應再是獨立頁籤");
-  assert(!groupsPage.includes('tab === "org"'), "組織架構不應再是獨立頁籤");
-  assert(
-    !existsSync(resolve(ROOT, "src/features/groups/tabs/GroupsTabSwitch.tsx")),
-    "舊五頁籤切換元件 GroupsTabSwitch 應已刪除",
-  );
+/* ---------- 2. 五個獨立頁（v1.89.43） ---------- */
+check("2. 五個獨立頁：品管組／人員／職稱／角色／單位，各掛對應內容", () => {
+  const pageIds = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
+  for (const id of ['"people"', '"units"', '"roles"', '"titles"']) {
+    assert(pageIds.includes(id), `PageId 應含 ${id}`);
+  }
   assert(
     groupsPage.includes("<OrgStructureTab ctx={ctx} />"),
-    "品管組頁籤應掛組織架構（左選組右詳情）",
+    "品管組頁應掛組織架構（左選組右詳情）",
   );
   assert(
-    groupsPage.includes("<PeopleTab ctx={ctx} />"),
-    "人員頁籤應掛全員清單與角色總覽",
+    !groupsPage.includes("<PeopleTab ctx={ctx} />") &&
+      !groupsPage.includes("<BasicsTab ctx={ctx} />"),
+    "品管組頁不應再掛人員／基礎清單頁籤",
+  );
+  const peoplePage = readFileSync(
+    resolve(ROOT, "src/features/PeoplePage.tsx"),
+    "utf8",
   );
   assert(
-    groupsPage.includes("<BasicsTab ctx={ctx} />"),
-    "職稱・角色・單位頁籤應掛三份基礎清單",
+    peoplePage.includes("<PeopleTab ctx={ctx} />"),
+    "人員頁應掛全員清單與角色總覽",
+  );
+  const titlesPage = readFileSync(
+    resolve(ROOT, "src/features/TitlesPage.tsx"),
+    "utf8",
+  );
+  assert(
+    titlesPage.includes("<TitlesTab ctx={ctx} />"),
+    "職稱頁應掛職稱主檔清單",
+  );
+  const rolesPage = readFileSync(
+    resolve(ROOT, "src/features/RolesPage.tsx"),
+    "utf8",
+  );
+  assert(
+    rolesPage.includes("<RolesTab ctx={ctx} />"),
+    "角色頁應掛角色主檔清單",
+  );
+  const unitsPage = readFileSync(
+    resolve(ROOT, "src/features/UnitsPage.tsx"),
+    "utf8",
+  );
+  assert(
+    unitsPage.includes("<UnitsTab ctx={ctx} />"),
+    "單位頁應掛單位主檔清單",
   );
   assert(groupsPage.includes("重新整理"), "頁首應有「重新整理」按鈕（示意圖）");
+  assert(
+    app.includes('{ section: "組織與人員管理" }'),
+    "側邊欄段落標題應為「組織與人員管理」（2026-12-07 Q2 A）",
+  );
 });
 
 /* ---------- 3. 左側計數 ---------- */
@@ -282,14 +312,14 @@ check("8. 三方塊淡色區分（淡藍／淡綠／淡黃，示意圖色碼）"
   );
 });
 
-/* ---------- 9. 人員頁籤：全員清單與角色總覽（一人多列） ---------- */
-check("9. 人員頁籤：全員清單與角色總覽，一人多列", () => {
-  assert(peopleTab.includes("buildOrgRoleRows"), "人員頁籤應以組織角色列建立總覽");
-  assert(peopleTab.includes("全員清單與角色總覽"), "人員頁籤應說明為全員清單與角色總覽");
+/* ---------- 9. 人員頁：全員清單與角色總覽（一人多列） ---------- */
+check("9. 人員頁：全員清單與角色總覽，一人多列", () => {
+  assert(peopleTab.includes("buildOrgRoleRows"), "人員頁應以組織角色列建立總覽");
+  assert(peopleTab.includes("全員清單與角色總覽"), "人員頁應說明為全員清單與角色總覽");
   assert(peopleTab.includes("一人多列"), "一人兼多組／多角時應一人多列");
   assert(peopleTab.includes("openUserEdit"), "點姓名應可編輯人員資料");
-  assert(peopleTab.includes("openUserCreate"), "人員頁籤應可新增人員");
-  assert(peopleTab.includes("handleToggleStatus"), "人員頁籤應可停用／啟用");
+  assert(peopleTab.includes("openUserCreate"), "人員頁應可新增人員");
+  assert(peopleTab.includes("handleToggleStatus"), "人員頁應可停用／啟用");
 });
 
 /* ---------- 10. 文件管理篩選列搜尋按鈕 ---------- */

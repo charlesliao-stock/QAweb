@@ -1,14 +1,13 @@
 /**
- * 組織架構（示意圖「品管組與人員」頁，2026-12-06）：
- *
- * - 上方兩個子頁籤「品管組／人員」由 GroupsPage 呈現；本頁為「品管組」頁籤內容：
- *   左窄右寬兩欄——左「品管組清單」＋「新增品管組」，右「組織架構」＋三方塊。
+ * 「品管組」獨立頁內容（v1.89.43，拆自三頁籤制「品管組」頁籤）：
+ * 左窄右寬兩欄——左「品管組清單」＋「新增品管組」，右「組織架構」＋三方塊。
  * - 左側每組名稱下為「工作小組 N 個，成員 N 人」，下方註「共 N 個品管組」；
  *   無獨立單位頁籤、無舊資料遷移建議。
  * - 右側表頭為「組織架構」＋所選組名徽章＋「編輯品管組」按鈕，無說明文字。
  * - 三方塊：一、幹部（淡藍 #eef4fb／#c3d9ef）：欄位選取／角色／單位／職編／人名／操作
  *   （編輯／刪除），右上「＋新增人員（指定角色）」「刪除選取」，新增指定召集人／
- *   副召集人／執行幹事。二、工作小組（淡綠 #eaf5ee／#bfe0cc）：一個小組一個白色子方塊，
+ *   副召集人／執行幹事（v1.89.43 Q5：角色選項改讀 roles 集合，管理者新增
+ *   「品管組執行秘書」等角色後即可選用）。二、工作小組（淡綠 #eaf5ee／#bfe0cc）：一個小組一個白色子方塊，
  *   同欄位與編輯方式，右上「編輯小組」「＋新增人員（組長／組員）」「刪除選取」「刪除小組」，
  *   區塊右上「＋新增工作小組」。三、所屬單位（淡黃 #fdf6e1／#ecd9a4）：承接原單位管理，
  *   單位來源為單位主檔，矩陣每格 200px 勾選卡片、不列人數，右上為單位搜尋輸入框、
@@ -37,6 +36,7 @@ import {
 import { auditFields } from "../model/forms";
 import { toErrorMessage } from "../../../lib/errors";
 import type { GroupsCtx } from "../hooks/useGroupsCtx";
+import { groupsPageUiState } from "../model/pageUiState";
 import type { GroupRow, PreviewRow, UnitRow, UserRow } from "../model/types";
 import { BatchImporter } from "../components/BatchImporter";
 import { UNIT_HEADER, UNIT_SAMPLE } from "../importers/samples";
@@ -52,10 +52,13 @@ import {
   buildOrgRoleRows,
   canEditOrgGroup,
   checkConvenerReplacement,
+  isOfficerLevelRole,
+  isWorkgroupLevelRole,
   normalizeReportChain,
   orgRoleShortLabel,
   removeRoleFromMembership,
   resolveReportChain,
+  roleScopeOf,
   validateReportChain,
   workGroupsOf,
   type OrgGroupInput,
@@ -63,22 +66,57 @@ import {
 } from "../../../lib/orgStructure";
 import { displayRoleName } from "../../../lib/orgLevels";
 
-/** 幹部層級角色選項（新增／逐筆改角色用；顯示短名）。 */
-const OFFICER_ROLE_OPTIONS = [
+/**
+ * 幹部／工作小組層級角色選項（v1.89.43 Q5：讀 roles 集合，不寫死）：
+ * - 幹部：群組範圍（scope group）且身分屬召集人／執行幹事類
+ *   （已知召集人／副召集人／執行幹事；自訂「品管組執行秘書」等亦入列）；
+ * - 工作小組：群組範圍且組長／組員類
+ *   （已知品管組組長／品管組審查員；自訂含「組長」／「審查員」者亦入列）。
+ * 角色集合未載入（roleOptions 為空）時退回已知五角，維持舊行為；
+ * 單位級角色（如單位召集人）不進品管組頁下拉。
+ * 呈報鏈／權限推導仍以已知五角常數為準，不動。
+ */
+const FALLBACK_OFFICER_ROLE_OPTIONS = [
   { value: ORG_ROLE_CONVENER, label: "召集人" },
   { value: ORG_ROLE_VICE_CONVENER, label: "副召集人" },
   { value: ORG_ROLE_OFFICER, label: "執行幹事" },
 ] as const;
-
-/** 工作小組層級角色選項（新增／逐筆改角色用；顯示短名）。 */
-const WORKGROUP_ROLE_OPTIONS = [
+const FALLBACK_WORKGROUP_ROLE_OPTIONS = [
   { value: ORG_ROLE_LEADER, label: "組長" },
   { value: ORG_ROLE_REVIEWER, label: "組員" },
 ] as const;
 
-/* ================= 人員挑選（職編／姓名搜尋，取前 8 筆） ================= */
+function officerRoleOptions(
+  roleOptions: ReadonlyArray<{ name: string; scope?: "group" | "unit" }>,
+): ReadonlyArray<{ value: string; label: string }> {
+  if (roleOptions.length === 0) return FALLBACK_OFFICER_ROLE_OPTIONS;
+  const list = roleOptions
+    .filter(
+      (o) =>
+        (o.scope ?? roleScopeOf(o.name)) === "group" &&
+        isOfficerLevelRole(o.name),
+    )
+    .map((o) => ({ value: o.name, label: orgRoleShortLabel(o.name) }));
+  return list.length > 0 ? list : FALLBACK_OFFICER_ROLE_OPTIONS;
+}
 
-function PersonPicker({
+function workgroupRoleOptions(
+  roleOptions: ReadonlyArray<{ name: string; scope?: "group" | "unit" }>,
+): ReadonlyArray<{ value: string; label: string }> {
+  if (roleOptions.length === 0) return FALLBACK_WORKGROUP_ROLE_OPTIONS;
+  const list = roleOptions
+    .filter(
+      (o) =>
+        (o.scope ?? roleScopeOf(o.name)) === "group" &&
+        isWorkgroupLevelRole(o.name),
+    )
+    .map((o) => ({ value: o.name, label: orgRoleShortLabel(o.name) }));
+  return list.length > 0 ? list : FALLBACK_WORKGROUP_ROLE_OPTIONS;
+}
+
+/* ================= 人員挑選（職編／姓名搜尋，取前 8 筆） =================
+ * 單位編輯頁的單位角色表共用此挑選器（停用者已過濾，見 Q6）。 */
+export function PersonPicker({
   users,
   excludeStaffIds,
   disabled,
@@ -96,6 +134,8 @@ function PersonPicker({
     return users
       .filter(
         (u) =>
+          // v1.89.43 Q6：停用者不可再被選取。
+          u.status !== "停用" &&
           !excludeStaffIds.includes(u.staffId) &&
           (u.staffId.toLowerCase().includes(kw) ||
             u.name.toLowerCase().includes(kw)),
@@ -141,7 +181,7 @@ function PersonPicker({
 
 /** 角色表工具列 API：示意圖把標題與「新增人員／刪除選取」放在同一列
  *（工作小組還併入「編輯小組／刪除小組」），由呼叫端以 toolbar 決定整列內容。 */
-type OrgRoleTableToolbarApi = {
+export type OrgRoleTableToolbarApi = {
   /** 新增表單是否展開 */
   addOpen: boolean;
   onToggleAdd: () => void;
@@ -155,7 +195,10 @@ type OrgRoleTableRow = Pick<
   "staffId" | "name" | "unitCode" | "unitName" | "role" | "title"
 >;
 
-function OrgRoleTable({
+/**
+ * 角色表本體。單位編輯畫面（UnitEditBlocks）共用此表，不另 fork 一份。
+ */
+export function OrgRoleTable({
   rows,
   roleOptions,
   users,
@@ -185,6 +228,14 @@ function OrgRoleTable({
   const [checked, setChecked] = useState<string[]>([]);
   const [addRole, setAddRole] = useState(roleOptions[0]?.value ?? "");
   const [addOpen, setAddOpen] = useState(false);
+  // v1.89.43：roleOptions 由 roles 集合非同步載入——初次掛載為空時 addRole
+  // 為 ""，選項載入後若目前值不在選項內，改選第一項（避免新增時角色為空）。
+  useEffect(() => {
+    if (roleOptions.length === 0) return;
+    if (!roleOptions.some((o) => o.value === addRole)) {
+      setAddRole(roleOptions[0].value);
+    }
+  }, [roleOptions, addRole]);
   /** 正在逐筆編輯角色的列（操作欄「編輯」點後進入；選新角色即儲存）。 */
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const addRoleId = useId();
@@ -436,8 +487,11 @@ function OrgUnitMatrix({
   const editCodeValid = editCode && memberCodes.has(editCode) ? editCode : "";
   const visibleUnits = useMemo(() => {
     const kw = search.trim().toLowerCase();
-    const all = [...units].sort((a, b) =>
-      a.name.localeCompare(b.name, "zh-Hant"),
+    // v1.89.43：已包含集中上方、未包含集中下方（各組內再按名稱排序）。
+    const all = [...units].sort(
+      (a, b) =>
+        (memberCodes.has(a.code) ? 0 : 1) - (memberCodes.has(b.code) ? 0 : 1) ||
+        a.name.localeCompare(b.name, "zh-Hant"),
     );
     if (!kw) return all;
     return all.filter(
@@ -445,7 +499,7 @@ function OrgUnitMatrix({
         u.code.toLowerCase().includes(kw) ||
         u.name.toLowerCase().includes(kw),
     );
-  }, [units, search]);
+  }, [units, search, memberCodes]);
   // D9：刪除選取只刪「矩陣上勾選」的單位——以目前畫面可見且已勾選者為準，
   // 不再傳全部已加入單位（搜尋過濾時，被隱藏的已加入單位會保留）。
   const visibleMemberCodes = useMemo(
@@ -774,6 +828,8 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     units,
     user,
     isAdmin,
+    roleOptions,
+    roleMeta,
     loadMaster,
     loadUsers,
     onAction,
@@ -792,7 +848,15 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     handleGroupUnitToggle,
   } = ctx;
 
-  const [selectedGroupId, setSelectedGroupId] = useState("");
+  // v1.89.43 Q5 A：選中的品管組以快取為初始值、異動同步寫回，切頁回來還在；
+  // 快取的組已被刪除時退回第一組。
+  const [selectedGroupId, setSelectedGroupIdState] = useState(
+    groupsPageUiState.selectedGroupId,
+  );
+  const setSelectedGroupId = (id: string) => {
+    groupsPageUiState.selectedGroupId = id;
+    setSelectedGroupIdState(id);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [newWorkGroupName, setNewWorkGroupName] = useState("");
@@ -807,7 +871,12 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   }, []);
 
   useEffect(() => {
-    if (!selectedGroupId && groups.length > 0) setSelectedGroupId(groups[0].id);
+    if (groups.length === 0) return;
+    if (
+      !selectedGroupId ||
+      !groups.some((g) => g.id === selectedGroupId)
+    )
+      setSelectedGroupId(groups[0].id);
   }, [groups, selectedGroupId]);
 
   const selectedGroup = groups.find((g) => g.id === selectedGroupId) ?? null;
@@ -826,14 +895,15 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   );
 
   // 本組組織角色列：幹部＝品管組層級列，工作小組＝各小組列。
+  // v1.89.43 Q5：角色分類改讀 roles 集合（roleMeta 供 scope 判定）。
   const orgRows = useMemo(
     () =>
       selectedGroup
-        ? buildOrgRoleRows(users, orgGroups, units).filter(
+        ? buildOrgRoleRows(users, orgGroups, units, roleMeta).filter(
             (r) => r.groupId === selectedGroup.id,
           )
         : [],
-    [users, orgGroups, units, selectedGroup],
+    [users, orgGroups, units, roleMeta, selectedGroup],
   );
   const officerRows = orgRows.filter((r) => r.workGroupId === "");
 
@@ -875,6 +945,11 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   async function handleAddRole(groupId: string, role: string, staffId: string) {
     const target = users.find((u) => u.staffId === staffId);
     if (!target || !user) return;
+    // v1.89.43 Q6：停用者不可再被選取（PersonPicker 已過濾，此為後端防線）。
+    if (target.status === "停用") {
+      setError(`人員 ${maskName(target.name)}（${staffId}）已停用，無法再指派角色。`);
+      return;
+    }
     // Q1 A：召集人一位——已有現任者且加入另一人時，先提示原因、確認後才取代。
     if (role === ORG_ROLE_CONVENER) {
       const check = checkConvenerReplacement(users, groupId, staffId);
@@ -948,6 +1023,11 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   ) {
     const target = users.find((u) => u.staffId === staffId);
     if (!target || !user || oldRole === newRole) return;
+    // v1.89.43 Q6：停用者不可再被指派角色（改角色亦同）。
+    if (target.status === "停用") {
+      setError(`人員 ${maskName(target.name)}（${staffId}）已停用，無法再變更角色。`);
+      return;
+    }
     if (newRole === ORG_ROLE_CONVENER) {
       const check = checkConvenerReplacement(users, groupId, staffId);
       if (!check.ok) {
@@ -1249,7 +1329,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
           <section className="panel org-block-officers">
             <OrgRoleTable
               rows={officerRows}
-              roleOptions={OFFICER_ROLE_OPTIONS}
+              roleOptions={officerRoleOptions(roleOptions)}
               users={users}
               editable={canEditSelected}
               busy={busy}
@@ -1333,7 +1413,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                 <div key={wg.id} className="org-workgroup">
                   <OrgRoleTable
                     rows={orgRows.filter((r) => r.workGroupId === wg.id)}
-                    roleOptions={WORKGROUP_ROLE_OPTIONS}
+                    roleOptions={workgroupRoleOptions(roleOptions)}
                     users={users}
                     editable={canEditSelected}
                     busy={busy}

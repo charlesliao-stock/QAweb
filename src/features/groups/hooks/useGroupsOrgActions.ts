@@ -142,7 +142,11 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
       mergedFromUnitCodes: [...row.mergedFromUnitCodes],
     });
     setUnitError("");
+    // v1.89.43：單位編輯改跳獨立頁（unit-edit PageId，三方塊直向排列、
+    // 版式比照品管組頁），不再彈 UnitFormTab Modal；unitView 仍設為 edit，
+    // 供編輯頁的基本資料表單與 handleUnitSave 的 edit 分支共用。
     setUnitView({ kind: "edit", code });
+    props.onOpenUnitEditPage?.(code);
   }
 
   async function handleUnitSave() {
@@ -552,40 +556,19 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
       onAction("無權限檢查人員使用情形，請聯絡系統管理員刪除");
       return;
     }
-    const impact =
-      affected.length > 0
-        ? `將有 ${affected.length} 位人員的職稱變成空白（不保留舊值）`
-        : "目前無人員使用此職稱";
+    // v1.89.43 R4 A：刪除職稱時已有成員，擋下，須先移除成員（不再把成員職稱清空）。
+    if (affected.length > 0) {
+      onAction(
+        `職稱「${row.name}」已有 ${affected.length} 位人員使用，請先移除成員再刪除職稱`,
+      );
+      return;
+    }
     const ok = window.confirm(
-      `確定刪除職稱「${row.name}」？${impact}，此動作無法復原。`,
+      `確定刪除職稱「${row.name}」？目前無人員使用此職稱，此動作無法復原。`,
     );
     if (!ok) return;
     try {
       const db = getFirebaseDb();
-      if (affected.length > 0) {
-        const ops: Array<(b: WriteBatch) => void> = [];
-        affected.forEach((u) => {
-          ops.push((b) => {
-            b.update(doc(db, "users", u.staffId), {
-              title: "",
-              titleId: "",
-              ...auditFields(user.staffId, false),
-            });
-            b.set(doc(collection(db, "auditLogs")), {
-              actor: user.staffId,
-              actorName: user.name,
-              action: "人員職稱異動",
-              targetType: "user",
-              targetId: u.staffId,
-              detail: `職稱刪除：職編 ${u.staffId} 職稱「${row.name}」→空白`,
-              before: { titleId: u.titleId, title: u.title },
-              after: { titleId: "", title: "" },
-              createdAt: serverTimestamp(),
-            });
-          });
-        });
-        await commitInBatches(ops);
-      }
       const batch = writeBatch(db);
       batch.delete(doc(db, "titles", row.id));
       // v1.39.2：刪除職稱一併刪除其權限範本（單位類同名文件）
@@ -596,20 +579,13 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
         action: "職稱刪除",
         targetType: "title",
         targetId: row.id,
-        detail:
-          affected.length > 0
-            ? `刪除職稱「${row.name}」（${affected.length} 位人員的職稱已變空白）`
-            : `刪除職稱「${row.name}」`,
+        detail: `刪除職稱「${row.name}」`,
         before: { name: row.name },
         after: null,
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      onAction(
-        affected.length > 0
-          ? `職稱「${row.name}」已刪除（${affected.length} 位人員的職稱已變空白）`
-          : `職稱「${row.name}」已刪除`,
-      );
+      onAction(`職稱「${row.name}」已刪除`);
       await loadTitles();
       await loadUsers();
     } catch (error) {

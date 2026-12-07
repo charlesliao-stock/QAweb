@@ -4,13 +4,15 @@
  * 2. 文件頁補 reviewGuard（比照指標頁）：審查中案件存在時審閱／修訂／廢止入口停用並顯示
  *    「請先到「待我審核」追蹤」；編輯基本資料不經守衛、直接改。
  * 3. 操作選單不透明：純白底＋深陰影（示意圖 #actionMenu）；文件清單面板右緣內收 34px，≤760px 歸 0。
- * 4. 職稱・角色・單位改左右版：左邊三方塊、右邊對應清單（重用現行渲染／表單）。
+ * 4. v1.89.43：職稱・角色・單位左右版拆除，改為三個獨立頁
+ *    （TitlesTab／RolesTab／UnitsTab，各掛於 TitlesPage／RolesPage／UnitsPage）：
+ *    左邊三方塊切換（masterCat）移除，各頁直接顯示對應清單（重用現行渲染／表單）。
  * 5. 刪除不擋刪：職稱／單位刪除確認框寫明影響人數，刪後人員職稱／單位變空白；合併歷史來源防呆保留。
  * 6. 單位類別：units 加 category 欄位（表單／載入／儲存／匯入／rules 註解皆含）。
  * 7. 單位↔人員互連：單位成員頁含職編／人名／職稱三欄；人員清單單位欄可點進單位成員頁；
  *    人員清單列同時顯示職稱與單位。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { ROOT } from "./lib/paths.mjs";
@@ -31,7 +33,9 @@ const docs = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8
 const inds = readFileSync(resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
 const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
 const css = readFileSync(resolve(ROOT, "src/styles/shared-components.css"), "utf8");
-const basics = readFileSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx"), "utf8");
+const unitsTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/UnitsTab.tsx"), "utf8");
+const titlesTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/TitlesTab.tsx"), "utf8");
+const rolesTab = readFileSync(resolve(ROOT, "src/features/groups/tabs/RolesTab.tsx"), "utf8");
 const orgActions = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsOrgActions.ts"), "utf8");
 const memberActions = readFileSync(resolve(ROOT, "src/features/groups/hooks/useGroupsMemberActions.ts"), "utf8");
 const types = readFileSync(resolve(ROOT, "src/features/groups/model/types.ts"), "utf8");
@@ -91,35 +95,42 @@ check("3. ListPanel 接受 className（共用元件最小擴充）", () => {
   has(ui, "className?: string;", "ListPanel 缺少 className 參數");
 });
 
-/* ---------- 4. 左右版骨架 ---------- */
-check("4. 左右版：左三方塊＋右明細", () => {
-  has(basics, 'className="org-layout"', "須重用組織架構 .org-layout 左右版");
-  has(basics, "org-side-item", "左邊方塊須沿用 .org-side-item");
-  has(basics, 'useState<MasterCat>("titles")', "預設須為職稱");
-  for (const cat of ["titles", "roles", "units"]) {
-    has(basics, `"${cat}"`, `左邊方塊缺少 ${cat}`);
+/* ---------- 4. 三個獨立頁（v1.89.43，左右版拆除） ---------- */
+check("4. 三獨立頁：各直接顯示對應清單，不再有左邊三方塊切換", () => {
+  assert(
+    !existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
+    "BasicsTab.tsx 應已刪除",
+  );
+  for (const [file, tab] of [
+    ["TitlesPage.tsx", "TitlesTab"],
+    ["RolesPage.tsx", "RolesTab"],
+    ["UnitsPage.tsx", "UnitsTab"],
+  ]) {
+    const pageSrc = readFileSync(resolve(ROOT, `src/features/${file}`), "utf8");
+    has(pageSrc, `<${tab} ctx={ctx} />`, `${file} 應掛 ${tab}`);
   }
-  has(basics, "共 {masterCounts[cat]} 項", "方塊須顯示項數");
-  has(basics, "renderTitleTable", "職稱須重用現行層級分組表");
-  has(basics, "renderRoleTable", "角色須重用現行層級分組表");
-  has(basics, "openTitleCreate", "職稱新增入口須保留");
-  has(basics, "openUnitCreate", "單位新增入口須保留");
-  has(basics, "尚無職稱", "空狀態文案不應被重構誤刪");
+  lacks(titlesTab, "masterCat", "職稱頁不應再有三方塊切換狀態");
+  lacks(rolesTab, "masterCat", "角色頁不應再有三方塊切換狀態");
+  lacks(unitsTab, "masterCat", "單位頁不應再有三方塊切換狀態");
+  has(titlesTab, "renderTitleTable", "職稱須重用現行層級分組表");
+  has(rolesTab, "renderRoleTable", "角色須重用現行層級分組表");
+  has(titlesTab, "openTitleCreate", "職稱新增入口須保留");
+  has(unitsTab, "openUnitCreate", "單位新增入口須保留");
+  has(titlesTab, "尚無職稱", "空狀態文案不應被重構誤刪");
 });
 
-/* ---------- 5. 刪除不擋刪＋同步清空 ---------- */
-check("5. 職稱／單位刪除不擋刪、確認寫影響、刪後變空白", () => {
-  lacks(orgActions, "尚有人員使用，無法刪除", "職稱刪除不應再擋刪");
+/* ---------- 5. 刪除：職稱／角色有成員擋下（R4 A，2026-12-07，翻轉舊「不擋刪＋同步清空」）；單位維持不擋刪 ---------- */
+check("5. 職稱／角色刪除有成員擋下（R4 A）；單位刪除維持不擋刪、確認寫影響、刪後變空白", () => {
+  has(orgActions, "請先移除成員再刪除職稱", "職稱刪除有成員時應擋下並提示先移除成員");
+  lacks(orgActions, "將有 ${affected.length} 位人員的職稱變成空白", "職稱刪除不應再把成員職稱清空");
+  has(memberActions, "請先移除成員再刪除角色", "角色刪除有成員時應擋下並提示先移除成員");
   lacks(orgActions, "尚有人員歸屬，無法刪除", "單位刪除不應再擋刪");
-  has(orgActions, "將有 ${affected.length} 位人員的職稱變成空白", "職稱刪除確認須寫影響人數");
   has(orgActions, "將有 ${affected.length} 位人員的單位變成空白", "單位刪除確認須寫影響人數");
-  has(orgActions, "title: \"\",", "職稱刪除須清空人員 title");
-  has(orgActions, "titleId: \"\",", "職稱刪除須清空人員 titleId");
   has(orgActions, "unitCode: \"\",", "單位刪除須清空人員 unitCode");
   has(orgActions, "合併歷史來源，請先調整沿革設定，不能刪除", "合併歷史來源防呆須保留");
 });
-check("5. 角色刪除維持不擋刪＋逐人移除", () => {
-  has(memberActions, "removeRoleFromUser", "角色刪除須逐人移除角色");
+check("5. 角色成員移出仍用 removeRoleFromUser（批次移出）", () => {
+  has(memberActions, "removeRoleFromUser", "角色成員移出須用 removeRoleFromUser");
 });
 
 /* ---------- 6. 單位類別 ---------- */
@@ -132,12 +143,12 @@ check("6. 單位類別欄位貫穿型別／表單／載入／儲存", () => {
   has(unitForm, "unit-category-list", "類別欄須附既有類別 datalist");
 });
 check("6. 單位清單按類別分組／篩選", () => {
-  has(basics, "unitCatFilter", "須有類別篩選狀態");
-  has(basics, "類別篩選", "須有類別篩選下拉");
-  has(basics, "unitGroups", "須按類別分組");
-  has(basics, "master-group-head", "須有分組標題");
-  has(basics, "<th>類別</th>", "單位表須有類別欄");
-  has(basics, "未分類", "無類別須歸未分類組");
+  has(unitsTab, "unitCatFilter", "須有類別篩選狀態");
+  has(unitsTab, "類別篩選", "須有類別篩選下拉");
+  has(unitsTab, "unitGroups", "須按類別分組");
+  has(unitsTab, "master-group-head", "須有分組標題");
+  has(unitsTab, "<th>類別</th>", "單位表須有類別欄");
+  has(unitsTab, "未分類", "無類別須歸未分類組");
 });
 check("6. 單位匯入可選類別欄（舊版三欄檔仍可匯入）", () => {
   has(orgImport, '類別: "category"', "匯入標題對應須含類別");

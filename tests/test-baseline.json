@@ -392,6 +392,18 @@
     "scripts/test-v1.89.42-role-display.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.43-groups-split-pages.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.43-org-personnel.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.43-role-title-members.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

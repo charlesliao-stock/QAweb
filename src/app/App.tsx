@@ -57,6 +57,19 @@ const DocumentsPage = lazy(() =>
 const GroupsPage = lazy(() =>
   import("../features/GroupsPage").then((m) => ({ default: m.GroupsPage })),
 );
+// v1.89.43：品管組與人員拆為五個獨立頁（Q1–Q8）；品管組沿用 groups，
+const PeoplePage = lazy(() =>
+  import("../features/PeoplePage").then((m) => ({ default: m.PeoplePage })),
+);
+const TitlesPage = lazy(() =>
+  import("../features/TitlesPage").then((m) => ({ default: m.TitlesPage })),
+);
+const RolesPage = lazy(() =>
+  import("../features/RolesPage").then((m) => ({ default: m.RolesPage })),
+);
+const UnitsPage = lazy(() =>
+  import("../features/UnitsPage").then((m) => ({ default: m.UnitsPage })),
+);
 const PermissionManagementPage = lazy(() =>
   import("../features/PermissionManagementPage").then((m) => ({
     default: m.PermissionManagementPage,
@@ -93,7 +106,7 @@ const SchedulePage = lazy(() =>
 );
 import type { PageId } from "../types";
 import type { OverviewAction, OverviewRow } from "../lib/indicatorOverview";
-import type { GroupsTab, OrgMemberTarget } from "../features/GroupsPage";
+import type { OrgMemberTarget } from "../features/GroupsPage";
 import { toErrorMessage } from "../lib/errors";
 
 type CapaLaunchContext = {
@@ -125,8 +138,17 @@ const NAV_GROUPS = [
       // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
       { id: "overview", label: "指標管理", kind: "overview" as BottomNavIconKind },
-      // 品管組與人員（示意圖導覽順序：總覽／文件管理／指標管理／品管組與人員／待我審核）。
-      { id: "groups", label: "品管組與人員", kind: "groups" as BottomNavIconKind },
+      // v1.89.43：品管組與人員拆為五個獨立頁（2026-12-07 Q1 A／Q2 A）：
+      // 總入口「組織與人員管理」留作段落標題（非頁面），其下為五頁入口
+      // （順序：品管組、單位、人員、角色、職稱；品管組沿用 groups，其餘新 id；
+      // 五頁共用 page.groups 權限，見 permissions.ts）。
+      // 示意圖導覽順序：總覽／文件管理／指標管理／組織與人員管理／待我審核。
+      { section: "組織與人員管理" },
+      { id: "groups", label: "品管組", kind: "groups" as BottomNavIconKind },
+      { id: "units", label: "單位", kind: "groups" as BottomNavIconKind },
+      { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
+      { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
+      { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
       // v1.89.27：待我審核（審查表案待辦，沿用文件管理權限）。
       { id: "my-review", label: "待我審核", kind: "audit" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
@@ -606,14 +628,34 @@ function Sidebar({
         </div>
         <nav className="main-nav" aria-label="主要導覽">
           {NAV_GROUPS.map((group) => {
-            const visibleItems = group.items.filter((item) =>
-              canViewPage(item.id as PageId),
-            );
+            // v1.89.43：段落標題（{ section }）只在它後面、下一段落前至少一頁
+            // 可見時才顯示；頁面入口依權限過濾。
+            const visibleItems = group.items.filter((item, idx) => {
+              if ("section" in item) {
+                for (let i = idx + 1; i < group.items.length; i++) {
+                  const next = group.items[i];
+                  if ("section" in next) break;
+                  if (canViewPage(next.id as PageId)) return true;
+                }
+                return false;
+              }
+              return canViewPage(item.id as PageId);
+            });
             if (visibleItems.length === 0) return null;
             return (
               <div className="nav-group" key={group.label}>
                 <span className="nav-group-label">{group.label}</span>
                 {visibleItems.map((item) => {
+                  if ("section" in item) {
+                    return (
+                      <span
+                        key={item.section}
+                        className="nav-group-label nav-section-label"
+                      >
+                        {item.section}
+                      </span>
+                    );
+                  }
                   return (
                     <button
                       key={item.id}
@@ -685,9 +727,15 @@ function Shell() {
   const { user, loading, needsPasswordChange, logout } = useAuth();
   const { can, ready: permissionsReady } = usePermissions();
   const [page, setPage] = useState<PageId>("dashboard");
-  // v1.86.0：人員管理頁籤（獨立頁返回時回到原本頁籤）＋成員／單位管理獨立頁目標
-  const [groupsTab, setGroupsTab] = useState<GroupsTab>("groups");
+  // v1.89.43（2026-12-07 返回規則）：成員／單位管理子頁返回一律回上一層
+  // （呼叫它的那一頁），取代舊 Q4 B「一律回人員頁」。
+  // 角色成員←角色頁、職稱成員←職稱頁、單位成員←單位頁、
+  // 督導負責單位←職稱成員頁（經 parent 鏈，見 handleMemberBack）、
+  // 單位編輯←單位頁。
   const [memberTarget, setMemberTarget] = useState<OrgMemberTarget | null>(null);
+  /** 成員子頁的上一層頁（title-units 另由 parent 鏈回職稱成員頁）。 */
+  const memberOwnerPage = (kind: OrgMemberTarget["kind"]): PageId =>
+    kind === "role" ? "roles" : kind === "title" ? "titles" : kind === "unit" ? "units" : "titles";
   const memberPageId: PageId | null = memberTarget
     ? memberTarget.kind === "role"
       ? "role-members"
@@ -710,10 +758,11 @@ function Shell() {
     );
   }, []);
   const closeMemberPage = useCallback(() => {
+    // v1.89.43 返回規則：回上一層（呼叫它的那一頁），不再回人員頁。
+    setPage(memberTarget ? memberOwnerPage(memberTarget.kind) : "roles");
     setMemberTarget(null);
-    setPage("groups");
-  }, []);
-  // v1.87.0：成員管理下層頁（職稱下層／督導單位）的返回先回上層，沒有上層才回人員管理
+  }, [memberTarget]);
+  // v1.87.0：成員管理下層頁（職稱下層／督導單位）的返回先回上層，沒有上層才回上一層（見 closeMemberPage）
   const handleMemberBack = useCallback(() => {
     if (memberTarget?.parent) {
       openMemberPage(memberTarget.parent);
@@ -721,9 +770,25 @@ function Shell() {
     }
     closeMemberPage();
   }, [memberTarget, openMemberPage, closeMemberPage]);
-  // 獨立頁是「品管組與人員」的子頁：側邊欄／手機導覽仍標示品管組與人員為使用中
+  // v1.89.43 返回規則：單位編輯獨立頁由單位頁進入，返回回單位頁。
+  const [unitEditCode, setUnitEditCode] = useState<string | null>(null);
+  const openUnitEditPage = useCallback((code: string) => {
+    setUnitEditCode(code);
+    setPage("unit-edit");
+  }, []);
+  const closeUnitEditPage = useCallback(() => {
+    setUnitEditCode(null);
+    setPage("units");
+  }, []);
+  // 子頁是呼叫它的那一頁的子頁：側邊欄／手機導覽標示上一層為使用中
+  // （角色成員→角色、職稱成員→職稱、單位成員→單位、
+  // 督導負責單位→職稱、單位編輯→單位）。
   const navPage: PageId =
-    memberPageId && page === memberPageId ? "groups" : page;
+    memberPageId && page === memberPageId
+      ? memberOwnerPage(memberTarget!.kind)
+      : page === "unit-edit"
+        ? "units"
+        : page;
   const [capaLaunch, setCapaLaunch] = useState<CapaLaunchContext | null>(null);
   const clearCapaLaunch = useCallback(() => setCapaLaunch(null), []);
   // 指標管理帶入的各頁 initial 參數（切頁時帶入，離開該頁即清除；
@@ -765,7 +830,7 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "people", "titles", "roles", "units", "admin", "permissions"];
   // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -894,7 +959,9 @@ function Shell() {
   useEffect(() => {
     if (!permissionsReady || canViewPage(page)) return;
     const pageIds: PageId[] = [];
-    NAV_GROUPS.forEach((group) => group.items.forEach((item) => pageIds.push(item.id as PageId)));
+    NAV_GROUPS.forEach((group) => group.items.forEach((item) => {
+      if ("id" in item) pageIds.push(item.id as PageId);
+    }));
     const firstAccessible = pageIds.find((target) => canViewPage(target));
     if (firstAccessible) setPage(firstAccessible);
   }, [canViewPage, page, permissionsReady]);
@@ -1104,9 +1171,50 @@ function Shell() {
                 {page === "groups" && (
                   <GroupsPage
                     onAction={notify}
-                    initialTab={groupsTab}
-                    onTabChange={setGroupsTab}
                     onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                  />
+                )}
+                {page === "people" && (
+                  <PeoplePage
+                    page="people"
+                    onAction={notify}
+                    onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                  />
+                )}
+                {page === "titles" && (
+                  <TitlesPage
+                    page="titles"
+                    onAction={notify}
+                    onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                  />
+                )}
+                {page === "roles" && (
+                  <RolesPage
+                    page="roles"
+                    onAction={notify}
+                    onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                  />
+                )}
+                {page === "units" && (
+                  <UnitsPage
+                    page="units"
+                    onAction={notify}
+                    onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                  />
+                )}
+                {page === "unit-edit" && unitEditCode && (
+                  <GroupsPage
+                    key={`unit-edit:${unitEditCode}`}
+                    onAction={notify}
+                    unitEditCode={unitEditCode}
+                    onOpenMemberPage={openMemberPage}
+                    onOpenUnitEditPage={openUnitEditPage}
+                    onCloseUnitEditPage={closeUnitEditPage}
                   />
                 )}
                 {memberTarget && memberPageId && page === memberPageId && (
@@ -1115,7 +1223,6 @@ function Shell() {
                     // 使 managing* state 從新的 memberPage 重新帶入
                     key={`${memberPageId}:${memberTarget.id}`}
                     onAction={notify}
-                    initialTab={groupsTab}
                     memberPage={memberTarget}
                     onOpenMemberPage={openMemberPage}
                     onBackToGroups={handleMemberBack}
@@ -1184,7 +1291,11 @@ function Shell() {
                 { id: "schedule", label: "排程", kind: "schedule" as BottomNavIconKind },
                 { id: "capa", label: "CAPA", kind: "capa" as BottomNavIconKind },
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },
-                { id: "groups", label: "品管組與人員", kind: "groups" as BottomNavIconKind },
+                { id: "groups", label: "品管組", kind: "groups" as BottomNavIconKind },
+                { id: "units", label: "單位", kind: "groups" as BottomNavIconKind },
+                { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
+                { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
+                { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
                 { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
                 { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
               ].filter((item) => canViewPage(item.id as PageId)).map((item) => {

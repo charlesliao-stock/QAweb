@@ -15,6 +15,9 @@ export function MemberChecklist({
   actionLabel,
   rowActionLabel,
   onRowAction,
+  // v1.89.43：逐列編輯／刪除（職稱成員管理操作欄用；未傳則不顯示該按鈕）
+  onRowEdit,
+  onRowDelete,
   items,
   checked,
   onToggle,
@@ -33,6 +36,8 @@ export function MemberChecklist({
   actionLabel?: string;
   rowActionLabel?: string;
   onRowAction?: (id: string) => void;
+  onRowEdit?: (id: string) => void;
+  onRowDelete?: (id: string) => void;
   items: { id: string; label: string; sub?: string; fields?: Record<string, string> }[];
   checked: string[];
   onToggle: (id: string, next: boolean) => void;
@@ -92,6 +97,23 @@ export function MemberChecklist({
                     ))}
                     {actionLabel != null && (
                       <td>
+                        {onRowEdit && (
+                          <button
+                            className="text-button"
+                            onClick={() => onRowEdit(it.id)}
+                          >
+                            編輯
+                          </button>
+                        )}{" "}
+                        {onRowDelete && (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => onRowDelete(it.id)}
+                          >
+                            刪除
+                          </button>
+                        )}{" "}
                         {onRowAction ? (
                           <button
                             className="text-button"
@@ -100,7 +122,7 @@ export function MemberChecklist({
                             {rowActionLabel ?? "管理"}
                           </button>
                         ) : (
-                          "—"
+                          !onRowEdit && !onRowDelete && "—"
                         )}
                       </td>
                     )}

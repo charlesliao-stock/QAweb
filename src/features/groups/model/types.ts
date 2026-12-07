@@ -3,19 +3,16 @@ import type { Membership } from "../../../lib/roleIdentity";
 
 /** v1.21：組織與設定重整為五區（人員／角色／職稱／群組）；組織架構為第五區（2026-12-05）；
  * 2026-12-06：單位管理併入組織架構的「所屬單位」，不再有獨立「單位」頁籤。
- * 示意圖（2026-12-06）：品管組與人員頁有「品管組／人員／職稱・角色・單位」三個子頁籤，
- * 品管組頁籤即組織架構（左選組右詳情），人員頁籤為全員清單與角色總覽；
- * 職稱・角色・單位頁籤為三份基礎清單（職稱、角色含審查員、單位）連同人數的維護入口。 */
-export type Tab = "groups" | "users" | "basics";
-
-export type GroupsTab = Tab;
+ * v1.89.43（2026-12-07）：三頁籤制拆除，品管組／人員／職稱／角色／單位
+ * 改為五個獨立 PageId（見 src/types.ts）；Tab／GroupsTab 型別同步刪除，
+ * 各頁內部 tab 衍生值改由 GroupsPageProps.page 決定（見 useGroupsState）。 */
 
 /** v1.86.0：成員管理獨立頁的目標（角色／職稱各一頁）；v1.86.1：單位也改跳獨立頁；v1.87.0：職稱下層（parent 為上層頁）與督導負責單位（title-units）；
  * 2026-12-06：品管組單位管理（kind "group"）併入組織架構，不再有獨立入口。 */
 export interface OrgMemberTarget {
   kind: "role" | "title" | "unit" | "title-units";
   id: string;
-  /** 下層頁返回的上層頁（無＝回人員管理） */
+  /** 下層頁返回的上層頁（無＝回上一層主頁：角色／職稱／單位頁，見 App memberOwnerPage） */
   parent?: OrgMemberTarget;
 }
 
@@ -25,6 +22,9 @@ export interface GroupRow {
   unitCount: number;
   /** 組織架構（2026-12-05，Q5 A）：有值＝工作小組（指向所屬品管組）；空＝品管組。 */
   parentGroupId?: string;
+  /** v1.89.43：有值＝單位層級工作小組（指向所屬單位代號）；與品管組
+   * 工作小組分屬兩套（Q4 B），loader 分流時明確排除。 */
+  unitCode?: string;
   /** 組織架構（Q13 B）：自訂呈報鏈（層級名陣列）；未填＝預設鏈。 */
   reportChain?: string[];
   /** 組織架構（Q7 C）：遷移建議確認紀錄。 */
@@ -44,6 +44,8 @@ export interface UnitRow {
   groupIds: string[];
   mergedFromUnitCodes: string[];
   groupName: string;
+  /** v1.89.43 Q8 A：所屬品管組名稱全列（依 groupIds 順序；無所屬時為空陣列）。 */
+  groupNames: string[];
   memberCount: number | null;
 }
 

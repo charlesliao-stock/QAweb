@@ -9,8 +9,9 @@
  *    篩選改動只改草稿，按搜尋才套用（沿用文件管理查詢後顯示的做法）。
  * 3. 組織架構幹部／工作小組表格補上「職稱」欄；新增／編輯人員視窗可同時
  *    指定角色與職稱（UserFormTab 既有，不重寫）。
- * 4. 新增「職稱・角色・單位」頁籤：三份基礎清單（職稱、角色含審查員、單位）
- *    連同各自人數一併保留維護；職稱／角色沿用既有層級分組表，單位沿用單位主檔。
+ * 4. v1.89.43：三頁籤制拆除，「職稱・角色・單位」頁籤改為三個獨立頁
+ *    （TitlesPage／RolesPage／UnitsPage，各掛 TitlesTab／RolesTab／UnitsTab）；
+ *    職稱、角色、單位三份基礎清單連同各自人數一併保留維護。
  * 5. 呈報鏈設定入口找回：組織架構頁「四、呈報鏈」區塊（品管組層級）＋各工作
  *    小組方塊內；寫回 groups 文件 reportChain 欄位，rules 已放行（不需改 rules）。
  */
@@ -45,8 +46,16 @@ const page = readFileSync(
   resolve(ROOT, "src/features/GroupsPage.tsx"),
   "utf8",
 );
-const basics = readFileSync(
-  resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx"),
+const titlesTab = readFileSync(
+  resolve(ROOT, "src/features/groups/tabs/TitlesTab.tsx"),
+  "utf8",
+);
+const rolesTab = readFileSync(
+  resolve(ROOT, "src/features/groups/tabs/RolesTab.tsx"),
+  "utf8",
+);
+const unitsTab = readFileSync(
+  resolve(ROOT, "src/features/groups/tabs/UnitsTab.tsx"),
   "utf8",
 );
 const userForm = readFileSync(
@@ -159,14 +168,39 @@ check("3b. 新增／編輯人員視窗可同時指定角色與職稱", () => {
   assert(userForm.includes("userForm.titleId"), "人員視窗應以職稱主檔 titles 選職稱");
 });
 
-/* ---------- 4. 職稱・角色・單位頁籤 ---------- */
-check("4. 第三頁籤「職稱・角色・單位」存在且掛載", () => {
-  assert(page.includes('tab === "basics"'), "GroupsPage 應有 basics 頁籤");
-  assert(page.includes("職稱・角色・單位"), "頁籤文字應為「職稱・角色・單位」");
-  assert(page.includes("<BasicsTab ctx={ctx} />"), "basics 頁籤應掛 BasicsTab");
+/* ---------- 4. 職稱／角色／單位三個獨立頁（v1.89.43，拆自 BasicsTab） ---------- */
+check("4. 職稱／角色／單位三個獨立頁存在且各掛對應清單", () => {
   assert(
-    existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
-    "BasicsTab.tsx 應存在",
+    !page.includes('tab === "basics"'),
+    "GroupsPage 不應再有 basics 頁籤",
+  );
+  assert(
+    !existsSync(resolve(ROOT, "src/features/groups/tabs/BasicsTab.tsx")),
+    "BasicsTab.tsx 應已刪除（拆為三頁）",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/TitlesPage.tsx")),
+    "TitlesPage.tsx 應存在",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/RolesPage.tsx")),
+    "RolesPage.tsx 應存在",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/UnitsPage.tsx")),
+    "UnitsPage.tsx 應存在",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/groups/tabs/TitlesTab.tsx")),
+    "TitlesTab.tsx 應存在",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/groups/tabs/RolesTab.tsx")),
+    "RolesTab.tsx 應存在",
+  );
+  assert(
+    existsSync(resolve(ROOT, "src/features/groups/tabs/UnitsTab.tsx")),
+    "UnitsTab.tsx 應存在",
   );
   assert(
     existsSync(resolve(ROOT, "src/features/groups/tabs/titles/TitleFormTab.tsx")),
@@ -177,35 +211,35 @@ check("4. 第三頁籤「職稱・角色・單位」存在且掛載", () => {
 });
 
 check("4b. 職稱清單：層級分組表＋人數＋新增／匯入", () => {
-  assert(basics.includes('title="職稱"'), "基礎清單應有職稱區");
-  assert(basics.includes("renderTitleTable"), "職稱應沿用既有層級分組表");
-  assert(basics.includes("titleSections"), "職稱應按層級分組");
-  assert(basics.includes("userCount"), "職稱清單應含人數");
-  assert(basics.includes("新增職稱"), "職稱區應有新增入口");
-  assert(basics.includes("<TitleImportBar ctx={ctx} />"), "職稱區應有批次匯入");
+  assert(titlesTab.includes('title="職稱"'), "基礎清單應有職稱區");
+  assert(titlesTab.includes("renderTitleTable"), "職稱應沿用既有層級分組表");
+  assert(titlesTab.includes("titleSections"), "職稱應按層級分組");
+  assert(titlesTab.includes("userCount"), "職稱清單應含人數");
+  assert(titlesTab.includes("新增職稱"), "職稱區應有新增入口");
+  assert(titlesTab.includes("<TitleImportBar ctx={ctx} />"), "職稱區應有批次匯入");
 });
 
 check("4c. 角色清單：層級分組表＋人數（含審查員）＋新增／匯入", () => {
-  assert(basics.includes('title="角色"'), "基礎清單應有角色區");
-  assert(basics.includes("renderRoleTable"), "角色應沿用既有層級分組表");
-  assert(basics.includes("roleSections"), "角色應按層級分組");
-  assert(basics.includes("memberCount"), "角色清單應含成員數");
-  assert(basics.includes("新增角色"), "角色區應有新增入口");
-  assert(basics.includes("<RoleImportBar ctx={ctx} />"), "角色區應有批次匯入");
-  assert(basics.includes("handleRoleCreate"), "角色新增應沿用既有 handleRoleCreate");
+  assert(rolesTab.includes('title="角色"'), "基礎清單應有角色區");
+  assert(rolesTab.includes("renderRoleTable"), "角色應沿用既有層級分組表");
+  assert(rolesTab.includes("roleSections"), "角色應按層級分組");
+  assert(rolesTab.includes("memberCount"), "角色清單應含成員數");
+  assert(rolesTab.includes("新增角色"), "角色區應有新增入口");
+  assert(rolesTab.includes("<RoleImportBar ctx={ctx} />"), "角色區應有批次匯入");
+  assert(rolesTab.includes("handleRoleCreate"), "角色新增應沿用既有 handleRoleCreate");
 });
 
 check("4d. 單位清單：名稱／代碼／所屬品管組／人數＋增刪改", () => {
-  assert(basics.includes('title="單位"'), "基礎清單應有單位區");
-  assert(basics.includes("<th>單位名稱</th>"), "單位表應有單位名稱欄");
-  assert(basics.includes("<th>單位代碼</th>"), "單位表應有單位代碼欄");
-  assert(basics.includes("<th>所屬品管組</th>"), "單位表應有所屬品管組欄");
-  assert(basics.includes("<th>人數</th>"), "單位表應有人數欄");
-  assert(basics.includes("新增單位"), "單位區應有新增入口");
-  assert(basics.includes("匯入單位"), "單位區應有批次匯入");
-  assert(basics.includes("openUnitEdit(row.code)"), "單位應可編輯");
-  assert(basics.includes("handleUnitDelete(row.code)"), "單位應可刪除");
-  assert(basics.includes('kind: "unit"'), "單位應可進成員管理獨立頁");
+  assert(unitsTab.includes('title="單位"'), "基礎清單應有單位區");
+  assert(unitsTab.includes("<th>單位名稱</th>"), "單位表應有單位名稱欄");
+  assert(unitsTab.includes("<th>單位代碼</th>"), "單位表應有單位代碼欄");
+  assert(unitsTab.includes("<th>所屬品管組</th>"), "單位表應有所屬品管組欄");
+  assert(unitsTab.includes("<th>人數</th>"), "單位表應有人數欄");
+  assert(unitsTab.includes("新增單位"), "單位區應有新增入口");
+  assert(unitsTab.includes("匯入單位"), "單位區應有批次匯入");
+  assert(unitsTab.includes("openUnitEdit(row.code)"), "單位應可編輯");
+  assert(unitsTab.includes("handleUnitDelete(row.code)"), "單位應可刪除");
+  assert(unitsTab.includes('kind: "unit"'), "單位應可進成員管理獨立頁");
 });
 
 /* ---------- 5. 呈報鏈入口 ---------- */

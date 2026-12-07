@@ -297,6 +297,8 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
             name: typeof data.name === "string" ? data.name : entry.id,
             unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
             title: typeof data.title === "string" ? data.title : "",
+            // v1.89.43 Q6：membersWithRole 依此過濾停用者（組長分派組員＋呈報鏈 holder 查找）。
+            status: typeof data.status === "string" ? data.status : "在職",
             memberships: parseMemberships(data.memberships, {
               roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
               groupIds: Array.isArray(data.groupIds) ? data.groupIds.map(String) : [],

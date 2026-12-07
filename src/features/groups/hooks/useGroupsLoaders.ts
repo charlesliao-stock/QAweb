@@ -13,8 +13,8 @@ import type { useGroupsState } from "./useGroupsState";
 import type { useGroupsDerived } from "./useGroupsDerived";
 
 export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived>) {
-  const { onAction, onTabChange } = props;
-  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setWorkGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab } = prev;
+  const { onAction } = props;
+  const { setRolesLoading, setRolesLoadError, setRoleOptions, roleOptions, setMasterLoading, setMasterLoadError, setGroups, setWorkGroups, setUnitWorkGroups, setUnits, setLevelsLoading, setLevelsLoadError, setTitleLevels, setRoleLevels, setTitlesLoading, setTitlesLoadError, setTitles, setUsersLoading, setUsersLoadError, setUsers, isAdmin, user, migrationRanRef, tab } = prev;
 
   const usersLoadedRef = useRef(false);
 
@@ -88,6 +88,9 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
             // 組織架構（2026-12-05，Q5 A／Q13 B／Q7 C）：工作小組 parentGroupId、
             // 自訂呈報鏈、遷移確認紀錄；舊文件缺欄位補空／預設，不炸版。
             parentGroupId: typeof data.parentGroupId === "string" ? data.parentGroupId : "",
+            // v1.89.43 Q4 B：單位層級工作小組以 unitCode 指向所屬單位，
+            // 與品管組工作小組分屬兩套（分流見下方三路 set）。
+            unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
             reportChain: Array.isArray(data.reportChain)
               ? data.reportChain.map(String).filter(Boolean)
               : [],
@@ -144,6 +147,10 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
               ? data.mergedFromUnitCodes.map(String).filter(Boolean)
               : [],
             groupName: groupIdToName.get(groupId) ?? "未分類",
+            // v1.89.43 Q8 A：所屬品管組名稱全列（依 groupIds 順序；查無名稱者略過）。
+            groupNames: allGroupIds
+              .map((gid) => groupIdToName.get(gid))
+              .filter((n): n is string => typeof n === "string" && n !== ""),
             memberCount: counts.has(d.id) ? (counts.get(d.id) ?? 0) : null,
           };
         })
@@ -158,16 +165,23 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
 
       setGroups(
         groupList
-          .filter((g) => !g.parentGroupId)
+          .filter((g) => !g.parentGroupId && !g.unitCode)
           .map((g) => ({
             ...g,
             unitCount: unitCountByGroup.get(g.id) ?? 0,
           })),
       );
       // 組織架構（Q5 A）：工作小組（parentGroupId 有值）另存，不混進品管組清單。
+      // v1.89.43 Q4 B：單位層級工作小組（unitCode 有值）再另存，與品管組
+      // 工作小組分屬兩套——三路分流皆以「無 unitCode」為前提，互不出現。
       setWorkGroups(
         groupList
-          .filter((g) => g.parentGroupId)
+          .filter((g) => g.parentGroupId && !g.unitCode)
+          .map((g) => ({ ...g, unitCount: 0 })),
+      );
+      setUnitWorkGroups(
+        groupList
+          .filter((g) => g.unitCode)
           .map((g) => ({ ...g, unitCount: 0 })),
       );
       setUnits(unitList);
@@ -465,11 +479,8 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
     }
   }, [tab, isAdmin, loadUsers]);
 
-  // v1.86.0：頁籤切換時回報 App，獨立頁返回時回到原本頁籤（掛載時亦回報 initialTab）
-  useEffect(() => {
-    onTabChange?.(tab);
-  }, [tab, onTabChange]);
-
+  // v1.89.43：三頁籤制拆除，onTabChange 回報（獨立頁返回原本頁籤用）同步移除；
+  // 成員子頁返回一律回上一層（2026-12-07 返回規則），不再需要 App 記住頁籤。
   return {
     loadMaster,
     loadUsers,

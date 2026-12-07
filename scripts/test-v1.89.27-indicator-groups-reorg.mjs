@@ -513,8 +513,8 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   assert(tab.includes('className="org-workgroup"'), "工作小組應為一個小組一個方塊");
   assert(tab.includes("所屬單位"), "右側應有所屬單位");
   assert(tab.includes("org-unit-matrix"), "所屬單位應為矩陣呈現");
-  // 示意圖：成員與角色表移至人員頁籤；呈報鏈設定區塊在 v1.89.31 找回（四、呈報鏈）
-  assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁籤");
+  // 示意圖：成員與角色表移至人員頁；呈報鏈設定區塊在 v1.89.31 找回（四、呈報鏈）
+  assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁");
   assert(tab.includes("四、呈報鏈"), "呈報鏈設定區塊應已找回（四、呈報鏈）");
   assert(tab.includes("ReportChainEditor"), "呈報鏈應有編輯器");
   assert(tab.includes("gname-chip"), "右側表頭應有組名徽章");
@@ -526,24 +526,26 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   const css = readFileSync(resolve(ROOT, "src/styles/shared-components.css"), "utf8");
   assert(css.includes(".org-layout") && css.includes(".org-side-item.is-selected"), "CSS 應有 org-layout 與左選組選中態");
   assert(css.includes(".org-block-officers") && css.includes(".org-block-workgroups") && css.includes(".org-block-units"), "CSS 應有三方塊淡色樣式");
-  // 人員頁籤：全員清單與角色總覽（一人多列），可搜尋、點人編輯
+  // 人員頁：全員清單與角色總覽（一人多列），可搜尋、點人編輯
   const people = readFileSync(resolve(ROOT, "src/features/groups/tabs/PeopleTab.tsx"), "utf8");
-  assert(people.includes("成員與角色表") || people.includes("全員清單與角色總覽"), "人員頁籤應為全員清單與角色總覽");
-  assert(people.includes("openUserEdit"), "人員頁籤點人應可編輯該人");
+  assert(people.includes("成員與角色表") || people.includes("全員清單與角色總覽"), "人員頁應為全員清單與角色總覽");
+  assert(people.includes("openUserEdit"), "人員頁點人應可編輯該人");
 });
 
-check("三個子頁籤：品管組／人員／職稱・角色・單位（v1.89.31 找回基礎清單入口）", () => {
+check("五個獨立頁：品管組／人員／職稱／角色／單位（v1.89.43，三頁籤制拆除）", () => {
   const page = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
-  assert(page.includes('tab === "groups"'), "應保留「品管組」頁籤");
-  assert(page.includes('tab === "users"'), "應保留「人員」頁籤");
-  assert(page.includes('tab === "basics"'), "應有「職稱・角色・單位」頁籤");
-  assert(!page.includes('tab === "roles"'), "角色不應再是獨立頁籤");
-  assert(!page.includes('tab === "titles"'), "職稱不應再是獨立頁籤");
-  assert(!page.includes('tab === "org"'), "組織架構不應再是獨立頁籤");
-  assert(!page.includes('tab === "units"'), "單位頁籤應已移除");
-  assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁籤應掛組織架構");
-  assert(page.includes("<PeopleTab ctx={ctx} />"), "人員頁籤應掛全員清單與角色總覽");
-  assert(page.includes("<BasicsTab ctx={ctx} />"), "職稱・角色・單位頁籤應掛三份基礎清單");
+  assert(!page.includes('tab === "groups"'), "不應再有「品管組」頁籤分支");
+  assert(!page.includes('tab === "users"'), "不應再有「人員」頁籤分支");
+  assert(!page.includes('tab === "basics"'), "不應再有「職稱・角色・單位」頁籤分支");
+  assert(page.includes("<OrgStructureTab ctx={ctx} />"), "品管組頁應掛組織架構");
+  const peoplePage = readFileSync(resolve(ROOT, "src/features/PeoplePage.tsx"), "utf8");
+  assert(peoplePage.includes("<PeopleTab ctx={ctx} />"), "人員頁應掛全員清單與角色總覽");
+  const titlesPage = readFileSync(resolve(ROOT, "src/features/TitlesPage.tsx"), "utf8");
+  assert(titlesPage.includes("<TitlesTab ctx={ctx} />"), "職稱頁應掛職稱主檔清單");
+  const rolesPage = readFileSync(resolve(ROOT, "src/features/RolesPage.tsx"), "utf8");
+  assert(rolesPage.includes("<RolesTab ctx={ctx} />"), "角色頁應掛角色主檔清單");
+  const unitsPage = readFileSync(resolve(ROOT, "src/features/UnitsPage.tsx"), "utf8");
+  assert(unitsPage.includes("<UnitsTab ctx={ctx} />"), "單位頁應掛單位主檔清單");
 });
 
 /* ---------------- 13. 規則層與雙寫層 ---------------- */

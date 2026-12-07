@@ -1,6 +1,6 @@
 import { useAuth } from "../../../lib/auth";
 import { useState, useRef, useEffect } from "react";
-import type { Tab, GroupRow, GroupForm, UnitRow, UnitForm, TitleRow, TitleForm, UserRow, UserForm, OptionItem } from "../model/types";
+import type { GroupRow, GroupForm, UnitRow, UnitForm, TitleRow, TitleForm, UserRow, UserForm, OptionItem } from "../model/types";
 import { useSortState } from "../../../components/ui";
 import { emptyGroupForm, emptyUnitForm, emptyTitleForm, emptyUserForm } from "../model/forms";
 import type { OrgLevel } from "../../../lib/orgLevels";
@@ -10,13 +10,16 @@ import { deriveRoleScope } from "../../../lib/roleDerivation";
 import type { GroupsPageProps } from "../model/pageProps";
 
 export function useGroupsState(props: GroupsPageProps) {
-  const { initialTab, memberPage } = props;
+  const { page, memberPage } = props;
 
   const { user } = useAuth();
   // v1.56.0：組織與設定整區塊只限系統管理員（原管理員或品管執行幹事可維護已收掉）。
   const isAdmin = (user?.roles ?? []).includes("系統管理員");
 
-  const [tab, setTab] = useState<Tab>(initialTab ?? "groups");
+  // v1.89.43：三頁籤制拆除，tab 改由獨立頁衍生（僅供內部判斷用，不再是可切換狀態）：
+  // 品管組頁＝groups、人員頁＝users、職稱／角色／單位頁＝basics。
+  // 人員頁掛載時載入人員清單（見 useGroupsLoaders）即靠此值。
+  const tab = page === "people" ? "users" : page === "units" || page === "roles" || page === "titles" ? "basics" : "groups";
   const { sortKey: listSortKey, sortDir: listSortDir, toggleSort, tableSort } = useSortState<string>("");
   const [userUnitFilter, setUserUnitFilter] = useState("");
   const [userSearch, setUserSearch] = useState("");
@@ -51,6 +54,9 @@ export function useGroupsState(props: GroupsPageProps) {
   /** 組織架構（2026-12-05，Q5 A）：工作小組是 groups 文件（parentGroupId 指向品管組），
    * 與頂層品管組分開存放，清單／計數不混算。 */
   const [workGroups, setWorkGroups] = useState<GroupRow[]>([]);
+  /** v1.89.43 Q4 B：單位層級工作小組（groups 文件以 unitCode 指向所屬單位），
+   * 與品管組工作小組分屬兩套，loader 分流時明確排除、互不出現。 */
+  const [unitWorkGroups, setUnitWorkGroups] = useState<GroupRow[]>([]);
   const [masterLoading, setMasterLoading] = useState(true);
   const [masterLoadError, setMasterLoadError] = useState("");
   const [groupView, setGroupView] = useState<
@@ -130,6 +136,7 @@ export function useGroupsState(props: GroupsPageProps) {
         ? "未歸屬品管組"
         : (groups.find((g) => g.id === groupId)?.name ??
           workGroups.find((g) => g.id === groupId)?.name ??
+          unitWorkGroups.find((g) => g.id === groupId)?.name ??
           groupId);
 
   /** 該列是否全為單位級角色（角色主檔 levelId 為準，未載入時以名稱推導退路） */
@@ -162,7 +169,7 @@ export function useGroupsState(props: GroupsPageProps) {
     if (groupId === COMMITTEE_GROUP_ID) return { qiGroup: "全院", subgroup: "" };
     if (groupId === UNGROUPED_GROUP_ID)
       return { qiGroup: "未歸屬品管組", subgroup: "" };
-    return resolveQiSubgroupLabels([...groups, ...workGroups], groupId);
+    return resolveQiSubgroupLabels([...groups, ...workGroups, ...unitWorkGroups], groupId);
   };
   const unitLabelOf = (unitCode: string): string =>
     formatUnitLabel(
@@ -268,6 +275,7 @@ export function useGroupsState(props: GroupsPageProps) {
     setMasterLoadError,
     setGroups,
     setWorkGroups,
+    setUnitWorkGroups,
     setUnits,
     setLevelsLoading,
     setLevelsLoadError,
@@ -288,6 +296,7 @@ export function useGroupsState(props: GroupsPageProps) {
     setGroupView,
     groups,
     workGroups,
+    unitWorkGroups,
     groupView,
     groupForm,
     setGroupSaving,
@@ -388,7 +397,6 @@ export function useGroupsState(props: GroupsPageProps) {
     unitBusy,
     titleUnitBusy,
     roleCreateOpen,
-    setTab,
     userUnitFilter,
     userSearch,
     setUserUnitFilter,

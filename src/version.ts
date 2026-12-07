@@ -9,8 +9,8 @@
  *
  * 顯示位置：側邊欄底部（登入後）＋ 登入頁頁尾。
  */
-export const VERSION = "1.89.42";
-export const BUILD_DATE = "2026-12-06";
+export const VERSION = "1.89.43";
+export const BUILD_DATE = "2026-12-07";
 
 /** 畫面顯示用字串，例如「v1.4.0（2026-11-03）」 */
 export const VERSION_LABEL = `v${VERSION}（${BUILD_DATE}）`;

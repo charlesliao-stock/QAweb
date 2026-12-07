@@ -39,7 +39,7 @@ export function GroupTab({ ctx }: { ctx: ResultsView }) {
           ) : ownUnitUngrouped ? (
             <EmptyState
               title="所屬單位尚未歸屬品管組"
-              description="所屬單位尚未歸屬品管組，請先至「品管組與人員」→「品管組」頁籤設定，再查詢結果分析。"
+              description="所屬單位尚未歸屬品管組，請先至「品管組與人員」→「品管組」頁設定，再查詢結果分析。"
             />
           ) : groupIndicators.length === 0 ? (
             <EmptyState

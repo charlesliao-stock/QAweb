@@ -153,9 +153,15 @@ export function useScheduleData(props: SchedulePageProps, prev: ReturnType<typeo
         um.set(d.id, typeof name === "string" ? name : d.id);
       });
       const rbm = new Map<string, ReviewerLite[]>();
+      // v1.89.43 Q6：停用者不可再被選取——排程審查員候選須同時滿足
+      // reviewerAccessActive 且狀態非「停用」（status 缺值視為在職）。
       const activeReviewerIds = new Set(
         unsnap.docs
-          .filter((person) => isReviewerAccessActive(person.data().reviewerAccessExpiresAt))
+          .filter(
+            (person) =>
+              isReviewerAccessActive(person.data().reviewerAccessExpiresAt) &&
+              (person.data().status ?? "在職") !== "停用",
+          )
           .map((person) => person.id),
       );
       rsnap.docs.forEach((d) => {

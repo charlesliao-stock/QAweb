@@ -508,6 +508,11 @@ button:disabled {
   font-weight: 700;
   letter-spacing: 0.13em;
 }
+/* v1.89.43：品質管理區內的段落標題（「品管組與人員」總入口留作標題，
+   其下為五頁入口）；與群組標題同式，上方加間距與段落區隔。 */
+.nav-group-label.nav-section-label {
+  margin-top: 14px;
+}
 .nav-item {
   position: relative;
   width: 100%;

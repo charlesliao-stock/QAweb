@@ -305,7 +305,7 @@ check("16. normalize 舊檔缺兩欄補空；diff 含新欄位行；篩選可按
 /* ---------- 17. 靜態接線 ---------- */
 check("17. 靜態接線：頁籤／元件／rules／表單欄位", () => {
   const groupsPage = readFileSync(resolve(ROOT, "src/features/GroupsPage.tsx"), "utf8");
-  assert(groupsPage.includes("組織架構") && groupsPage.includes("OrgStructureTab"), "GroupsPage 須有組織架構頁籤與元件");
+  assert(groupsPage.includes("<OrgStructureTab ctx={ctx} />"), "GroupsPage（品管組頁）須掛組織架構元件");
   const tab = readFileSync(resolve(ROOT, "src/features/groups/tabs/OrgStructureTab.tsx"), "utf8");
   assert(tab.includes("canEditOrgGroup"), "組織架構頁須用 canEditOrgGroup 做 Q12 B 權限判斷");
   assert(tab.includes("checkConvenerReplacement"), "組織架構頁須處理召集人取代提示");
