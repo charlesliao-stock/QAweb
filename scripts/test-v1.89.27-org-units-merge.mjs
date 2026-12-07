@@ -188,16 +188,20 @@ check("3. 左側品管組清單：標題、計數、總數註", () => {
 });
 
 /* ---------- 4. 右側表頭與說明文字刪除 ---------- */
-check("4. 右側組織架構表頭：徽章＋編輯品管組，無說明文字；呈報鏈區塊已找回", () => {
+check("4. 右側組織架構表頭：徽章＋編輯品管組＋刪除品管組，無說明文字；呈報鏈已拿掉（v1.89.44 1 B）", () => {
   assert(tab.includes("org-detail-head"), "右側應有組織架構表頭列");
   assert(tab.includes("gname-chip"), "表頭應有組名徽章");
   assert(tab.includes("編輯品管組"), "表頭應有「編輯品管組」按鈕");
   assert(tab.includes("openGroupEdit(selectedGroup.id)"), "編輯品管組應開品管組編輯表單");
+  assert(tab.includes("刪除品管組"), "表頭應有「刪除品管組」按鈕（v1.89.44 17 A）");
+  assert(tab.includes("handleGroupDelete(selectedGroup)"), "刪除品管組應走現行 handleGroupDelete");
   assert(!tab.includes("底層沿用人員 memberships"), "組織架構說明文字應已刪除");
   assert(!tab.includes("派案連動"), "派案連動說明段落應已刪除");
-  assert(tab.includes("四、呈報鏈"), "右側應有「四、呈報鏈」區塊（v1.89.31 找回）");
-  assert(tab.includes("handleSaveReportChain"), "呈報鏈應有儲存處理（寫回 reportChain）");
-  assert(tab.includes("ReportChainEditor"), "呈報鏈應有編輯器（品管組層級與工作小組層級）");
+  // 檔案頭註解會說明移除事由，故只掃描元件本體（OrgStructureTab 起）。
+  const tabBody = tab.slice(tab.indexOf("export function OrgStructureTab"));
+  assert(!tabBody.includes("四、呈報鏈"), "「四、呈報鏈」區塊應已拿掉");
+  assert(!tab.includes("handleSaveReportChain"), "呈報鏈儲存處理應已移除");
+  assert(!tab.includes("ReportChainEditor"), "呈報鏈編輯器應已移除");
   assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁籤");
   assert(!tab.includes("rosterSearch"), "組織架構頁不應再有角色表搜尋");
 });
@@ -259,7 +263,7 @@ check("6. 二、工作小組：白色子方塊、右上四鈕、區塊右上新�
 });
 
 /* ---------- 7. 所屬單位矩陣 ---------- */
-check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜尋輸入框與三鈕、頁尾註", () => {
+check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜尋輸入框與四鈕、頁尾註（v1.89.44 示意圖按鈕文案）", () => {
   assert(tab.includes("org-block-units"), "所屬單位方塊須套淡黃 class");
   assert(tab.includes("三、所屬單位"), "所屬單位方塊標題應為「三、所屬單位」");
   assert(tab.includes("org-unit-matrix"), "所屬單位須採矩陣呈現");
@@ -270,7 +274,8 @@ check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜�
   assert(!tab.includes("memberCount"), "所屬單位不應列出人數");
   assert(tab.includes("搜尋單位…"), "右上應有單位搜尋輸入框（非按鈕）");
   assert(tab.includes("＋新增單位"), "右上應有「＋新增單位」");
-  assert(tab.includes('uploadLabel="匯入單位"'), "右上應有「匯入單位」");
+  assert(tab.includes('uploadLabel="匯入並加入此品管組"'), "右上應有「匯入並加入此品管組」");
+  assert(tab.includes('downloadLabel="下載單位範本"'), "右上應有「下載單位範本」");
   assert(tab.includes("handleGroupUnitToggle"), "矩陣勾選應即時加入／移出");
   assert(tab.includes("handleGroupUnitsRemove"), "須能移出所選單位（刪除選取）");
   assert(tab.includes("BatchImporter"), "須能匯入單位後再選取");

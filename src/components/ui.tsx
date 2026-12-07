@@ -57,26 +57,28 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "追蹤各項品質指標的趨勢與達標狀況",
     },
     groups: {
-      title: "品管組",
-      description: "維護品管組、幹部、工作小組與所屬單位",
+      title: "品管組設定",
+      description: "維護品管組幹部、工作小組與所屬單位",
     },
     // v1.89.43：品管組與人員拆為五個獨立頁（Q1–Q8，2026-12-07）；
     // 品管組沿用 groups，其餘四頁為新 PageId，共用 page.groups 權限。
+    // v1.89.44（13 B，示意圖定案）：頁首改為「ＸＸ設定」，並加麵包屑
+    // （管理設定／組織與人員設定／當前頁，見 PageHeading）。
     people: {
-      title: "人員",
-      description: "全員清單與角色總覽：一人兼多組／多角時一人多列",
+      title: "人員設定",
+      description: "維護人員主檔與在職狀態，資料與組織架構連動",
     },
     units: {
-      title: "單位",
-      description: "單位主檔：同一單位可加入多個品管組",
+      title: "單位設定",
+      description: "管理單位主檔，編輯單位幹部、工作小組及所屬人員",
     },
     roles: {
-      title: "角色",
-      description: "角色主檔：角色以名稱唯一，成員管理與權限請到權限管理設定",
+      title: "角色設定",
+      description: "依層級維護角色清單與成員",
     },
     titles: {
-      title: "職稱",
-      description: "職稱主檔：職稱以名稱唯一",
+      title: "職稱設定",
+      description: "依層級維護職稱、成員及其負責管理的下層單位",
     },
     // v1.86.0：成員／單位管理獨立頁（由角色頁／職稱頁／單位頁的成員管理按鈕跳轉進入；返回回上一層）
     "role-members": {
@@ -323,9 +325,30 @@ export function PageHeading({
   descriptionOverride?: string;
 }) {
   const copy = PAGE_COPY[page];
+  // v1.89.44（13 B，示意圖定案）：組織與人員管理五頁加麵包屑
+  // 「管理設定／組織與人員設定／當前頁」（當前頁為頁首去「設定」，如品管組）；
+  // 其餘頁（成員子頁、單位編輯頁等）不加。側邊欄段落標題仍為「組織與人員管理」不動。
+  const breadcrumb =
+    page === "groups" ||
+    page === "units" ||
+    page === "people" ||
+    page === "roles" ||
+    page === "titles"
+      ? ["管理設定", "組織與人員設定", (titleOverride ?? copy.title).replace(/設定$/, "")]
+      : null;
   return (
     <div className="page-heading">
       <div>
+        {breadcrumb && (
+          <nav className="breadcrumb" aria-label="麵包屑">
+            {breadcrumb.map((crumb, i) => (
+              <span key={crumb}>
+                {i > 0 && " / "}
+                {crumb}
+              </span>
+            ))}
+          </nav>
+        )}
         <h1>{titleOverride ?? copy.title}</h1>
         {!hideDescription && (descriptionOverride ?? copy.description) && <p>{descriptionOverride ?? copy.description}</p>}
       </div>

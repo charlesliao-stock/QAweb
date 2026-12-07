@@ -2,8 +2,10 @@
  * 品管組與人員拆為五個獨立頁斷言測試（v1.89.43，靜態接線，無需 emulator）：
  * 定案（2026-12-07，含更正，以最新一句為準）：
  * Q1 A（2026-12-07 補定，覆蓋 Q1 B）：五頁順序為品管組、單位、人員、角色、職稱；
- * Q2 A（2026-12-07 補定）：段落標題改為「組織與人員管理」，品管組頁首維持「品管組」。
- * Q3 A：品管組頁保留完整組織架構：幹部、工作小組、單位三方塊＋呈報鏈。
+ * Q2 A（2026-12-07 補定）：段落標題改為「組織與人員管理」，品管組頁首維持「品管組」
+ * （v1.89.44 13 B 推翻頁首部分：五頁頁首改為「ＸＸ設定」＋麵包屑）。
+ * Q3 A：品管組頁保留完整組織架構：幹部、工作小組、單位三方塊
+ * （v1.89.44 1 B 拿掉呈報鏈）。
  * Q4 B：品管組的工作小組與單位的工作小組分屬兩套（與返回規則無關）。
  * 返回規則（2026-12-07，取代舊「成員子頁一律回人員頁」）：成員子頁返回上一層。
  * Q5 A：切頁保留狀態，選中的組、篩選條件回來還在。
@@ -84,13 +86,17 @@ check("Q2. 單位獨立頁為單位主檔清單；組織架構「三、所屬單
   has(orgTab, "units,", "組織架構應取共用 ctx.units");
 });
 
-/* ---------- Q3 A：品管組頁完整組織架構 ---------- */
-check("Q3. 品管組頁保留完整組織架構：三方塊＋呈報鏈", () => {
+/* ---------- Q3 A：品管組頁完整組織架構（v1.89.44 1 B 拿掉呈報鏈） ---------- */
+check("Q3. 品管組頁保留完整組織架構：三方塊（呈報鏈已拿掉）", () => {
   has(groupsPage, "<OrgStructureTab ctx={ctx} />", "品管組頁應掛 OrgStructureTab");
   has(orgTab, "一、幹部", "應保留「一、幹部」方塊");
   has(orgTab, "二、工作小組", "應保留「二、工作小組」方塊");
   has(orgTab, "三、所屬單位", "應保留「三、所屬單位」方塊");
-  has(orgTab, "四、呈報鏈", "應保留「四、呈報鏈」區塊");
+  // 檔案頭註解會說明移除事由，故只掃描元件本體（OrgStructureTab 起）。
+  const orgTabBody = orgTab.slice(orgTab.indexOf("export function OrgStructureTab"));
+  lacks(orgTabBody, "四、呈報鏈", "「四、呈報鏈」區塊應已拿掉（v1.89.44 1 B）");
+  lacks(orgTab, "ReportChainEditor", "呈報鏈編輯器應已自品管組頁移除");
+  lacks(orgTab, "handleSaveReportChain", "呈報鏈儲存處理應已自品管組頁移除");
 });
 
 /* ---------- 返回規則（2026-12-07）：成員子頁返回上一層，取代 Q4 B 回人員頁 ---------- */
@@ -114,7 +120,7 @@ check("Q4. 四個成員子頁返回上一層（角色／職稱／單位頁）", 
 });
 
 /* ---------- Q5 A：切頁保留選中組與篩選狀態 ---------- */
-check("Q5. 切頁保留狀態：選中組／人員篩選／單位類別篩選寫入共用快取", () => {
+check("Q5. 切頁保留狀態：選中組／人員篩選／單位關鍵字＋品管組篩選寫入共用快取", () => {
   assert(
     existsSync(resolve(ROOT, "src/features/groups/model/pageUiState.ts")),
     "應有共用畫面狀態快取 model/pageUiState.ts",
@@ -122,11 +128,13 @@ check("Q5. 切頁保留狀態：選中組／人員篩選／單位類別篩選寫
   has(uiState, "selectedGroupId", "快取應含選中的品管組");
   has(uiState, "peopleDraft", "快取應含人員篩選草稿");
   has(uiState, "peopleApplied", "快取應含人員已套用篩選");
-  has(uiState, "unitCatFilter", "快取應含單位類別篩選");
+  has(uiState, "unitKeyword", "快取應含單位關鍵字篩選（v1.89.44 14 B）");
+  has(uiState, "unitGroupFilter", "快取應含單位品管組篩選（v1.89.44 14 B）");
   has(orgTab, "groupsPageUiState.selectedGroupId", "品管組頁應以快取為選中組初始值並寫回");
   has(peopleTab, "groupsPageUiState.peopleDraft", "人員頁應以快取為篩選草稿初始值");
   has(peopleTab, "groupsPageUiState.peopleApplied", "人員頁應以快取為已套用篩選初始值");
-  has(unitsTab, "groupsPageUiState.unitCatFilter", "單位頁應以快取為類別篩選初始值並寫回");
+  has(unitsTab, "groupsPageUiState.unitKeyword", "單位頁應以快取為關鍵字篩選初始值並寫回");
+  has(unitsTab, "groupsPageUiState.unitGroupFilter", "單位頁應以快取為品管組篩選初始值並寫回");
   lacks(groupsPage, 'role="tablist"', "三頁籤制已拆除，不再有頁籤切換（狀態保留改走快取）");
 });
 
@@ -153,20 +161,20 @@ check("Q7. PageId：品管組沿用 groups，其餘四頁為新 id；頁首標�
   has(rolesPage, 'page="roles"', "角色頁首應為 roles");
   has(unitsPage, 'page="units"', "單位頁首應為 units");
   for (const entry of [
-    'groups: {\n      title: "品管組"',
-    'people: {\n      title: "人員"',
-    'units: {\n      title: "單位"',
-    'roles: {\n      title: "角色"',
-    'titles: {\n      title: "職稱"',
+    'groups: {\n      title: "品管組設定"',
+    'people: {\n      title: "人員設定"',
+    'units: {\n      title: "單位設定"',
+    'roles: {\n      title: "角色設定"',
+    'titles: {\n      title: "職稱設定"',
   ]) {
     has(ui, entry, `PAGE_COPY 缺少 ${entry}`);
   }
 });
 
 /* ---------- Q8 A＋版號 ---------- */
-check("Q8. 拆頁基準為改名版 v1.89.42 之上；版號升至 v1.89.43 且兩處同步", () => {
-  has(versionTs, 'export const VERSION = "1.89.43"', "src/version.ts 應為 1.89.43");
-  assert(pkg.version === "1.89.43", "package.json 應為 1.89.43");
+check("Q8. 拆頁基準為改名版 v1.89.42 之上；版號升至 v1.89.44 且兩處同步", () => {
+  has(versionTs, 'export const VERSION = "1.89.44"', "src/version.ts 應為 1.89.44");
+  assert(pkg.version === "1.89.44", "package.json 應為 1.89.44");
   has(versionTs, 'export const BUILD_DATE = "2026-12-07"', "BUILD_DATE 應為當日 2026-12-07");
 });
 

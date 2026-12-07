@@ -149,27 +149,28 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     props.onOpenUnitEditPage?.(code);
   }
 
-  async function handleUnitSave() {
+  // v1.89.44 11 A：回傳是否存檔成功（供單位編輯頁存檔後收合表單；其餘呼叫端忽略回傳值）。
+  async function handleUnitSave(): Promise<boolean> {
     const view = unitView;
-    if (view.kind === "list") return;
+    if (view.kind === "list") return false;
     if (view.kind === "create" && !unitForm.code.trim()) {
       setUnitError("請填寫單位代號");
-      return;
+      return false;
     }
     if (!unitForm.name.trim()) {
       setUnitError("請填寫單位名稱");
-      return;
+      return false;
     }
     if (!user) {
       setUnitError("請先登入");
-      return;
+      return false;
     }
     const code = view.kind === "create" ? unitForm.code.trim() : view.code;
     const mergedFromUnitCodes = [...new Set(unitForm.mergedFromUnitCodes)]
       .filter((source) => source && source !== code);
     if (wouldCreateUnitHistoryCycle(units, code, mergedFromUnitCodes)) {
       setUnitError("合併來源會形成單位沿革循環，請重新選擇");
-      return;
+      return false;
     }
     setUnitError("");
     setUnitSaving(true);
@@ -200,7 +201,7 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
         if (exists.exists()) {
           setUnitError(`單位代號 ${code} 已存在`);
           setUnitSaving(false);
-          return;
+          return false;
         }
         const batch = writeBatch(db);
         batch.set(ref, { ...payload, ...auditFields(user.staffId, true) });
@@ -246,15 +247,18 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
       }
       setUnitView({ kind: "list" });
       await loadMaster();
+      return true;
     } catch (error) {
       setUnitError(`儲存失敗：${toErrorMessage(error)}`);
+      return false;
     } finally {
       setUnitSaving(false);
     }
   }
 
-  // 單位刪除（2026-12-06）：不擋刪——有人歸屬時確認框寫明影響，刪後該等人員的
-  // 單位變空白（unitCode 清空，不留舊值）；合併歷史來源防呆保留（沿革完整性，與人員歸屬無關）。
+  // 單位刪除（v1.89.44 10 B，示意圖定案，推翻 2026-12-06「不擋刪」）：
+  // 該單位尚有人員時擋下（須先將人員改派至其他單位或移出），不再把人員單位清空；
+  // 合併歷史來源防呆保留（沿革完整性，與人員歸屬無關）。
   async function handleUnitDelete(code: string) {
     if (!user) return;
     const historicalReference = units.find(
@@ -266,65 +270,30 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
     }
     const unitRow = units.find((unit) => unit.code === code);
     const groupCount = unitRow?.groupIds.length ?? 0;
-    let affected: Array<{ staffId: string; titleUnitCodes: string[] }> = [];
+    let memberCount = 0;
     try {
       const db = getFirebaseDb();
       const memberSnap = await getDocs(
         query(collection(db, "users"), where("unitCode", "==", code)),
       );
-      affected = memberSnap.docs.map((d) => {
-        const data = d.data();
-        return {
-          staffId: d.id,
-          titleUnitCodes: Array.isArray(data.titleUnitCodes)
-            ? data.titleUnitCodes.map(String).filter(Boolean)
-            : [],
-        };
-      });
+      memberCount = memberSnap.size;
     } catch {
       onAction("刪除前檢查人員歸屬失敗，請確認權限後再試");
       return;
     }
+    if (memberCount > 0) {
+      onAction(`單位 ${code} 尚有 ${memberCount} 位人員，請先將人員改派至其他單位後再刪除`);
+      return;
+    }
     const displayName = unitRow ? `${code}（${unitRow.name}）` : code;
-    const impact =
-      affected.length > 0
-        ? `將有 ${affected.length} 位人員的單位變成空白（不保留舊值）`
-        : "目前無人員歸屬此單位";
     const groupImpact =
       groupCount > 0 ? `，並從 ${groupCount} 個品管組的所屬單位移除` : "";
     const ok = window.confirm(
-      `確定刪除單位 ${displayName}？${impact}${groupImpact}，此動作無法復原。`,
+      `確定刪除單位 ${displayName}？${groupImpact}此動作無法復原。`,
     );
     if (!ok) return;
     try {
       const db = getFirebaseDb();
-      if (affected.length > 0) {
-        const ops: Array<(b: WriteBatch) => void> = [];
-        affected.forEach((u) => {
-          const nextTitleUnits = u.titleUnitCodes.filter((c) => c !== code);
-          ops.push((b) => {
-            b.update(doc(db, "users", u.staffId), {
-              unitCode: "",
-              ...(nextTitleUnits.length !== u.titleUnitCodes.length
-                ? { titleUnitCodes: nextTitleUnits }
-                : {}),
-              ...auditFields(user.staffId, false),
-            });
-            b.set(doc(collection(db, "auditLogs")), {
-              actor: user.staffId,
-              actorName: user.name,
-              action: "人員單位異動",
-              targetType: "user",
-              targetId: u.staffId,
-              detail: `單位刪除：職編 ${u.staffId} 單位「${code}」→空白`,
-              before: { unitCode: code },
-              after: { unitCode: "" },
-              createdAt: serverTimestamp(),
-            });
-          });
-        });
-        await commitInBatches(ops);
-      }
       const batch = writeBatch(db);
       batch.delete(doc(db, "units", code));
       batch.set(doc(collection(db, "auditLogs")), {
@@ -333,20 +302,13 @@ export function useGroupsOrgActions(props: GroupsPageProps, prev: ReturnType<typ
         action: "單位刪除",
         targetType: "unit",
         targetId: code,
-        detail:
-          affected.length > 0
-            ? `刪除單位「${code}」（${affected.length} 位人員的單位已變空白）`
-            : `刪除單位「${code}」`,
+        detail: `刪除單位「${code}」`,
         before: { name: unitRow?.name ?? "", category: unitRow?.category ?? "" },
         after: null,
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      onAction(
-        affected.length > 0
-          ? `單位 ${code} 已刪除（${affected.length} 位人員的單位已變空白）`
-          : `單位 ${code} 已刪除`,
-      );
+      onAction(`單位 ${code} 已刪除`);
       await loadMaster();
       await loadUsers();
     } catch (error) {

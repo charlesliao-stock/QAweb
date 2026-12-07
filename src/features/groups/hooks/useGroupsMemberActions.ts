@@ -84,6 +84,51 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
+  /** v1.89.44 12 A：角色成員表逐列「刪除」——單人移出此角色（與批次移出同一寫入，
+   * 含審查員名單連動；比照職稱成員表的 handleTitleMemberRemoveOne）。 */
+  async function handleRoleMemberRemoveOne(staffId: string) {
+    const role = roleRows.find((r) => r.id === managingRoleId);
+    if (!role) return;
+    const target = users.find((u) => u.staffId === staffId);
+    if (!target) return;
+    const ok = window.confirm(
+      `確定將 ${maskName(target.name)}（${target.staffId}）移出角色「${displayRoleName(role.name)}」？`,
+    );
+    if (!ok) return;
+    setRoleBusy(true);
+    try {
+      await commitInBatches([removeRoleFromUser(target, role.name)]);
+      onAction(`已將 ${maskName(target.name)}移出角色「${displayRoleName(role.name)}」`);
+      setRoleMemberChecked((prev) => prev.filter((x) => x !== staffId));
+      await loadUsers();
+      // v1.51.0：移出成員後同步審查員名單（不再具審查員身分者移除未分類文件）
+      try {
+        const db = getFirebaseDb();
+        // v1.58.0：roles 一律由移除後的分工表重算
+        await syncReviewerDoc(
+          db,
+          target.staffId,
+          deriveStoredRoles(
+            target.memberships
+              .map((m) => ({
+                ...m,
+                roles: m.roles.filter((r) => r !== role.name),
+              }))
+              .filter((m) => m.roles.length > 0),
+            target.roles,
+          ),
+          roleMeta,
+        );
+      } catch {
+        onAction("審查員名單連動失敗，請聯絡系統管理員手動調整");
+      }
+    } catch (error) {
+      onAction(`移除失敗：${toErrorMessage(error)}`);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+
   async function handleRoleMembersAdd() {
     const role = roleRows.find((r) => r.id === managingRoleId);
     if (!role || roleAddChecked.length === 0) return;
@@ -873,6 +918,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     childRolesFor,
     handleRoleMembersAdd,
     handleRoleMembersRemove,
+    handleRoleMemberRemoveOne,
     childTitlesFor,
     handleTitleMembersRemove,
     handleTitleMemberRemoveOne,

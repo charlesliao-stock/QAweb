@@ -404,6 +404,10 @@
     "scripts/test-v1.89.43-role-title-members.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.44-org-mockup.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

@@ -12,8 +12,9 @@
  * 4. v1.89.43：三頁籤制拆除，「職稱・角色・單位」頁籤改為三個獨立頁
  *    （TitlesPage／RolesPage／UnitsPage，各掛 TitlesTab／RolesTab／UnitsTab）；
  *    職稱、角色、單位三份基礎清單連同各自人數一併保留維護。
- * 5. 呈報鏈設定入口找回：組織架構頁「四、呈報鏈」區塊（品管組層級）＋各工作
- *    小組方塊內；寫回 groups 文件 reportChain 欄位，rules 已放行（不需改 rules）。
+ * 5. 呈報鏈設定入口 v1.89.31 找回，v1.89.44 1 B 再拿掉：組織架構頁不再有
+ *    「四、呈報鏈」區塊與各工作小組方塊內的編輯器；reportChain 資料欄位與
+ *    審查流程讀取保留，rules 仍放行（不需改 rules）。
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -56,6 +57,10 @@ const rolesTab = readFileSync(
 );
 const unitsTab = readFileSync(
   resolve(ROOT, "src/features/groups/tabs/UnitsTab.tsx"),
+  "utf8",
+);
+const panels = readFileSync(
+  resolve(ROOT, "src/features/groups/hooks/useGroupsPanels.tsx"),
   "utf8",
 );
 const userForm = readFileSync(
@@ -210,20 +215,22 @@ check("4. 職稱／角色／單位三個獨立頁存在且各掛對應清單", (
   assert(page.includes("<RoleEditDialog ctx={ctx} />"), "GroupsPage 應掛載角色編輯對話框");
 });
 
-check("4b. 職稱清單：層級分組表＋人數＋新增／匯入", () => {
-  assert(titlesTab.includes('title="職稱"'), "基礎清單應有職稱區");
+check("4b. 職稱清單：層級分組表＋人數＋新增／匯入（v1.89.44 16 B：左側層級導覽卡）", () => {
+  assert(titlesTab.includes("職稱清單"), "基礎清單應有職稱清單區（層級名｜職稱清單）");
   assert(titlesTab.includes("renderTitleTable"), "職稱應沿用既有層級分組表");
   assert(titlesTab.includes("titleSections"), "職稱應按層級分組");
-  assert(titlesTab.includes("userCount"), "職稱清單應含人數");
+  assert(panels.includes("userCount"), "職稱清單應含人數（renderTitleTable）");
+  assert(panels.includes("{entry.count} 個{kindLabel}"), "層級導覽卡應顯示各層級人數");
   assert(titlesTab.includes("新增職稱"), "職稱區應有新增入口");
   assert(titlesTab.includes("<TitleImportBar ctx={ctx} />"), "職稱區應有批次匯入");
 });
 
-check("4c. 角色清單：層級分組表＋人數（含審查員）＋新增／匯入", () => {
-  assert(rolesTab.includes('title="角色"'), "基礎清單應有角色區");
+check("4c. 角色清單：層級分組表＋人數（含審查員）＋新增／匯入（v1.89.44 16 B：左側層級導覽卡）", () => {
+  assert(rolesTab.includes("角色清單"), "基礎清單應有角色清單區（層級名｜角色清單）");
   assert(rolesTab.includes("renderRoleTable"), "角色應沿用既有層級分組表");
   assert(rolesTab.includes("roleSections"), "角色應按層級分組");
-  assert(rolesTab.includes("memberCount"), "角色清單應含成員數");
+  assert(panels.includes("memberCount"), "角色清單應含成員數（renderRoleTable）");
+  assert(panels.includes("{entry.count} 個{kindLabel}"), "層級導覽卡應顯示各層級人數");
   assert(rolesTab.includes("新增角色"), "角色區應有新增入口");
   assert(rolesTab.includes("<RoleImportBar ctx={ctx} />"), "角色區應有批次匯入");
   assert(rolesTab.includes("handleRoleCreate"), "角色新增應沿用既有 handleRoleCreate");
@@ -242,24 +249,24 @@ check("4d. 單位清單：名稱／代碼／所屬品管組／人數＋增刪改
   assert(unitsTab.includes('kind: "unit"'), "單位應可進成員管理獨立頁");
 });
 
-/* ---------- 5. 呈報鏈入口 ---------- */
-check("5. 呈報鏈設定入口：組織架構「四、呈報鏈」＋工作小組層級", () => {
-  assert(orgTab.includes("四、呈報鏈"), "組織架構頁應有「四、呈報鏈」區塊");
-  assert(orgTab.includes("ReportChainEditor"), "呈報鏈應有編輯器元件");
-  assert(orgTab.includes("handleSaveReportChain"), "呈報鏈應有儲存處理");
+/* ---------- 5. 呈報鏈已拿掉（v1.89.44 1 B） ---------- */
+check("5. 呈報鏈 UI 已自品管組頁拿掉（資料欄位與審查流程讀取保留）", () => {
+  // 檔案頭註解會說明移除事由，故只掃描元件本體（OrgStructureTab 起）。
+  const orgTabBody = orgTab.slice(orgTab.indexOf("export function OrgStructureTab"));
+  assert(!orgTabBody.includes("四、呈報鏈"), "組織架構頁不應再有「四、呈報鏈」區塊");
+  assert(!orgTab.includes("ReportChainEditor"), "呈報鏈編輯器應已移除");
+  assert(!orgTab.includes("handleSaveReportChain"), "呈報鏈儲存處理應已移除");
   assert(
-    orgTab.includes("reportChain: chain,"),
-    "呈報鏈儲存應寫回 groups 文件 reportChain 欄位",
-  );
-  assert(orgTab.includes("恢復預設"), "呈報鏈編輯器應有恢復預設");
-  assert(orgTab.includes("設定呈報鏈"), "呈報鏈編輯器應有設定入口");
-  assert(
-    orgTab.includes("targetLabel={`工作小組「${wg.name}」`}"),
-    "各工作小組方塊內應有自己的呈報鏈設定",
+    !orgTab.includes("targetLabel={`工作小組「${wg.name}」`}"),
+    "各工作小組方塊內不應再有呈報鏈設定",
   );
   assert(
-    orgTab.includes("resolveReportChain(group, workGroup)"),
-    "生效鏈應為工作小組自訂鏈優先、其次品管組、未設用預設",
+    !orgTab.includes("resolveReportChain(group, workGroup)"),
+    "生效鏈推導不應再出現在品管組頁",
+  );
+  assert(
+    orgLib.includes("resolveReportChain"),
+    "orgStructure 應保留 resolveReportChain（審查流程仍讀呈報鏈）",
   );
 });
 

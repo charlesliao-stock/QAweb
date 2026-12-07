@@ -1,14 +1,16 @@
 /**
  * 單位編輯獨立頁（v1.89.43，PageId "unit-edit"，由單位頁／品管組頁「編輯」跳轉進入）：
- * 上方為基本資料（代號／名稱／類別／所屬品管組／合併自舊單位，與新增 Modal
- * 共用 UnitBasicFormFields），下方幹部／工作小組／人員三方塊直向排列，
+ * 上方為基本資料摘要＋「編輯單位資料」按鈕（v1.89.44 11 A：點開才顯示表單，
+ * 表單與新增 Modal 共用 UnitBasicFormFields；單位護理長為唯讀自動帶出，
+ * 非手動下拉），下方幹部／工作小組／人員三方塊直向排列，
  * 版式比照品管組頁（org-block 淡色方塊＋orgblock-head 標題列）。
  * 僅系統管理員可編輯（與成員子頁同一 gate；units／groups 寫入 rules 亦限幹事以上）。
  * 返回目的地：2026-12-07 返回規則——回上一層（單位頁）。
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { EmptyState, PageHeading } from "../../../../components/ui";
+import { unitHeadNurseNames } from "../../../../lib/orgStructure";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 import { UnitBasicFormFields } from "./UnitFormTab";
 import { UnitEditBlocks } from "./UnitEditBlocks";
@@ -25,11 +27,13 @@ export function UnitEditPage({
   const {
     units,
     users,
+    titles,
     isAdmin,
     unitError,
     unitSaving,
     handleUnitSave,
     setUnitView,
+    openUnitEdit,
     loadUsers,
   } = ctx;
 
@@ -40,6 +44,30 @@ export function UnitEditPage({
   }, []);
 
   const unit = units.find((u) => u.code === unitCode) ?? null;
+
+  // v1.89.44 11 A：基本資料預設收合為摘要，點「編輯單位資料」才展開表單。
+  const [basicFormOpen, setBasicFormOpen] = useState(false);
+  // Q3 A：單位護理長由職稱含「護理長」者自動帶出（多位全列、零位「—」）。
+  const headNurses = unit ? unitHeadNurseNames(users, titles, unit.code) : [];
+  const groupNames = unit
+    ? unit.groupNames.length > 0
+      ? unit.groupNames.join("、")
+      : "—"
+    : "—";
+
+  /** 展開表單：重新帶入最新單位資料並恢復 edit view（存檔後 unitView 回到
+   * list，代號欄須維持不可變更；openUnitEdit 同時叫用 onOpenUnitEditPage，
+   * 與目前頁面相同代號，不會重新掛載）。 */
+  function openBasicForm() {
+    openUnitEdit(unitCode);
+    setBasicFormOpen(true);
+  }
+
+  /** 存檔成功才收合表單（失敗時 unitError 顯示、表單維持展開供修正）。 */
+  async function saveBasicForm() {
+    const ok = await handleUnitSave();
+    if (ok) setBasicFormOpen(false);
+  }
 
   // 離開編輯頁時清掉 edit view 狀態（下次進編輯由 openUnitEdit 重新帶入）。
   function handleBack() {
@@ -77,24 +105,43 @@ export function UnitEditPage({
               <h3 className="master-group-head">
                 基本資料（{unit.code} {unit.name}）
               </h3>
-              <p className="settings-note">單位代號不可變更（更名時代號不變）。</p>
-              {unitError && <div className="login-error">{unitError}</div>}
-              <UnitBasicFormFields ctx={ctx} />
-              <div className="form-actions">
-                <button
-                  className="button button-primary"
-                  disabled={unitSaving}
-                  onClick={handleUnitSave}
-                >
-                  {unitSaving ? "儲存中…" : "儲存修改"}
-                </button>
-                <button
-                  className="button button-outline"
-                  onClick={handleBack}
-                >
-                  取消
-                </button>
-              </div>
+              <p className="settings-note">
+                單位代號：{unit.code}｜單位名稱：{unit.name}｜所屬品管組：
+                {groupNames}｜單位護理長（自動帶出）：
+                {headNurses.length > 0 ? headNurses.join("、") : "—"}
+              </p>
+              {!basicFormOpen ? (
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={openBasicForm}
+                  >
+                    編輯單位資料
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="settings-note">單位代號不可變更（更名時代號不變）。</p>
+                  {unitError && <div className="login-error">{unitError}</div>}
+                  <UnitBasicFormFields ctx={ctx} />
+                  <div className="form-actions">
+                    <button
+                      className="button button-primary"
+                      disabled={unitSaving}
+                      onClick={() => void saveBasicForm()}
+                    >
+                      {unitSaving ? "儲存中…" : "儲存修改"}
+                    </button>
+                    <button
+                      className="button button-outline"
+                      onClick={() => setBasicFormOpen(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </section>
 

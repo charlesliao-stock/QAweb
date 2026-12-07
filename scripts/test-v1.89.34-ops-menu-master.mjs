@@ -7,8 +7,10 @@
  * 4. v1.89.43：職稱・角色・單位左右版拆除，改為三個獨立頁
  *    （TitlesTab／RolesTab／UnitsTab，各掛於 TitlesPage／RolesPage／UnitsPage）：
  *    左邊三方塊切換（masterCat）移除，各頁直接顯示對應清單（重用現行渲染／表單）。
- * 5. 刪除不擋刪：職稱／單位刪除確認框寫明影響人數，刪後人員職稱／單位變空白；合併歷史來源防呆保留。
- * 6. 單位類別：units 加 category 欄位（表單／載入／儲存／匯入／rules 註解皆含）。
+ * 5. 刪除：職稱／角色刪除有成員擋下（R4 A）；單位刪除 v1.89.44 起有人時擋下
+ *    （10 B，推翻舊「不擋刪＋刪後人員單位變空白」）；合併歷史來源防呆保留。
+ * 6. 單位類別：units 加 category 欄位（表單／載入／儲存／匯入／rules 註解皆含）；
+ *    v1.89.44 14 B 起單位清單不再呈現類別欄／分組／篩選，改關鍵字＋品管組篩選。
  * 7. 單位↔人員互連：單位成員頁含職編／人名／職稱三欄；人員清單單位欄可點進單位成員頁；
  *    人員清單列同時顯示職稱與單位。
  */
@@ -119,14 +121,13 @@ check("4. 三獨立頁：各直接顯示對應清單，不再有左邊三方塊�
   has(titlesTab, "尚無職稱", "空狀態文案不應被重構誤刪");
 });
 
-/* ---------- 5. 刪除：職稱／角色有成員擋下（R4 A，2026-12-07，翻轉舊「不擋刪＋同步清空」）；單位維持不擋刪 ---------- */
-check("5. 職稱／角色刪除有成員擋下（R4 A）；單位刪除維持不擋刪、確認寫影響、刪後變空白", () => {
+/* ---------- 5. 刪除：職稱／角色有成員擋下（R4 A，2026-12-07，翻轉舊「不擋刪＋同步清空」）；單位刪除有人時擋下（10 B，v1.89.44，翻轉舊「不擋刪＋清空」） ---------- */
+check("5. 職稱／角色刪除有成員擋下（R4 A）；單位刪除有人時擋下（10 B，v1.89.44）", () => {
   has(orgActions, "請先移除成員再刪除職稱", "職稱刪除有成員時應擋下並提示先移除成員");
   lacks(orgActions, "將有 ${affected.length} 位人員的職稱變成空白", "職稱刪除不應再把成員職稱清空");
   has(memberActions, "請先移除成員再刪除角色", "角色刪除有成員時應擋下並提示先移除成員");
-  lacks(orgActions, "尚有人員歸屬，無法刪除", "單位刪除不應再擋刪");
-  has(orgActions, "將有 ${affected.length} 位人員的單位變成空白", "單位刪除確認須寫影響人數");
-  has(orgActions, "unitCode: \"\",", "單位刪除須清空人員 unitCode");
+  has(orgActions, "尚有 ${memberCount} 位人員，請先將人員改派至其他單位後再刪除", "單位刪除有人時應擋下並寫明人數、提示先改派人員");
+  lacks(orgActions, "將有 ${affected.length} 位人員的單位變成空白", "單位刪除不應再把人員單位清空");
   has(orgActions, "合併歷史來源，請先調整沿革設定，不能刪除", "合併歷史來源防呆須保留");
 });
 check("5. 角色成員移出仍用 removeRoleFromUser（批次移出）", () => {
@@ -142,13 +143,16 @@ check("6. 單位類別欄位貫穿型別／表單／載入／儲存", () => {
   has(unitForm, "unitForm.category", "單位表單須有類別欄位");
   has(unitForm, "unit-category-list", "類別欄須附既有類別 datalist");
 });
-check("6. 單位清單按類別分組／篩選", () => {
-  has(unitsTab, "unitCatFilter", "須有類別篩選狀態");
-  has(unitsTab, "類別篩選", "須有類別篩選下拉");
-  has(unitsTab, "unitGroups", "須按類別分組");
-  has(unitsTab, "master-group-head", "須有分組標題");
-  has(unitsTab, "<th>類別</th>", "單位表須有類別欄");
-  has(unitsTab, "未分類", "無類別須歸未分類組");
+check("6. 單位清單不再有類別欄／分組／篩選（v1.89.44 14 B）；改關鍵字＋品管組篩選", () => {
+  lacks(unitsTab, "<th>類別</th>", "單位表不應再有類別欄");
+  lacks(unitsTab, "unitCatFilter", "單位頁不應再有類別篩選狀態");
+  lacks(unitsTab, "unitGroups", "單位頁不應再按類別分組");
+  lacks(unitsTab, "未分類", "單位頁不應再有未分類組");
+  has(unitsTab, "unitKeyword", "須有關鍵字篩選狀態");
+  has(unitsTab, "unitGroupFilter", "須有品管組篩選狀態");
+  has(unitsTab, "關鍵字", "須有關鍵字輸入框");
+  has(unitsTab, "全部品管組", "須有品管組篩選下拉");
+  has(unitsTab, "groupIds.includes(unitGroupFilter)", "品管組篩選應比對所屬品管組（含多組）");
 });
 check("6. 單位匯入可選類別欄（舊版三欄檔仍可匯入）", () => {
   has(orgImport, '類別: "category"', "匯入標題對應須含類別");

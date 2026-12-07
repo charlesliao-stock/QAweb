@@ -19,6 +19,7 @@ export function BatchImporter({
   onDone,
   onAction,
   uploadLabel,
+  downloadLabel,
   small,
 }: {
   sampleBaseName: string;
@@ -33,6 +34,8 @@ export function BatchImporter({
   onAction: (message: string) => void;
   /** 上傳按鈕文字（預設「批次上傳」；示意圖「三、所屬單位」右上為「匯入單位」）。 */
   uploadLabel?: string;
+  /** 下載範例按鈕文字（預設「下載範例檔」；v1.89.44 示意圖品管組單位區塊為「下載單位範本」）。 */
+  downloadLabel?: string;
   /** 按鈕改小尺寸（示意圖工具列與其他小按鈕並排時用）。 */
   small?: boolean;
 }) {
@@ -130,7 +133,7 @@ export function BatchImporter({
         }}
       >
         <Download size={14} />
-        下載範例檔
+        {downloadLabel ?? "下載範例檔"}
       </button>
       <button
         className={`button button-outline${small ? " button-sm" : ""}`}

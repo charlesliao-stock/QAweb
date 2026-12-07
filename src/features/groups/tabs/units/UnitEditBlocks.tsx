@@ -3,7 +3,7 @@
  * 版式比照品管組頁）：
  * 一、幹部（單位召集人／單位執行幹事／單位執行秘書）；
  * 二、工作小組（單位層級，與品管組工作小組分屬兩套，Q4 B）；
- * 三、人員（該單位成員，職編／姓名／職稱）。
+ * 三、人員（該單位成員，職編／姓名／職稱／狀態，v1.89.44 18 A 補狀態欄）。
  * 清單欄位（2026-12-07 使用者重提版）：幹部／小組為角色、人名、職稱、
  * 職編、操作[編輯/刪除]——已在該單位內，不設單位欄，不照搬品管組頁五欄；
  * 人員為職編、姓名、職稱（「識別證編號」即職編，統一用「職編」）。
@@ -988,6 +988,7 @@ export function UnitEditBlocks({
                   <th>職編</th>
                   <th>姓名</th>
                   <th>職稱</th>
+                  <th>狀態</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -997,6 +998,13 @@ export function UnitEditBlocks({
                     <td className="org-staff-id">{u.staffId}</td>
                     <td>{maskName(u.name)}</td>
                     <td>{u.title || "—"}</td>
+                    <td>
+                      <span
+                        className={`status-pill ${u.status === "停用" ? "danger" : "success"}`}
+                      >
+                        {u.status}
+                      </span>
+                    </td>
                     <td>
                       <button
                         type="button"

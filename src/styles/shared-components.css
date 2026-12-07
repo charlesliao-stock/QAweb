@@ -1175,8 +1175,27 @@ th[aria-sort="descending"] .th-sort .lucide {
   font-size: var(--font-small);
   color: var(--muted);
 }
+/* v1.89.44 16 B：角色／職稱左側層級導覽列（選取按鈕＋層級操作並排）。 */
+.org-side-item-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.org-side-item-row .org-side-item {
+  flex: 1;
+  min-width: 0;
+}
+.org-side-item-row .level-nav-tools {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+}
+.org-side-item-row .level-nav-tools .text-button {
+  padding: 1px 2px;
+}
 /* 職稱・角色・單位左右版（v1.89.34）：左方塊沿用 .org-layout／.org-side-item；
- * 單位清單類別篩選列與分組標題。 */
+ * 單位清單關鍵字＋品管組篩選列（v1.89.44 14 B，取代類別篩選／分組）。 */
 .master-unit-filter {
   padding: 0 22px 4px;
 }

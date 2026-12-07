@@ -1,8 +1,10 @@
 import { sortByOrder, groupByLevel, type OrgLevel, sortedLevels, isSupervisorTitleName, displayRoleName } from "../../../lib/orgLevels";
 import { formatUnitLabel } from "../../../lib/roleIdentity";
 import { Pencil, Trash2, Plus } from "lucide-react";
+import { useState } from "react";
 import type { TitleRow, RoleRow } from "../model/types";
-import { SortableTh, FormSelect } from "../../../components/ui";
+import { SortableTh, FormSelect, SectionTitle } from "../../../components/ui";
+import { groupsPageUiState, UNGROUPED_LEVEL_ID } from "../model/pageUiState";
 import { maskName } from "../../../lib/mask";
 import { BatchImporter } from "../components/BatchImporter";
 import { MemberChecklist } from "../components/MemberChecklist";
@@ -17,7 +19,36 @@ import type { useGroupsImporters } from "./useGroupsImporters";
 
 export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions> & ReturnType<typeof useGroupsMemberActions> & ReturnType<typeof useGroupsImporters>) {
   const { onOpenMemberPage, memberPage, onAction, onBackToGroups } = props;
-  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupQiLabels, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, handleTitleMemberRemoveOne, openUserEdit, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
+  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, handleRoleMemberRemoveOne, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupQiLabels, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, handleTitleMemberRemoveOne, openUserEdit, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
+
+  // ---- v1.89.44 16 B：角色／職稱頁左側層級導覽卡（示意圖） ----
+  // 選中的層級以快取為初始值、異動同步寫回，切頁回來還在（比照選中的品管組）；
+  // 快取的層級已被刪除時退回第一個層級（無層級但有未分層級項目時選未分層級）。
+  const [selectedRoleLevelIdState, setSelectedRoleLevelIdState] = useState(
+    groupsPageUiState.selectedRoleLevelId,
+  );
+  const [selectedTitleLevelIdState, setSelectedTitleLevelIdState] = useState(
+    groupsPageUiState.selectedTitleLevelId,
+  );
+  function setSelectedRoleLevelId(id: string) {
+    groupsPageUiState.selectedRoleLevelId = id;
+    setSelectedRoleLevelIdState(id);
+  }
+  function setSelectedTitleLevelId(id: string) {
+    groupsPageUiState.selectedTitleLevelId = id;
+    setSelectedTitleLevelIdState(id);
+  }
+  function effectiveLevelId(
+    cached: string,
+    levels: OrgLevel[],
+    items: Array<{ levelId?: string }>,
+  ): string {
+    const ids = sortedLevels(levels).map((l) => l.id);
+    const hasUngrouped = items.some((i) => !ids.includes(i.levelId ?? ""));
+    if (ids.includes(cached)) return cached;
+    if (cached === UNGROUPED_LEVEL_ID && hasUngrouped) return UNGROUPED_LEVEL_ID;
+    return ids[0] ?? (hasUngrouped ? UNGROUPED_LEVEL_ID : "");
+  }
 
   // ---- v1.55.0：職稱／角色按層級分組 ----
   // v1.88.8 補項：未點本表欄位時按層級內 order 排（上下順序即階層）；
@@ -43,85 +74,143 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
       : sortByOrder(roleRows);
   const roleSections = groupByLevel(sortedRoleRows, roleLevels);
 
-  /** 層級區段標題（層級名＋人數小計＋更名／排序／刪除；未分層級不顯示操作） */
-  function renderLevelHead(
-    target: "title" | "role",
-    level: OrgLevel | null,
-    memberCount: number,
-  ) {
-    const levels = target === "title" ? titleLevels : roleLevels;
-    const sorted = sortedLevels(levels);
-    const idx = level ? sorted.findIndex((l) => l.id === level.id) : -1;
-    const isEditing =
-      levelEdit?.target === target && levelEdit?.id === level?.id;
-    const canEdit = target === "title" ? isAdmin : isAdmin;
+  /** 左側層級導覽目前選中的層級（右側清單只顯示此層級；未分層級以 UNGROUPED_LEVEL_ID 表示）。 */
+  const selectedRoleLevelId = effectiveLevelId(selectedRoleLevelIdState, roleLevels, roleRows);
+  const selectedTitleLevelId = effectiveLevelId(selectedTitleLevelIdState, titleLevels, titles);
+
+  /** 左側層級導覽卡（v1.89.44 16 B，示意圖）：點選切換層級，右側清單只顯示該層級；
+   * 每個層級附上移／下移／編輯／刪除（刪除層級／角色／職稱有項目時擋下，4 A）；
+   * 未分層級項目（無層級者）另列一列，可點選、無層級操作。層級更名沿用 levelEdit
+   * 內嵌編輯（儲存走 handleLevelRename）。v1.89.44 起取代逐區段的 renderLevelHead。 */
+  function renderLevelNav(target: "title" | "role") {
+    const isRole = target === "role";
+    const levels = sortedLevels(isRole ? roleLevels : titleLevels);
+    const items = isRole ? roleRows : titles;
+    const selectedId = isRole ? selectedRoleLevelId : selectedTitleLevelId;
+    const setSelectedId = isRole ? setSelectedRoleLevelId : setSelectedTitleLevelId;
+    const kindLabel = isRole ? "角色" : "職稱";
+    const countOf = (levelId: string) =>
+      items.filter((i) => i.levelId === levelId).length;
+    const ungroupedCount = items.filter(
+      (i) => !levels.some((l) => l.id === i.levelId),
+    ).length;
+    const entries: Array<{ id: string; name: string; count: number; level: OrgLevel | null }> = [
+      ...levels.map((l) => ({ id: l.id, name: l.name, count: countOf(l.id), level: l as OrgLevel | null })),
+      ...(ungroupedCount > 0
+        ? [{ id: UNGROUPED_LEVEL_ID, name: "未分層級", count: ungroupedCount, level: null as OrgLevel | null }]
+        : []),
+    ];
     return (
-      <div className="level-section-head">
-        {isEditing ? (
-          <>
-            <input
-              className="text-input"
-              style={{ maxWidth: 200 }}
-              value={levelEdit.name}
-              onChange={(e) =>
-                setLevelEdit((prev) =>
-                  prev ? { ...prev, name: e.target.value } : prev,
-                )
-              }
-            />
-            <button
-              className="button button-primary button-sm"
-              disabled={levelBusy}
-              onClick={handleLevelRename}
-            >
-              儲存
-            </button>
-            <button
-              className="button button-outline button-sm"
-              onClick={() => setLevelEdit(null)}
-            >
-              取消
-            </button>
-          </>
+      <>
+        <SectionTitle
+          title={`${kindLabel}層級`}
+          note={isRole ? "新增、排序與維護層級" : "新增、排序與設定下層管理"}
+        />
+        {renderLevelCreate(target)}
+        {entries.length === 0 ? (
+          <p className="settings-note">尚無層級，請新增。</p>
         ) : (
-          <>
-            <b>{level ? level.name : "未分層級"}</b>
-            <span className="settings-note">{memberCount} 人</span>
-            {level && canEdit && (
-              <>
-                <button
-                  className="text-button"
-                  onClick={() =>
-                    setLevelEdit({ target, id: level.id, name: level.name })
-                  }
-                >
-                  <Pencil size={13} /> 更名
-                </button>
-                <button
-                  className="text-button"
-                  disabled={idx <= 0}
-                  onClick={() => handleLevelMove(target, level.id, -1)}
-                >
-                  上移
-                </button>
-                <button
-                  className="text-button"
-                  disabled={idx < 0 || idx >= sorted.length - 1}
-                  onClick={() => handleLevelMove(target, level.id, 1)}
-                >
-                  下移
-                </button>
-                <button
-                  className="text-button"
-                  onClick={() => handleLevelDelete(target, level)}
-                >
-                  <Trash2 size={13} /> 刪除
-                </button>
-              </>
-            )}
-          </>
+          <ul className="org-side-list">
+            {entries.map((entry) => {
+              const idx = entry.level
+                ? levels.findIndex((l) => l.id === entry.id)
+                : -1;
+              const isEditing =
+                levelEdit?.target === target && levelEdit?.id === entry.id;
+              return (
+                <li key={entry.id}>
+                  {isEditing && entry.level ? (
+                    <div className="org-side-item-row">
+                      <input
+                        className="text-input"
+                        style={{ flex: 1, minWidth: 0 }}
+                        value={levelEdit.name}
+                        onChange={(e) =>
+                          setLevelEdit((prev) =>
+                            prev ? { ...prev, name: e.target.value } : prev,
+                          )
+                        }
+                        aria-label="層級名稱"
+                      />
+                      <span className="orgblock-tools">
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={levelBusy}
+                          onClick={handleLevelRename}
+                        >
+                          儲存
+                        </button>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => setLevelEdit(null)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="org-side-item-row">
+                      <button
+                        type="button"
+                        className={`org-side-item${entry.id === selectedId ? " is-selected" : ""}`}
+                        aria-current={entry.id === selectedId}
+                        onClick={() => setSelectedId(entry.id)}
+                      >
+                        <span className="org-side-name">{entry.name}</span>
+                        <span className="org-side-counts">
+                          {entry.count} 個{kindLabel}
+                        </span>
+                      </button>
+                      {entry.level && isAdmin && (
+                        <span className="orgblock-tools level-nav-tools">
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={idx <= 0}
+                            title="上移"
+                            onClick={() => handleLevelMove(target, entry.id, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={idx < 0 || idx >= levels.length - 1}
+                            title="下移"
+                            onClick={() => handleLevelMove(target, entry.id, 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            title="編輯層級"
+                            onClick={() =>
+                              setLevelEdit({ target, id: entry.id, name: entry.name })
+                            }
+                          >
+                            編輯
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            title="刪除層級"
+                            onClick={() => handleLevelDelete(target, entry.level!)}
+                          >
+                            <Trash2 size={13} /> 刪除
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         )}
-      </div>
+      </>
     );
   }
 
@@ -480,6 +569,10 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
           // v1.89.42：欄位改為「品管組、工作小組、角色、單位、職編、姓名」
           // （勾選框仍在最左、批次移出保留）；品管組／工作小組由 membership
           // groupId 經 parentGroupId 推導（工作小組列顯示父層品管組名）。
+          // v1.89.44 12 A：補逐列編輯／刪除（比照職稱成員表）。
+          actionLabel="操作"
+          onRowEdit={openUserEdit}
+          onRowDelete={handleRoleMemberRemoveOne}
           leadingColumns={[
             { key: "group", label: "品管組" },
             { key: "subgroup", label: "工作小組" },
@@ -1067,7 +1160,9 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
     renderUnitMemberPanel,
     renderLevelCreate,
     titleSections,
-    renderLevelHead,
+    renderLevelNav,
+    selectedRoleLevelId,
+    selectedTitleLevelId,
     renderTitleTable,
     roleSections,
     renderRoleTable,

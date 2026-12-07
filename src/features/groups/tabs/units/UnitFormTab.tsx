@@ -1,4 +1,5 @@
 import { Modal, FormSelect } from "../../../../components/ui";
+import { unitHeadNurseNames } from "../../../../lib/orgStructure";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 
 /**
@@ -7,7 +8,12 @@ import type { GroupsCtx } from "../../hooks/useGroupsCtx";
  * 編輯時單位代號不可變更（unitView.kind === "edit" 時欄位 disabled）。
  */
 export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
-  const { isUnitEditing, unitForm, setUnitForm, groups, units } = ctx;
+  const { isUnitEditing, unitForm, setUnitForm, groups, units, users, titles } = ctx;
+  // v1.89.44 11 A（Q3 A）：單位護理長由職稱含「護理長」者自動帶出，不做手動下拉；
+  // 編輯時以唯讀欄位顯示（多位全列、零位「—」），請到「人員」頁調整職稱。
+  const headNurses = isUnitEditing
+    ? unitHeadNurseNames(users, titles, unitForm.code)
+    : [];
 
   return (
     <div className="form-grid">
@@ -53,7 +59,7 @@ export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
               <option key={c} value={c} />
             ))}
         </datalist>
-        <p className="settings-note">單位可收攏進類別；右邊單位清單可按類別分組或篩選顯示。</p>
+        <p className="settings-note">單位可收攏進類別，僅供分類參考（v1.89.44 起單位清單不再按類別分組／篩選）。</p>
       </div>
       <FormSelect label="所屬品管組" value={unitForm.groupId}
             onChange={(e) =>
@@ -66,6 +72,19 @@ export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
               </option>
             ))}
           </FormSelect>
+      {isUnitEditing && (
+        <div className="form-field">
+          <label className="field-label">單位護理長（自動帶出）</label>
+          <input
+            className="text-input"
+            value={headNurses.length > 0 ? headNurses.join("、") : "—"}
+            disabled
+            aria-label="單位護理長（自動帶出，不可手動更改）"
+            readOnly
+          />
+          <p className="settings-note">由該單位職稱為護理長的人員自動帶出；請到「人員」頁調整職稱。</p>
+        </div>
+      )}
       <div className="form-field">
         <label className="field-label" htmlFor="merged-from-units">合併自舊單位（可複選）</label>
         <select

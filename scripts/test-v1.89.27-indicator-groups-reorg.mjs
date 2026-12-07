@@ -513,10 +513,12 @@ check("組織架構：左選組右詳情版式、新增品管組、所屬單位"
   assert(tab.includes('className="org-workgroup"'), "工作小組應為一個小組一個方塊");
   assert(tab.includes("所屬單位"), "右側應有所屬單位");
   assert(tab.includes("org-unit-matrix"), "所屬單位應為矩陣呈現");
-  // 示意圖：成員與角色表移至人員頁；呈報鏈設定區塊在 v1.89.31 找回（四、呈報鏈）
+  // v1.89.44 1 B：呈報鏈 UI 已自品管組頁拿掉（資料欄位與審查流程讀取保留）。
+  // 檔案頭註解會說明移除事由，故只掃描元件本體（OrgStructureTab 起）。
+  const tabBody = tab.slice(tab.indexOf("export function OrgStructureTab"));
   assert(!tab.includes("成員與角色表"), "成員與角色表應已移至人員頁");
-  assert(tab.includes("四、呈報鏈"), "呈報鏈設定區塊應已找回（四、呈報鏈）");
-  assert(tab.includes("ReportChainEditor"), "呈報鏈應有編輯器");
+  assert(!tabBody.includes("四、呈報鏈"), "「四、呈報鏈」區塊應已拿掉");
+  assert(!tab.includes("ReportChainEditor"), "呈報鏈編輯器應已自品管組頁移除");
   assert(tab.includes("gname-chip"), "右側表頭應有組名徽章");
   assert(tab.includes("編輯品管組"), "右側表頭應有「編輯品管組」按鈕");
   // 2026-12-06：組織架構說明文字與派案連動說明已刪除

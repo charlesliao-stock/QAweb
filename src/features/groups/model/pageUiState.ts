@@ -2,8 +2,8 @@
  * 品管組五頁共用的畫面狀態快取（v1.89.43，Q5 A）：
  *
  * 五頁拆為獨立 PageId 後，切頁會卸載／重新掛載各頁元件，元件內的
- * useState（選中的品管組、人員篩選草稿／已套用篩選、單位類別篩選）
- * 會被重置。本模組以模組級物件保存這些狀態，切頁回來時各頁以此為
+ * useState（選中的品管組、人員篩選草稿／已套用篩選、單位關鍵字／品管組篩選、
+ * 角色／職稱層級選取）會被重置。本模組以模組級物件保存這些狀態，切頁回來時各頁以此為
  * 初始值、異動時同步寫回，切頁即保留、不靠 App Shell 提升狀態。
  *
  * 只保存「切頁應保留」的瀏覽狀態（選中組、篩選條件）；表單草稿、
@@ -39,13 +39,25 @@ export interface GroupsPageUiState {
   /** 人員頁篩選草稿（改動不立即套用）與已套用篩選（按「搜尋」才更新）。 */
   peopleDraft: PeopleFilter;
   peopleApplied: PeopleFilter;
-  /** 單位頁類別篩選（""＝全部類別）。 */
-  unitCatFilter: string;
+  /** 單位頁關鍵字篩選（名稱／代碼／護理長姓名，v1.89.44 14 B 取代類別篩選）。 */
+  unitKeyword: string;
+  /** 單位頁品管組篩選（""＝全部品管組，v1.89.44 14 B 取代類別篩選）。 */
+  unitGroupFilter: string;
+  /** 角色／職稱頁左側層級導覽選中的層級 id（v1.89.44 16 B）：
+   * ""＝尚未選取（掛載時自動選第一個層級）；"__ungrouped__"＝未分層級。 */
+  selectedRoleLevelId: string;
+  selectedTitleLevelId: string;
 }
+
+/** 層級導覽「未分層級」列的選取值（與任何層級 id 不重疊）。 */
+export const UNGROUPED_LEVEL_ID = "__ungrouped__";
 
 export const groupsPageUiState: GroupsPageUiState = {
   selectedGroupId: "",
   peopleDraft: { ...EMPTY_PEOPLE_FILTER },
   peopleApplied: { ...EMPTY_PEOPLE_FILTER },
-  unitCatFilter: "",
+  unitKeyword: "",
+  unitGroupFilter: "",
+  selectedRoleLevelId: "",
+  selectedTitleLevelId: "",
 };

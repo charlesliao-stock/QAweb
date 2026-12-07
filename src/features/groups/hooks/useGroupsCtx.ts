@@ -26,7 +26,7 @@ export function useGroupsCtx(props: GroupsPageProps) {
   const s6 = useGroupsImporters(props, { ...s0, ...s1, ...s2, ...s3, ...s4, ...s5 });
   const { validateGroupRows, importGroupRows, validateUnitRows, importUnitRows, validateTitleRows, importTitleRows, validateUserRows, importUserRows, validateRoleRows, importRoleRows } = s6;
   const s7 = useGroupsPanels(props, { ...s0, ...s1, ...s2, ...s3, ...s4, ...s5, ...s6 });
-  const { renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, renderLevelCreate, titleSections, renderLevelHead, renderTitleTable, roleSections, renderRoleTable } = s7;
+  const { renderRoleMemberPanel, renderTitleMemberPanel, renderTitleUnitPanel, renderUnitMemberPanel, renderLevelCreate, titleSections, renderLevelNav, selectedRoleLevelId, selectedTitleLevelId, renderTitleTable, roleSections, renderRoleTable } = s7;
 
   // ================= 版面 =================
 
@@ -133,7 +133,9 @@ export function useGroupsCtx(props: GroupsPageProps) {
     loadLevels,
     renderLevelCreate,
     titleSections,
-    renderLevelHead,
+    renderLevelNav,
+    selectedRoleLevelId,
+    selectedTitleLevelId,
     renderTitleTable,
     usersLoading,
     usersLoadError,

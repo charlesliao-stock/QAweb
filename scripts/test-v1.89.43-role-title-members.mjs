@@ -116,17 +116,17 @@ check("返回規則. App：成員子頁與單位編輯回上一層，側邊欄�
   has(unitEditPage, "返回單位管理", "單位編輯頁返回鈕為「返回單位管理」");
 });
 
-/* ---------- R1 A：層級沿用現行分組 ---------- */
-check("R1 A. 角色／職稱頁沿用現行層級分組（可新增／編輯／上下移／刪除層級）", () => {
-  has(rolesTab, "renderLevelCreate(\"role\")", "角色頁應有新增層級");
-  has(rolesTab, "renderLevelHead(", "角色頁應有層級區段標題（含更名／上下移／刪除）");
-  has(titlesTab, "renderLevelCreate(\"title\")", "職稱頁應有新增層級");
-  has(titlesTab, "renderLevelHead(", "職稱頁應有層級區段標題（含更名／上下移／刪除）");
+/* ---------- R1 A：層級沿用現行分組（v1.89.44 16 B：左側層級導覽卡） ---------- */
+check("R1 A. 角色／職稱頁沿用現行層級分組（左側層級導覽卡：可新增／編輯／上下移／刪除層級）", () => {
+  has(rolesTab, "renderLevelNav(\"role\")", "角色頁應掛左側層級導覽卡");
+  has(titlesTab, "renderLevelNav(\"title\")", "職稱頁應掛左側層級導覽卡");
+  has(panels, "renderLevelNav", "應有左側層級導覽卡（renderLevelNav）");
+  has(panels, "renderLevelCreate(target)", "層級導覽卡應含新增層級");
   has(orgActions, '"titleLevels"', "職稱層級沿用 titleLevels 集合");
   has(orgActions, '"roleLevels"', "角色層級沿用 roleLevels 集合");
-  has(panels, "handleLevelMove(target, level.id, -1)", "層級標頭應有上移");
-  has(panels, "handleLevelMove(target, level.id, 1)", "層級標頭應有下移");
-  has(panels, "handleLevelDelete(target, level)", "層級標頭應有刪除");
+  has(panels, "handleLevelMove(target, entry.id, -1)", "層級導覽卡應有上移");
+  has(panels, "handleLevelMove(target, entry.id, 1)", "層級導覽卡應有下移");
+  has(panels, "handleLevelDelete(target, entry.level!)", "層級導覽卡應有刪除");
 });
 
 /* ---------- R2 B：兩種上下移 ---------- */

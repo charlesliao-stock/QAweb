@@ -89,10 +89,10 @@ check("D3. 職編欄粗體深藍 #16456e", () => {
   assert(css.includes("color: #16456e"), "職編／標題深藍應為 #16456e");
 });
 
-/* ---------- D4：刪除選取／刪除小組 danger-line，新增人員維持白底描邊 ---------- */
-check("D4. 刪除選取／刪除小組為 danger-line（共 5 處）", () => {
+/* ---------- D4：刪除選取／刪除小組／刪除品管組 danger-line，新增人員維持白底描邊 ---------- */
+check("D4. 刪除選取／刪除小組／刪除品管組為 danger-line（共 6 處，v1.89.44 17 A 加刪除品管組）", () => {
   const count = tab.match(/button-danger-line/g)?.length ?? 0;
-  assert(count === 5, `應有 5 處 button-danger-line，實際 ${count} 處`);
+  assert(count === 6, `應有 6 處 button-danger-line，實際 ${count} 處`);
   assert(
     foundation.includes(".button-danger-line"),
     "foundation.css 應定義 .button-danger-line",
