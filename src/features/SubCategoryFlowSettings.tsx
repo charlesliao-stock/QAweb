@@ -114,6 +114,11 @@ interface SubCategoryFlowSettingsProps {
    * 讀取 groups 集合，讀不到時下拉停用、不擋其他設定）。
    */
   groups?: OrgGroupInput[];
+  /**
+   * 隱藏新規六類方塊（v1.89.46 送審設定獨立頁的指標區用：六類方塊已在
+   * 文件區出現過，指標區只留下方舊子類流程與審核表設定；預設顯示）。
+   */
+  hideSubmissionTargets?: boolean;
 }
 
 function stepKey(step: DocumentApprovalTemplateStep): string {
@@ -289,6 +294,7 @@ export default function SubCategoryFlowSettings({
   onError,
   users = [],
   groups,
+  hideSubmissionTargets = false,
 }: SubCategoryFlowSettingsProps) {
   const legacyTargets = scope === "文件" ? DOCUMENT_FLOW_TARGETS : INDICATOR_FLOW_TARGETS;
   const [selectedTarget, setSelectedTarget] = useState<SubCategoryFlowTarget | null>(null);
@@ -507,6 +513,10 @@ export default function SubCategoryFlowSettings({
 
   return (
     <div>
+      {/* v1.89.46：hideSubmissionTargets 時六類方塊（含說明與編輯器）整段
+          不渲染，指標區只留下方舊子類流程與審核表設定。 */}
+      {!hideSubmissionTargets && (
+        <>
       <p className="settings-note">
         送審設定：上方六類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。既有的子類流程模板與審核表勾選設定保留在下方舊案相容區，不刪除。
       </p>
@@ -582,6 +592,8 @@ export default function SubCategoryFlowSettings({
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
 
       <h3>舊子類流程與審核表設定（舊案相容）</h3>

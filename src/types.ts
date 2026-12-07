@@ -3,6 +3,9 @@ export type PageId =
   | "overview"
   | "documents"
   | "my-review"
+  // v1.89.46：送審設定獨立頁（側邊欄「審核作業」區第五子項；沿用文件／
+  // 指標管理「設定」Modal 內的 SubCategoryFlowSettings，入口僅管理員）。
+  | "review-settings"
   | "indicators"
   | "schedule"
   | "audit"

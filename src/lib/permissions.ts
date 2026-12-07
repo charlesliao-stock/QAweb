@@ -7,6 +7,10 @@ export const PAGE_PERMISSION_KEYS = {
   documents: "page.documents",
   // v1.89.27：待我審核沿用「文件管理」權限（不新增權限鍵，權限模型不變）
   "my-review": "page.documents",
+  // v1.89.46：送審設定獨立頁沿用「系統管理」權限（不新增權限鍵）：送審設定
+  // 原本只在文件／指標管理「設定」按鈕後，兩處按鈕皆只對管理員顯示
+  // （isAdmin 條件），獨立成頁後可見範圍維持管理員不變。
+  "review-settings": "page.admin",
   indicators: "page.indicators",
   schedule: "page.schedule",
   audit: "page.audit",

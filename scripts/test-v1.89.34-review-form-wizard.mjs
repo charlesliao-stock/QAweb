@@ -564,7 +564,7 @@ check("提出後導向：App 把 goToReview 傳給文件／指標頁，待我審
   const app = readFileSync(join(ROOT, "src/app/App.tsx"), "utf8");
   assert(app.includes("onGoToReview={goToReview}"), "App 應把 goToReview 傳給提出端");
   assert(app.includes("initialOpenCaseId={reviewLaunch?.caseId}"), "App 應把新建案件 id 帶進待我審核頁");
-  assert(app.includes("my-review-${reviewLaunch.nonce}"), "帶案號切頁應換 key 強制重新掛載（initial 才重新生效）");
+  assert(app.includes("my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}"), "帶案號切頁應換 key 強制重新掛載（initial 才重新生效）");
   assert(app.includes("setReviewLaunch(null)"), "一般導覽切頁應清除 reviewLaunch，避免殘留上次案件");
 });
 

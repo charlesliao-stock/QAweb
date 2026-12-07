@@ -40,6 +40,11 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "審核作業",
       description: "待派工、待審核、待回覆、進度查詢：只顯示與你相關的審查表案，核准生效後才套用到文件",
     },
+    // v1.89.46：送審設定獨立頁（側邊欄「審核作業」區第五子項）。
+    "review-settings": {
+      title: "送審設定",
+      description: "設定六類送審案由哪個工作小組負責；改設定只影響新案，已送審案件照原流程與原欄位走完",
+    },
     indicators: {
       title: "指標管理",
       description: "管理指標版本、閾值與審核狀態",

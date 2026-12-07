@@ -189,10 +189,10 @@ check("15 A／9 A 守衛：人員篩選維持草稿＋按「搜尋」才套用�
   has(peopleTab, "輸入「刪除」二字確認", "人員刪除應維持輸入「刪除」確認");
 });
 
-/* ---------- 版號 v1.89.45 ---------- */
-check("版號升至 v1.89.45 且兩處同步", () => {
-  has(versionTs, 'export const VERSION = "1.89.45"', "src/version.ts 應為 1.89.45");
-  assert(pkg.version === "1.89.45", "package.json 應為 1.89.45");
+/* ---------- 版號 v1.89.46 ---------- */
+check("版號升至 v1.89.46 且兩處同步", () => {
+  has(versionTs, 'export const VERSION = "1.89.46"', "src/version.ts 應為 1.89.46");
+  assert(pkg.version === "1.89.46", "package.json 應為 1.89.46");
   has(versionTs, 'export const BUILD_DATE = "2026-12-07"', "BUILD_DATE 應為當日 2026-12-07");
 });
 

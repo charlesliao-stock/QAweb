@@ -1,0 +1,114 @@
+/**
+ * 側邊欄「審核作業」獨立成區（v1.89.46）靜態斷言測試：
+ * 使用者需求（2026-12-07）：審核作業要另外獨立一區，並將各子項列出來。
+ * 示意圖 pin-guan-shen-he-liu-cheng-shi-yi-tu 左側為獨立「審核作業」區，
+ * 下有待派工／待審核／待回覆／進度查詢（附角標）與審核流程設定。
+ *
+ * 1. 側邊欄結構：品質管理區內「審核作業」為獨立段落（與「組織與人員管理」
+ *    段落同層級），其下五子項依序為待派工／待審核／待回覆／進度查詢／送審設定；
+ *    原單一「審核作業」入口不再出現在側邊欄（手機更多選單仍保留單一入口）。
+ * 2. 四子頁直達：同一頁 my-review 的四子頁，側邊欄以 reviewTab 直達；
+ *    MyReviewPage 以 initialTab 掛載、頁內切換經 onTabChange 回寫 App 同步高亮；
+ *    角標與計數行為不變（件數仍在頁內頁籤上，側邊欄不新增角標）。
+ * 3. 送審設定獨立頁：新 PageId review-settings，內容與文件／指標管理
+ *    「設定」Modal 內的 SubCategoryFlowSettings 相同；權限鍵 page.admin
+ *    （原本兩處「設定」按鈕皆只對管理員顯示，不新增權限鍵）。
+ * 4. 版號：src/version.ts 與 package.json 同為 1.89.46。
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { ROOT } from "./lib/paths.mjs";
+
+let pass = 0;
+function check(name, fn) {
+  fn();
+  pass++;
+  console.log(`ok - ${name}`);
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+/* ---------------- 靜態：側邊欄結構 ---------------- */
+
+check("側邊欄：審核作業獨立成區，五子項依序列出", () => {
+  const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
+  const orgIdx = app.indexOf('{ section: "組織與人員管理" }');
+  const auditIdx = app.indexOf('{ section: "審核作業" }');
+  assert(orgIdx !== -1, "側邊欄應有「組織與人員管理」段落");
+  assert(auditIdx !== -1, "側邊欄應有獨立「審核作業」段落");
+  assert(auditIdx > orgIdx, "「審核作業」區應在「組織與人員管理」段落之後");
+  const subItems = [
+    '{ id: "my-review", reviewTab: "assign", label: "待派工"',
+    '{ id: "my-review", reviewTab: "review", label: "待審核"',
+    '{ id: "my-review", reviewTab: "reply", label: "待回覆"',
+    '{ id: "my-review", reviewTab: "progress", label: "進度查詢"',
+    '{ id: "review-settings", label: "送審設定"',
+  ];
+  let prev = auditIdx;
+  for (const item of subItems) {
+    const idx = app.indexOf(item);
+    assert(idx !== -1, `側邊欄「審核作業」區下應有子項 ${item}`);
+    assert(idx > prev, `子項 ${item} 應在「審核作業」段落之後且依序排列`);
+    prev = idx;
+  }
+  // 五子項之後才是品管審查排程（審核作業區不含其他頁）。
+  const scheduleIdx = app.indexOf('{ id: "schedule", label: "品管審查排程"');
+  assert(scheduleIdx > prev, "「品管審查排程」應在審核作業五子項之後");
+  // 側邊欄不再有單一「審核作業」入口（手機更多選單的單一入口保留，不在此斷言）。
+  const sidebarSingle = app.indexOf('{ id: "my-review", label: "審核作業"');
+  const moreMenuSingle = app.lastIndexOf('{ id: "my-review", label: "審核作業"');
+  assert(sidebarSingle === moreMenuSingle, "單一「審核作業」入口應只剩手機更多選單一處");
+});
+
+check("四子頁直達：reviewTab 導覽＋高亮同步", () => {
+  const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
+  assert(app.includes("reviewTab={reviewTab?.tab ?? \"review\"}"), "Sidebar 應傳入當前子頁");
+  assert(app.includes("onReviewTab={goToReviewTab}"), "Sidebar 應傳入子頁直達回呼");
+  assert(app.includes("goToReviewTab"), "App 應有子頁直達函式");
+  assert(app.includes('key={`my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}`}'), "直達子頁應以 nonce key 強制重新掛載");
+  assert(app.includes("initialTab={reviewTab?.tab}"), "審核作業頁應以 initialTab 掛載");
+  assert(app.includes("onTabChange={handleReviewTabChange}"), "頁內切換子頁應回寫 App");
+  assert(app.includes('page === "my-review" && reviewTab === item.reviewTab'), "側邊欄子項高亮應看當前子頁");
+  assert(app.includes("key={`my-review-${item.reviewTab}`}"), "四子項 key 應帶子頁、不可同 id 撞 key");
+  const page = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
+  assert(page.includes("initialTab?: ReviewWorkbenchTab"), "MyReviewPage 應接受 initialTab");
+  assert(page.includes("onTabChange?: (tab: ReviewWorkbenchTab) => void"), "MyReviewPage 應接受 onTabChange");
+  assert(page.includes('useState<ReviewWorkbenchTab>(initialTab ?? "review")'), "初始子頁應由 initialTab 決定、預設待審核");
+  // 角標與計數行為不變：件數仍顯示在頁內頁籤上。
+  for (const needle of ["待派工(", "待審核(", "待回覆("]) {
+    assert(page.includes(needle), `頁內頁籤應仍顯示計數「${needle}」`);
+  }
+});
+
+check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal 相同", () => {
+  const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
+  assert(types.includes('"review-settings"'), "PageId 應含 review-settings");
+  const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
+  assert(perms.includes('"review-settings": "page.admin"'), "送審設定應沿用系統管理權限鍵（不新增權限鍵）");
+  const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
+  assert(ui.includes('"review-settings": {'), "頁首文案應有 review-settings");
+  assert(ui.includes('title: "送審設定"'), "頁首標題應為送審設定");
+  const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
+  assert(app.includes('page === "review-settings" && <ReviewSettingsPage'), "App 應渲染送審設定獨立頁");
+  const settingsPage = readFileSync(resolve(ROOT, "src/features/ReviewSettingsPage.tsx"), "utf8");
+  assert(settingsPage.includes('PageHeading page="review-settings"'), "送審設定頁應有頁首");
+  assert(settingsPage.includes('scope="文件"'), "送審設定頁應含文件區");
+  assert(settingsPage.includes('scope="指標"'), "送審設定頁應含指標區");
+  assert(settingsPage.includes("hideSubmissionTargets"), "指標區六類方塊不應與文件區重複出現");
+  assert(settingsPage.includes("loadApprovalSettings"), "送審設定頁應讀同一份設定（與原 Modal 相同來源）");
+  assert(settingsPage.includes("SubCategoryFlowSettings"), "送審設定頁應沿用原設定器元件");
+  assert(settingsPage.includes("!isAdmin"), "送審設定頁內應再以管理員身分擋一次");
+  const flow = readFileSync(resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
+  assert(flow.includes("hideSubmissionTargets?: boolean"), "設定器應支援隱藏六類方塊");
+});
+
+check("版號：src/version.ts 與 package.json 同為 1.89.46", () => {
+  const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
+  assert(version.includes('VERSION = "1.89.46"'), "src/version.ts 應為 1.89.46");
+  const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
+  assert(pkg.version === "1.89.46", "package.json 應為 1.89.46");
+});
+
+console.log(`\n${pass} checks passed`);

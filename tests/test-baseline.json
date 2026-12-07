@@ -416,6 +416,10 @@
     "scripts/test-v1.89.45-review-workflow-c.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.46-review-sidebar.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

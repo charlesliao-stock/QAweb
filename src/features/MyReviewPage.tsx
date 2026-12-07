@@ -182,7 +182,20 @@ function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () =
   );
 }
 
-export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (message: string) => void; initialOpenCaseId?: string }) {
+export function MyReviewPage({
+  onAction,
+  initialOpenCaseId,
+  // v1.89.46：側邊欄「審核作業」區直達子頁（待派工／待審核／待回覆／進度查詢）。
+  // initialTab 只在掛載時生效（App 以 key＋nonce 強制重新掛載才換頁籤）；
+  // 頁內切換經 onTabChange 回寫 App，只同步側邊欄高亮、不重新掛載。
+  initialTab,
+  onTabChange,
+}: {
+  onAction: (message: string) => void;
+  initialOpenCaseId?: string;
+  initialTab?: ReviewWorkbenchTab;
+  onTabChange?: (tab: ReviewWorkbenchTab) => void;
+}) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
   const roles = user?.roles ?? [];
@@ -234,7 +247,12 @@ export function MyReviewPage({ onAction, initialOpenCaseId }: { onAction: (messa
   const [highlightedCaseId, setHighlightedCaseId] = useState("");
   const launchConsumedRef = useRef(false);
   // 審核作業四子頁（v1.89.45 包 C）：待派工／待審核／待回覆／進度查詢。
-  const [subTab, setSubTab] = useState<ReviewWorkbenchTab>("review");
+  // v1.89.46：初始頁籤由側邊欄直達帶入；頁內切換同步回寫 App（側邊欄高亮）。
+  const [subTab, setSubTabState] = useState<ReviewWorkbenchTab>(initialTab ?? "review");
+  const setSubTab = (tab: ReviewWorkbenchTab) => {
+    setSubTabState(tab);
+    onTabChange?.(tab);
+  };
   // 進度查詢 modal（點選案件後看完整流程，含待回覆節點）。
   const [progressModalCase, setProgressModalCase] = useState<ReviewCase | null>(null);
   // 要求修改表單（v3 回覆循環；展開中案件共用，展開切換時清空）。

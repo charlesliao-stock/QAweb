@@ -95,6 +95,11 @@ const MyReviewPage = lazy(() =>
     default: m.MyReviewPage,
   })),
 );
+const ReviewSettingsPage = lazy(() =>
+  import("../features/ReviewSettingsPage").then((m) => ({
+    default: m.ReviewSettingsPage,
+  })),
+);
 const ResultsPage = lazy(() =>
   import("../features/ResultsPage").then((m) => ({
     default: m.ResultsPage,
@@ -106,6 +111,7 @@ const SchedulePage = lazy(() =>
   })),
 );
 import type { PageId } from "../types";
+import type { ReviewWorkbenchTab } from "../lib/reviewWorkbench";
 import type { OverviewAction, OverviewRow } from "../lib/indicatorOverview";
 import type { OrgMemberTarget } from "../features/GroupsPage";
 import { toErrorMessage } from "../lib/errors";
@@ -150,8 +156,18 @@ const NAV_GROUPS = [
       { id: "people", label: "人員", kind: "groups" as BottomNavIconKind },
       { id: "roles", label: "角色", kind: "groups" as BottomNavIconKind },
       { id: "titles", label: "職稱", kind: "groups" as BottomNavIconKind },
-      // v1.89.45 包 C：審核作業（審查表案四子頁，沿用文件管理權限）。
-      { id: "my-review", label: "審核作業", kind: "audit" as BottomNavIconKind },
+      // v1.89.46：審核作業獨立成區（與「組織與人員管理」段落同層級）：
+      // 原單一入口改為五子項直達——待派工／待審核／待回覆／進度查詢
+      // （同一頁 my-review 的四子頁，Sidebar 以 reviewTab 直達；角標與計數
+      // 行為不變，件數仍顯示在頁內頁籤上，側邊欄不新增角標）＋送審設定
+      // （獨立頁 review-settings，僅管理員可見；內容與原設定 Modal 相同）。
+      // 示意圖 pin-guan-shen-he-liu-cheng-shi-yi-tu 左側亦為獨立「審核作業」區。
+      { section: "審核作業" },
+      { id: "my-review", reviewTab: "assign", label: "待派工", kind: "audit" as BottomNavIconKind },
+      { id: "my-review", reviewTab: "review", label: "待審核", kind: "audit" as BottomNavIconKind },
+      { id: "my-review", reviewTab: "reply", label: "待回覆", kind: "audit" as BottomNavIconKind },
+      { id: "my-review", reviewTab: "progress", label: "進度查詢", kind: "audit" as BottomNavIconKind },
+      { id: "review-settings", label: "送審設定", kind: "admin" as BottomNavIconKind },
       { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
       { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
@@ -507,6 +523,10 @@ function Sidebar({
   page,
   canViewPage,
   onPage,
+  // v1.89.46：審核作業子頁直達——當前子頁（頁內切換經 onTabChange 回寫，
+  // 側邊欄高亮才跟得上）與直達回呼；其餘頁維持 onPage。
+  reviewTab,
+  onReviewTab,
   onExit,
   mobileOpen,
   onClose,
@@ -514,6 +534,8 @@ function Sidebar({
   page: PageId;
   canViewPage: (page: PageId) => boolean;
   onPage: (page: PageId) => void;
+  reviewTab: ReviewWorkbenchTab;
+  onReviewTab: (tab: ReviewWorkbenchTab) => void;
   onExit: () => void;
   mobileOpen: boolean;
   onClose: () => void;
@@ -655,6 +677,23 @@ function Sidebar({
                       >
                         {item.section}
                       </span>
+                    );
+                  }
+                  // v1.89.46：審核作業子頁（同一頁 my-review 的四子頁）：
+                  // 直達對應子頁，高亮看當前子頁；key 帶子頁，避免四項同 id 撞 key。
+                  if ("reviewTab" in item) {
+                    return (
+                      <button
+                        key={`my-review-${item.reviewTab}`}
+                        className={`nav-item${page === "my-review" && reviewTab === item.reviewTab ? " active" : ""}`}
+                        onClick={() => {
+                          onReviewTab(item.reviewTab);
+                          onClose();
+                        }}
+                      >
+                        <BottomNavIcon kind={item.kind} size={20} active={page === "my-review" && reviewTab === item.reviewTab} />
+                        <span>{item.label}</span>
+                      </button>
                     );
                   }
                   return (
@@ -803,6 +842,9 @@ function Shell() {
   // 提出審查表後導向審核作業並自動展開新建案件的 wizard（文件／指標共用；
   // 直接由導覽進審核作業時為 null，行為與現行完全相同）。
   const [reviewLaunch, setReviewLaunch] = useState<{ caseId: string; nonce: number } | null>(null);
+  // v1.89.46：審核作業子頁直達（側邊欄五子項之四子頁；nonce 只在側邊欄直達
+  // 時換，強制重新掛載套用 initialTab；頁內切換只改 tab，不換 nonce）。
+  const [reviewTab, setReviewTab] = useState<{ tab: ReviewWorkbenchTab; nonce: number } | null>(null);
   const [auditLaunch, setAuditLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [resultsLaunch, setResultsLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [capaFilterLaunch, setCapaFilterLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
@@ -812,6 +854,7 @@ function Shell() {
     setIndicatorBatch(null);
     setScheduleLaunch(null);
     setReviewLaunch(null);
+    setReviewTab(null);
     setAuditLaunch(null);
     setResultsLaunch(null);
     setCapaFilterLaunch(null);
@@ -821,6 +864,16 @@ function Shell() {
   const goToReview = useCallback((caseId?: string) => {
     setReviewLaunch(caseId ? { caseId, nonce: Date.now() } : null);
     setPage("my-review");
+  }, []);
+  // v1.89.46：側邊欄「審核作業」區直達子頁（待派工／待審核／待回覆／進度查詢）。
+  const goToReviewTab = useCallback((tab: ReviewWorkbenchTab) => {
+    clearLaunches();
+    setReviewTab({ tab, nonce: Date.now() });
+    setPage("my-review");
+  }, [clearLaunches]);
+  // v1.89.46：頁內切換子頁時回寫當前子頁（只同步側邊欄高亮，不重新掛載）。
+  const handleReviewTabChange = useCallback((tab: ReviewWorkbenchTab) => {
+    setReviewTab((current) => (current ? { ...current, tab } : { tab, nonce: 0 }));
   }, []);
   // 一般導覽切頁：先清掉指標管理帶入參數，避免下次直接進頁時殘留上次的指標。
   const goPage = useCallback((target: PageId) => {
@@ -1035,6 +1088,8 @@ function Shell() {
         page={navPage}
         canViewPage={canViewPage}
         onPage={goPage}
+        reviewTab={reviewTab?.tab ?? "review"}
+        onReviewTab={goToReviewTab}
         onExit={() => void logout()}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
@@ -1143,11 +1198,14 @@ function Shell() {
                 {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={goToReview} />}
                 {page === "my-review" && (
                   <MyReviewPage
-                    key={reviewLaunch ? `my-review-${reviewLaunch.nonce}` : "my-review"}
+                    key={`my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}`}
                     onAction={notify}
                     initialOpenCaseId={reviewLaunch?.caseId}
+                    initialTab={reviewTab?.tab}
+                    onTabChange={handleReviewTabChange}
                   />
                 )}
+                {page === "review-settings" && <ReviewSettingsPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}

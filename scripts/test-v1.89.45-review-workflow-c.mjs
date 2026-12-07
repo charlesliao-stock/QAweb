@@ -38,13 +38,16 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 check("入口：左側＋手機更多選單為「審核作業」，page id 與權限鍵不變", () => {
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
-  assert(app.includes('{ id: "my-review", label: "審核作業"'), "側邊欄應為審核作業");
+  // v1.89.46：側邊欄「審核作業」獨立成區、五子項直達（單一入口改為四子頁＋
+  // 送審設定）；手機更多選單仍保留單一「審核作業」入口。
+  assert(app.includes('{ id: "my-review", label: "審核作業"'), "手機更多選單應仍為審核作業");
+  assert(app.includes('{ section: "審核作業" }'), "側邊欄應有獨立「審核作業」區");
   assert(app.includes('page === "my-review"'), "App 仍以 my-review 渲染審核作業頁");
   assert(!app.includes("待我審核"), "App 不應殘留舊名待我審核");
   const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
   assert(ui.includes('title: "審核作業"'), "頁首文案應為審核作業");
   const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
-  assert(types.includes('"my-review"'), "PageId 仍含 my-review（不新增 PageId）");
+  assert(types.includes('"my-review"'), "PageId 仍含 my-review");
   const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
   assert(perms.includes('"my-review": "page.documents"'), "審核作業仍沿用文件管理權限鍵");
 });
