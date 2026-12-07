@@ -160,9 +160,15 @@ import {
 import {
   addCaseAttachment,
   buildReviewCaseForDoc,
+  emptyExpertPick,
+  emptyExternalExpert,
+  expertPicksValid,
   loadReviewCases as loadApprovalCases,
   openReviewCaseForTarget,
+  resolveExpertAssigneeDefaults,
   saveReviewCase as saveApprovalCase,
+  EXTERNAL_EXPERT_QUALIFICATIONS,
+  type ExpertPick,
   type ReviewCase,
   type ReviewCaseKind,
 } from "../lib/reviewCases";
@@ -265,8 +271,96 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [reviewFormUsers, setReviewFormUsers] = useState<OrgUserInput[]>([]);
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
   // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
-  const [reviewFormExpert1, setReviewFormExpert1] = useState("");
-  const [reviewFormExpert2, setReviewFormExpert2] = useState("");
+  // v1.89.48：系統內候選或手填院外專家並用，合計 2 位。
+  const [reviewFormExperts, setReviewFormExperts] = useState<[ExpertPick, ExpertPick]>([
+    emptyExpertPick(),
+    emptyExpertPick(),
+  ]);
+  const updateReviewFormExpert = (index: 0 | 1, pick: ExpertPick) => {
+    setReviewFormExperts((current) => {
+      const next: [ExpertPick, ExpertPick] = [current[0], current[1]];
+      next[index] = pick;
+      return next;
+    });
+  };
+  // v1.89.48：專家自選一格——系統內候選下拉，或手填院外專家（姓名必填、資格／所屬單位選填）。
+  const expertPickField = (index: 0 | 1, label: string) => {
+    const pick = reviewFormExperts[index];
+    const other = reviewFormExperts[index === 0 ? 1 : 0];
+    const otherStaffId = other.source === "internal" ? other.staffId : "";
+    return (
+      <div className="form-field">
+        {label}（必填）
+        <div className="capa-action-bar">
+          <button
+            type="button"
+            className={`button ${pick.source === "internal" ? "button-primary" : "button-secondary"}`}
+            onClick={() => updateReviewFormExpert(index, emptyExpertPick())}
+          >
+            系統內自選
+          </button>
+          <button
+            type="button"
+            className={`button ${pick.source === "external" ? "button-primary" : "button-secondary"}`}
+            onClick={() => updateReviewFormExpert(index, { source: "external", expert: emptyExternalExpert() })}
+          >
+            手填院外專家
+          </button>
+        </div>
+        {pick.source === "internal" ? (
+          <select
+            className="text-input"
+            value={pick.staffId}
+            onChange={(event) => updateReviewFormExpert(index, { source: "internal", staffId: event.target.value })}
+            aria-label={label}
+          >
+            <option value="">（請選專家）</option>
+            {findExpertCandidates(reviewFormUsers)
+              .filter((user) => user.staffId !== otherStaffId)
+              .map((user) => (
+                <option key={user.staffId} value={user.staffId}>
+                  {user.name}（{user.staffId}{user.title ? `・${user.title}` : ""}）
+                </option>
+              ))}
+          </select>
+        ) : (
+          <>
+            <input
+              className="text-input"
+              value={pick.expert.name}
+              onChange={(event) =>
+                updateReviewFormExpert(index, { source: "external", expert: { ...pick.expert, name: event.target.value } })
+              }
+              placeholder="院外專家姓名（必填）"
+              aria-label={`${label}姓名`}
+            />
+            <select
+              className="text-input"
+              value={pick.expert.qualification}
+              onChange={(event) =>
+                updateReviewFormExpert(index, { source: "external", expert: { ...pick.expert, qualification: event.target.value } })
+              }
+              aria-label={`${label}資格`}
+            >
+              <option value="">資格（選填）</option>
+              {EXTERNAL_EXPERT_QUALIFICATIONS.map((item) => (
+                <option key={item} value={item}>{item}</option>
+              ))}
+            </select>
+            <input
+              className="text-input"
+              value={pick.expert.affiliation}
+              onChange={(event) =>
+                updateReviewFormExpert(index, { source: "external", expert: { ...pick.expert, affiliation: event.target.value } })
+              }
+              placeholder="所屬單位／機構（選填）"
+              aria-label={`${label}所屬單位`}
+            />
+          </>
+        )}
+      </div>
+    );
+  };
   const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
   // 第 2 期：審核流程狀態
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
@@ -699,8 +793,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     setReviewFormMain("");
     setReviewFormImpact("");
     setReviewFormAlternative("");
-    setReviewFormExpert1("");
-    setReviewFormExpert2("");
+    setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
     setReviewFormFiles([]);
     const resolution = resolveResponsibleGroupForDoc({
       settings,
@@ -785,7 +878,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       users: reviewFormUsers,
     });
     // v1.89.45 包 C：專家由送審人自選 2 位（Q1 A；廢止案無專家關，不選）。
-    // 未選齊 2 位（或重複／不在候選名單）時擋下，配合 submitCaseToLeader 的閘門。
+    // v1.89.48：系統內候選或手填院外專家並用，合計 2 位；未選齊／重複／
+    // 不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
     let expertDefaults = stepAssigneeDefaults;
     if (kind !== "廢止") {
       const expertCandidates = findExpertCandidates(reviewFormUsers);
@@ -793,28 +887,17 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         .map((step, index) => ({ step, index }))
         .filter(({ step }) => step.role === "專家")
         .map(({ index }) => index);
-      if (expertIndexes.length < 2) {
-        setError("本案流程模板專家關不足 2 關，請檢查子類流程設定。");
-        return;
-      }
-      const picked = [reviewFormExpert1, reviewFormExpert2];
-      if (picked.some((id) => !id) || picked[0] === picked[1]) {
-        setError("請選定 2 位不同的專家（送審人自選），再送出。");
-        return;
-      }
-      const pickedUsers = picked.map((id) =>
-        expertCandidates.find((user) => user.staffId === id),
+      const resolved = resolveExpertAssigneeDefaults(
+        reviewFormExperts,
+        expertIndexes,
+        stepAssigneeDefaults,
+        expertCandidates,
       );
-      if (pickedUsers.some((user) => !user)) {
-        setError("所選專家不在候選名單（資格不符或已停用），請重新選擇。");
+      if (!resolved.ok || !resolved.defaults) {
+        setError(resolved.reason);
         return;
       }
-      expertDefaults = stepAssigneeDefaults.map((entry, index) => {
-        const expertOrder = expertIndexes.indexOf(index);
-        if (expertOrder < 0) return entry;
-        const user = pickedUsers[expertOrder]!;
-        return { assigneeId: user.staffId, assigneeName: user.name };
-      });
+      expertDefaults = resolved.defaults;
     }
     const result = buildReviewCaseForDoc(
       item,
@@ -870,8 +953,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       setApprovalCases((current) => [caseToSave!, ...current]);
       setDocs((current) => [result.doc!, ...current.filter((row) => row.id !== result.doc!.id)]);
       setReviewFormTarget(null);
-      setReviewFormExpert1("");
-      setReviewFormExpert2("");
+      setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
       setReviewFormFiles([]);
       onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）`);
       // 提出後直接導向審核作業並自動展開新建案件的 wizard（不再只留吐司提示）。
@@ -1988,7 +2070,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
                     <div className="capa-approval-row" key={`${step.phase}-${step.role}-${index}`}>
                       <span className={`approval-dot ${step.decision === "核准" ? "approved" : step.decision === "退回" ? "rejected" : ""}`}>{step.decision === "核准" ? "✓" : index + 1}</span>
                       <div>
-                        <b>第 {index + 1} 關 · {step.phase} · {step.role}{step.assigneeName ? `（${maskName(step.assigneeName)}）` : ""}</b>
+                        <b>第 {index + 1} 關 · {step.phase} · {step.role}{step.assigneeName ? `（${maskName(step.assigneeName)}${step.assigneeExternal ? "・院外" : ""}）` : ""}</b>
                         <small>{step.decision}{step.decidedBy ? ` · ${maskName(step.decidedBy)}` : ""}{step.decidedAt ? ` · ${step.decidedAt.slice(0, 10)}` : ""}{step.note ? ` · ${step.note}` : ""}</small>
                       </div>
                       {index === currentStepIndex && canAssign && (step.role === "專家" || step.role === "審查員") && !step.assigneeId && (
@@ -2328,19 +2410,9 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           )}
           {reviewFormTarget.kind !== "廢止" && (
             <>
-              <p className="settings-note">專家由送審人自選 2 位（資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。</p>
-              <label className="form-field">專家 1（必填）
-                <select className="text-input" value={reviewFormExpert1} onChange={(event) => setReviewFormExpert1(event.target.value)} aria-label="專家 1">
-                  <option value="">（請選專家）</option>
-                  {findExpertCandidates(reviewFormUsers).filter((user) => user.staffId !== reviewFormExpert2).map((user) => <option key={user.staffId} value={user.staffId}>{user.name}（{user.staffId}{user.title ? `・${user.title}` : ""}）</option>)}
-                </select>
-              </label>
-              <label className="form-field">專家 2（必填）
-                <select className="text-input" value={reviewFormExpert2} onChange={(event) => setReviewFormExpert2(event.target.value)} aria-label="專家 2">
-                  <option value="">（請選專家）</option>
-                  {findExpertCandidates(reviewFormUsers).filter((user) => user.staffId !== reviewFormExpert1).map((user) => <option key={user.staffId} value={user.staffId}>{user.name}（{user.staffId}{user.title ? `・${user.title}` : ""}）</option>)}
-                </select>
-              </label>
+              <p className="settings-note">專家由送審人自選 2 位（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查時由幹事／管理員代寫。</p>
+              {expertPickField(0, "專家 1")}
+              {expertPickField(1, "專家 2")}
             </>
           )}
           <label className="form-field">夾帶送審檔案（可多選，單檔上限 10MB）
@@ -2351,7 +2423,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           )}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setReviewFormTarget(null)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || ((reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && !reviewFormMain.trim()) || (reviewFormTarget.kind !== "廢止" && (!reviewFormExpert1 || !reviewFormExpert2 || reviewFormExpert1 === reviewFormExpert2))}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
+            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || ((reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && !reviewFormMain.trim()) || (reviewFormTarget.kind !== "廢止" && !expertPicksValid(reviewFormExperts))}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
           </div>
         </Modal>
       )}

@@ -58,6 +58,7 @@ import {
   type DocumentHistoryEntry,
   type GuidelineDoc,
   type ReviewFormFieldSettings,
+  type StepAssigneeDefault,
 } from "./documents";
 import {
   assignReviewerToMember,
@@ -337,6 +338,139 @@ export function newReviewCaseId(): string {
  *   stepAssigneeDefaults 依原序號對齊後同步過濾，不錯位。
  * - 提出人不直接生效，v3 須專家審查＋組長派工後才進組員審核。
  */
+/** 院外專家手填資料（v1.89.48）：無職編，姓名必填；資格／所屬單位為顯示用，
+ * 依現行專家資格結構（主治醫師／部定教職／N4，見 orgStructure
+ * EXPERT_QUALIFICATION_KEYWORDS）取資格選項，另加「其他」。 */
+export interface ExternalExpertInput {
+  name: string;
+  qualification: string;
+  affiliation: string;
+}
+
+/** 院外專家資格選項（顯示用，不參與資格判定；手填時由送審人確認領域相符）。 */
+export const EXTERNAL_EXPERT_QUALIFICATIONS = [
+  "主治醫師",
+  "教授",
+  "副教授",
+  "助理教授",
+  "講師",
+  "N4",
+  "其他",
+] as const;
+
+export function emptyExternalExpert(): ExternalExpertInput {
+  return { name: "", qualification: "", affiliation: "" };
+}
+
+/** 正規化一筆手填院外專家：姓名必填；資格只認清單內值（清單外視為未填）。 */
+export function normalizeExternalExpert(input: ExternalExpertInput): {
+  ok: boolean;
+  reason: string;
+  expert?: ExternalExpertInput;
+} {
+  const name = input.name.trim();
+  if (!name) return { ok: false, reason: "請填寫院外專家姓名。" };
+  const qualification = (EXTERNAL_EXPERT_QUALIFICATIONS as readonly string[]).includes(
+    input.qualification.trim(),
+  )
+    ? input.qualification.trim()
+    : "";
+  return {
+    ok: true,
+    reason: "",
+    expert: { name, qualification, affiliation: input.affiliation.trim() },
+  };
+}
+
+/** 專家自選一格：系統內候選（職編）或手填院外專家（無職編）。 */
+export type ExpertPick =
+  | { source: "internal"; staffId: string }
+  | { source: "external"; expert: ExternalExpertInput };
+
+export function emptyExpertPick(): ExpertPick {
+  return { source: "internal", staffId: "" };
+}
+
+/** 單格是否已填妥（系統內須選職編；院外須填姓名）。 */
+export function expertPickComplete(pick: ExpertPick): boolean {
+  return pick.source === "internal"
+    ? pick.staffId.trim().length > 0
+    : pick.expert.name.trim().length > 0;
+}
+
+/** 兩格是否皆填妥且不重複（同來源比職編／姓名；內外姓名互比由
+ * resolveExpertAssigneeDefaults 以候選人名單核對，此處只擋同鍵重複）。 */
+export function expertPicksValid(picks: ExpertPick[]): boolean {
+  if (picks.length !== 2 || picks.some((pick) => !expertPickComplete(pick))) return false;
+  const keys = picks.map((pick) =>
+    pick.source === "internal" ? `id:${pick.staffId.trim()}` : `name:${pick.expert.name.trim()}`,
+  );
+  return keys[0] !== keys[1];
+}
+
+/**
+ * 專家自選解析（v1.89.48，文件／指標兩頁共用）：
+ * 兩格專家（系統內候選或手填院外）寫入專家關的預設承接人。
+ * - 系統內：須在候選名單內（資格不符或已停用擋下），寫入職編＋姓名。
+ * - 院外：姓名必填，寫入姓名＋資格／所屬單位、assigneeExternal 為 true，
+ *   assigneeId 留空（不編造職編）；審查時走既有簽名／代寫機制
+ *   （reviewAuthMode 為 sign，幹事／管理員代寫）。
+ * - 兩格重複（同職編或同姓名）擋下。
+ */
+export function resolveExpertAssigneeDefaults(
+  picks: ExpertPick[],
+  expertIndexes: number[],
+  baseDefaults: StepAssigneeDefault[],
+  candidates: OrgUserInput[],
+): { ok: boolean; reason: string; defaults?: StepAssigneeDefault[] } {
+  if (expertIndexes.length < 2) {
+    return { ok: false, reason: "本案流程模板專家關不足 2 關，請檢查子類流程設定。" };
+  }
+  if (picks.length !== 2) {
+    return { ok: false, reason: "請選定 2 位專家（送審人自選），再送出。" };
+  }
+  if (picks.some((pick) => !expertPickComplete(pick))) {
+    return { ok: false, reason: "請選定 2 位專家（系統內自選或手填院外專家），再送出。" };
+  }
+  const resolved: StepAssigneeDefault[] = [];
+  for (const pick of picks) {
+    if (pick.source === "internal") {
+      const user = candidates.find((candidate) => candidate.staffId === pick.staffId.trim());
+      if (!user) {
+        return { ok: false, reason: "所選專家不在候選名單（資格不符或已停用），請重新選擇。" };
+      }
+      resolved.push({ assigneeId: user.staffId, assigneeName: user.name });
+    } else {
+      const normalized = normalizeExternalExpert(pick.expert);
+      if (!normalized.ok || !normalized.expert) {
+        return { ok: false, reason: normalized.reason };
+      }
+      resolved.push({
+        assigneeId: "",
+        assigneeName: normalized.expert.name,
+        assigneeExternal: true,
+        ...(normalized.expert.qualification
+          ? { assigneeQualification: normalized.expert.qualification }
+          : {}),
+        ...(normalized.expert.affiliation
+          ? { assigneeAffiliation: normalized.expert.affiliation }
+          : {}),
+      });
+    }
+  }
+  const names = resolved.map((entry) => entry.assigneeName.trim());
+  const ids = resolved.map((entry) => entry.assigneeId.trim()).filter(Boolean);
+  if (names[0] === names[1] || (ids.length === 2 && ids[0] === ids[1])) {
+    return { ok: false, reason: "請選定 2 位不同的專家（送審人自選），再送出。" };
+  }
+  const defaults = baseDefaults.map((entry, index) => {
+    const expertOrder = expertIndexes.indexOf(index);
+    if (expertOrder < 0) return entry;
+    return resolved[expertOrder]!;
+  });
+  return { ok: true, reason: "", defaults };
+}
+
 export function buildReviewCase(args: {
   kind: ReviewCaseKind;
   targetKind: ReviewCaseTargetKind;
@@ -368,7 +502,7 @@ export function buildReviewCase(args: {
    * resolveStepAssigneeDefaults；模板預設值優先，見 documents.buildApprovalSteps）。
    * 未傳時只帶模板預設值。寫入關卡後一併收進 stepAssigneeIds（規則層放行依據）。
    */
-  stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+  stepAssigneeDefaults?: Array<StepAssigneeDefault>;
   actor: { id: string; name: string };
 }): ReviewCase {
   const now = new Date().toISOString();
@@ -497,7 +631,7 @@ export function buildReviewCaseForDoc(
   openCases: ReviewCase[] = [],
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
-    stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+    stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
     flowVersion?: ReviewFlowVersion;
     /** 解析後的負責組別（見上方說明）；未傳＝文件本身綁定。 */
@@ -729,7 +863,11 @@ export function submitCaseToLeader(
   }
   if (flowVersion === "v3" && item.kind !== "廢止") {
     const expertSteps = item.approvalSteps.filter((step) => step.role === "專家");
-    const unassigned = expertSteps.filter((step) => !step.assigneeId?.trim());
+    // v1.89.48：具名＝有職編，或院外專家具名（assigneeExternal＋姓名，無職編）；
+    // 兩者皆無才算未選定（舊案未具名專家關仍擋下）。
+    const unassigned = expertSteps.filter(
+      (step) => !step.assigneeId?.trim() && !(step.assigneeExternal && step.assigneeName?.trim()),
+    );
     if (expertSteps.length < 2) {
       return { ok: false, reason: "v3 流程至少須有 2 位專家（請檢查子類流程設定是否保留兩關專家）。" };
     }
@@ -1571,7 +1709,7 @@ export function buildReviewCaseForIndicator(
   openCases: ReviewCase[] = [],
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
-    stepAssigneeDefaults?: Array<{ assigneeId: string; assigneeName: string }>;
+    stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
     flowVersion?: ReviewFlowVersion;
   },
@@ -1678,6 +1816,14 @@ function normalizeApprovalSteps(raw: unknown): DocumentApprovalStep[] {
       role: asString(row.role),
       ...(asString(row.assigneeId) ? { assigneeId: asString(row.assigneeId) } : {}),
       ...(asString(row.assigneeName) ? { assigneeName: asString(row.assigneeName) } : {}),
+      // v1.89.48：院外專家標記與資格／所屬單位（讀庫時保留，否則代寫閘門認不出具名院外專家）。
+      ...(row.assigneeExternal === true ? { assigneeExternal: true } : {}),
+      ...(asString(row.assigneeQualification)
+        ? { assigneeQualification: asString(row.assigneeQualification) }
+        : {}),
+      ...(asString(row.assigneeAffiliation)
+        ? { assigneeAffiliation: asString(row.assigneeAffiliation) }
+        : {}),
       decision,
       ...(asString(row.note) ? { note: asString(row.note) } : {}),
       ...(asString(row.decidedBy) ? { decidedBy: asString(row.decidedBy) } : {}),

@@ -172,9 +172,9 @@ check("Q7. PageId：品管組沿用 groups，其餘四頁為新 id；頁首標�
 });
 
 /* ---------- Q8 A＋版號 ---------- */
-check("Q8. 拆頁基準為改名版 v1.89.42 之上；版號升至 v1.89.47 且兩處同步", () => {
-  has(versionTs, 'export const VERSION = "1.89.47"', "src/version.ts 應為 1.89.47");
-  assert(pkg.version === "1.89.47", "package.json 應為 1.89.47");
+check("Q8. 拆頁基準為改名版 v1.89.42 之上；版號升至 v1.89.48 且兩處同步", () => {
+  has(versionTs, 'export const VERSION = "1.89.48"', "src/version.ts 應為 1.89.48");
+  assert(pkg.version === "1.89.48", "package.json 應為 1.89.48");
   has(versionTs, 'export const BUILD_DATE = "2026-12-07"', "BUILD_DATE 應為當日 2026-12-07");
 });
 

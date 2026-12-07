@@ -22,6 +22,8 @@
  * 10. normalize：v3 保留、缺 flowVersion 視為 v1（fallback 不動）、待回覆保留。
  * 11. 審核表模板按 Word 表補齊：照護標準／技術大綱、共通著作權／肖像項。
  * 12. 舊行為釘住：顯式 v1 六關、顯式 v2 五關與送組長→待組長分派不變。
+ * 13. 院外專家手填（v1.89.48）：系統內候選或手填院外專家並用，合計 2 位；
+ *    院外專家姓名必填、無職編，寫入關卡後走既有簽名／代寫機制。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync } from "node:fs";
@@ -53,7 +55,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/review-flow-v3-test.ts",
   `export { DEFAULT_APPROVAL_TEMPLATE_STEPS, V3_APPROVAL_TEMPLATE_STEPS, LEGACY_APPROVAL_TEMPLATE_STEPS, APPROVAL_TEMPLATE_STEP_KEYS, V3_APPROVAL_TEMPLATE_STEP_KEYS, LEGACY_APPROVAL_TEMPLATE_STEP_KEYS, approvalTemplateStepKeysFor, cloneTemplateSteps, buildApprovalSteps, resolveApprovalTemplateSteps, validateTemplateSteps, validateSubCategoryFlowSteps, emptyGuidelineDoc, templateKeyFor } from "${ROOT}/src/lib/documents";\n` +
-    `export { buildReviewCase, buildReviewCaseForDoc, buildReviewCaseForIndicator, assignCaseReviewer, submitCaseToLeader, startAbolishAdminReview, canDecideCaseStep, decideCaseStep, returnCaseStepToPrevious, requestCaseRevision, submitCaseReply, addCaseAttachment, isCaseAwaitingAssignment, isReplyTarget, isCasePendingFor, currentCaseStepIndex, normalizeReviewCase, OPEN_REVIEW_CASE_STATUSES, REVIEW_CASE_STATUSES, REVIEW_CASE_ATTACHMENT_ACTIONS, REPLY_TARGETS_BY_ROLE } from "${ROOT}/src/lib/reviewCases";\n` +
+    `export { buildReviewCase, buildReviewCaseForDoc, buildReviewCaseForIndicator, assignCaseReviewer, submitCaseToLeader, startAbolishAdminReview, canDecideCaseStep, decideCaseStep, returnCaseStepToPrevious, requestCaseRevision, submitCaseReply, addCaseAttachment, isCaseAwaitingAssignment, isReplyTarget, isCasePendingFor, currentCaseStepIndex, normalizeReviewCase, resolveExpertAssigneeDefaults, expertPicksValid, expertPickComplete, normalizeExternalExpert, emptyExternalExpert, emptyExpertPick, EXTERNAL_EXPERT_QUALIFICATIONS, OPEN_REVIEW_CASE_STATUSES, REVIEW_CASE_STATUSES, REVIEW_CASE_ATTACHMENT_ACTIONS, REPLY_TARGETS_BY_ROLE } from "${ROOT}/src/lib/reviewCases";\n` +
     `export { buildApprovalScope, resolveStepAssigneeDefaults, stepHasCandidate, findExpertCandidates, isExpertQualified, findSupervisors, findDeputyDirectors } from "${ROOT}/src/lib/orgStructure";\n` +
     `export { resolveReviewFormTemplate, REVIEW_FORM_TEMPLATES } from "${ROOT}/src/lib/reviewFormWizard";\n`,
 );
@@ -570,6 +572,162 @@ check("審核表模板：照護標準／技術大綱、共通著作權／肖像�
   assert(edu.publicSignature === true, "衛教教材應有民眾簽名關（民眾效度僅衛教教材走）");
   assert(edu.items.some((i) => i.id === "public-validity"), "衛教教材應有表面效度確認項");
   assert(std.publicSignature === false && ind.publicSignature === false, "非衛教類不應有民眾簽名關");
+});
+
+/* ---------------- 13. 院外專家手填（v1.89.48） ---------------- */
+
+const expertCandidates = lib.findExpertCandidates(users);
+const externalPick = (name, qualification = "主治醫師", affiliation = "外院") => ({
+  source: "external",
+  expert: { name, qualification, affiliation },
+});
+
+check("院外專家解析：系統內＋院外並用寫入關卡，院外無職編、具名、帶資格／所屬單位", () => {
+  const resolved = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, externalPick("王院外", "教授", "某醫學中心")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(resolved.ok, `解析應成功：${resolved.reason}`);
+  assert(resolved.defaults[0].assigneeId === "1008" && resolved.defaults[0].assigneeName === "吳醫師", "系統內專家應寫入職編＋姓名");
+  const ext = resolved.defaults[1];
+  assert(ext.assigneeId === "" && ext.assigneeName === "王院外", "院外專家不應編造職編，只寫姓名");
+  assert(ext.assigneeExternal === true, "院外專家應標記 assigneeExternal");
+  assert(ext.assigneeQualification === "教授" && ext.assigneeAffiliation === "某醫學中心", "院外專家資格／所屬單位應寫入");
+  assert(!resolved.defaults[2].assigneeExternal, "非專家關不應帶院外標記");
+});
+
+check("院外專家解析：兩位皆院外可並用；未填姓名／重複姓名／不在候選名單皆擋下", () => {
+  const both = lib.resolveExpertAssigneeDefaults(
+    [externalPick("王院外"), externalPick("李院外", "N4", "")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(both.ok, `兩位院外應可並用：${both.reason}`);
+  assert(both.defaults[0].assigneeExternal && both.defaults[1].assigneeExternal, "兩關皆應為院外專家");
+  const noName = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, externalPick("   ")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!noName.ok, "院外專家未填姓名應擋下");
+  const dupName = lib.resolveExpertAssigneeDefaults(
+    [externalPick("王院外"), externalPick("王院外", "教授", "另一醫院")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!dupName.ok, "兩位院外同姓名應擋下");
+  const dupInternal = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, { source: "internal", staffId: "1008" }],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!dupInternal.ok, "兩位系統內同職編應擋下");
+  const crossDup = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, externalPick("吳醫師")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!crossDup.ok, "院外姓名與系統內專家姓名相同應擋下");
+  const notCandidate = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1012" }, externalPick("王院外")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!notCandidate.ok, "系統內非候選者（資格不符）應擋下");
+  const stopped = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1013" }, externalPick("王院外")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  assert(!stopped.ok, "已停用者應擋下");
+  assert(
+    !lib.expertPicksValid([{ source: "internal", staffId: "1008" }, { source: "internal", staffId: "1008" }]),
+    "送出鈕禁用判定：重複選擇應視為無效",
+  );
+  assert(
+    lib.expertPicksValid([{ source: "internal", staffId: "1008" }, externalPick("王院外")]),
+    "送出鈕禁用判定：系統內＋院外填妥應視為有效",
+  );
+});
+
+check("院外專家寫入關卡：buildApprovalSteps 保留姓名與標記，不因無職編丟掉", () => {
+  const resolved = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, externalPick("王院外", "教授", "某醫學中心")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  const built = lib.buildApprovalSteps(lib.cloneTemplateSteps(lib.V3_APPROVAL_TEMPLATE_STEPS), resolved.defaults);
+  assert(built[1].assigneeName === "王院外" && !built[1].assigneeId, "院外專家關應有姓名、無職編");
+  assert(built[1].assigneeExternal === true, "院外標記應進關卡");
+  assert(built[1].assigneeQualification === "教授" && built[1].assigneeAffiliation === "某醫學中心", "資格／所屬單位應進關卡");
+  const cased = makeCase("修訂", {}, { stepAssigneeDefaults: resolved.defaults });
+  assert(cased.reviewCase.approvalSteps[1].assigneeExternal === true, "建案後院外標記應保留");
+  assert(!cased.reviewCase.stepAssigneeIds.includes(""), "stepAssigneeIds 不應含空字串");
+  const roundTripped = lib.normalizeReviewCase(cased.reviewCase.id, cased.reviewCase);
+  assert(roundTripped.approvalSteps[1].assigneeExternal === true, "normalize 讀回應保留院外標記");
+  assert(roundTripped.approvalSteps[1].assigneeQualification === "教授", "normalize 讀回應保留資格");
+});
+
+check("送組長 v3：系統內＋院外專家可送出；兩關皆未具名仍擋下", () => {
+  const resolved = lib.resolveExpertAssigneeDefaults(
+    [{ source: "internal", staffId: "1008" }, externalPick("王院外")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  const mixed = makeCase("修訂", {}, { stepAssigneeDefaults: resolved.defaults });
+  const sent = lib.submitCaseToLeader(fillContent(mixed.reviewCase), actor);
+  assert(sent.ok && sent.reviewCase.status === "審核中", `系統內＋院外專家應可送出：${sent.reason}`);
+  const bothExternal = lib.resolveExpertAssigneeDefaults(
+    [externalPick("王院外"), externalPick("李院外")],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  const extCase = makeCase("修訂", {}, { stepAssigneeDefaults: bothExternal.defaults });
+  const extSent = lib.submitCaseToLeader(fillContent(extCase.reviewCase), actor);
+  assert(extSent.ok && extSent.reviewCase.status === "審核中", `兩位院外專家應可送出：${extSent.reason}`);
+  const noExpert = makeCase("修訂", {}, { stepAssigneeDefaults: v3Defaults().map((d, i) => (i < 2 ? { assigneeId: "", assigneeName: "" } : d)) });
+  assert(!lib.submitCaseToLeader(fillContent(noExpert.reviewCase), actor).ok, "兩關皆未具名仍應擋下送出");
+});
+
+check("院外專家審查走既有代寫機制：幹事可代寫簽核，D10 認具名院外為已確定承接人", () => {
+  const resolved = lib.resolveExpertAssigneeDefaults(
+    [externalPick("王院外"), { source: "internal", staffId: "1009" }],
+    [0, 1],
+    v3Defaults(),
+    expertCandidates,
+  );
+  let item = submitV3(makeCase("修訂", {}, { stepAssigneeDefaults: resolved.defaults }).reviewCase);
+  assert(lib.currentCaseStepIndex(item) === 0 && item.approvalSteps[0].role === "專家", "送出後目前待審應為第一位專家（院外）");
+  // D10：第一位專家（院外）核准時，第二位專家（系統內具名）已確定，不應擋下。
+  assert(lib.stepHasCandidate(item.approvalSteps[1], scopeOf(makeDoc()), users) === true, "D10：第二位專家具名時應視為有候選人");
+  assert(lib.stepHasCandidate({ role: "專家", assigneeExternal: true, assigneeName: "王院外" }, scopeOf(makeDoc()), users) === true, "D10：具名院外專家應視為有候選人");
+  assert(lib.stepHasCandidate({ role: "專家" }, scopeOf(makeDoc()), users) === false, "D10：專家無具名時仍視為無候選人");
+  const scope = scopeOf(makeDoc());
+  const officer = actorOf("1005", { roles: ["品管組執行幹事"] });
+  const gate = lib.canDecideCaseStep(item, 0, officer, scope);
+  assert(gate.ok, `幹事代寫院外專家關應放行：${gate.reason}`);
+  const plain = lib.canDecideCaseStep(item, 0, actorOf("1012"), scope);
+  assert(!plain.ok, "一般人員不應可審院外專家關");
+  const decided = lib.decideCaseStep(item, 0, officer, "核准", "同意", scope, { name: "王院外", method: "打字簽名" }, users);
+  assert(decided.ok, `幹事代寫核准應成功：${decided.reason}`);
+  assert(decided.reviewCase.approvalSteps[0].decidedBy === "王院外", "代寫時 decidedBy 應記簽名人（專家本人），非經手人");
+  assert(
+    decided.reviewCase.history.some((h) => h.action.includes("第 1 關核准") && h.note.includes("代寫")),
+    "代寫核准 history 應註記代寫",
+  );
+  assert(lib.currentCaseStepIndex(decided.reviewCase) === 1, "院外專家核准後應進第二位專家關");
 });
 
 console.log(`\n${pass} passed`);

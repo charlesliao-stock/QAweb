@@ -111,14 +111,16 @@ check("公告 UI：召集人手動按「公告」，公告前不顯示「已公�
   assert(page.includes("buildCaseAnnouncement"), "站內公告內文應由 buildCaseAnnouncement 組裝");
 });
 
-check("專家自選 UI：文件／指標提出表單皆有專家 1／2 下拉，未選齊擋下", () => {
+check("專家自選 UI：文件／指標提出表單皆有專家 1／2（系統內自選或手填院外專家），未選齊擋下", () => {
   for (const file of ["src/features/DocumentsPage.tsx", "src/features/IndicatorOverviewPage.tsx"]) {
     const text = readFileSync(resolve(ROOT, file), "utf8");
     assert(text.includes("findExpertCandidates"), `${file} 應以 findExpertCandidates 帶候選名單`);
-    assert(text.includes("專家 1（必填）"), `${file} 應有專家 1 下拉`);
-    assert(text.includes("專家 2（必填）"), `${file} 應有專家 2 下拉`);
-    assert(text.includes("請選定 2 位不同的專家"), `${file} 未選齊 2 位應擋下並提示`);
-    assert(text.includes("reviewFormExpert1") && text.includes("reviewFormExpert2"), `${file} 應有專家自選 state`);
+    assert(text.includes('expertPickField(0, "專家 1")'), `${file} 應有專家 1 自選欄`);
+    assert(text.includes('expertPickField(1, "專家 2")'), `${file} 應有專家 2 自選欄`);
+    assert(text.includes("手填院外專家"), `${file} 專家自選應有手填院外專家入口`);
+    assert(text.includes("resolveExpertAssigneeDefaults"), `${file} 未選齊 2 位應擋下並提示（共用解析）`);
+    assert(text.includes("expertPicksValid(reviewFormExperts)"), `${file} 送出鈕未選齊 2 位應 disable`);
+    assert(text.includes("reviewFormExperts"), `${file} 應有專家自選 state（系統內／院外兩格）`);
   }
 });
 

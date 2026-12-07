@@ -14,6 +14,7 @@ import {
   mergeMembership,
   type Membership,
 } from "./roleIdentity";
+import type { StepAssigneeDefault } from "./documents";
 import { displayRoleName } from "./orgLevels";
 import { deriveRoleCategory, deriveRoleScope } from "./roleDerivation";
 import type { RoleMetaMap } from "./orgMeta";
@@ -760,7 +761,7 @@ export function resolveStepAssigneeDefaults(
     reviewWorkGroupId?: string;
     users: OrgUserInput[];
   },
-): Array<{ assigneeId: string; assigneeName: string }> {
+): Array<StepAssigneeDefault> {
   const { scope, reviewGroupId, users } = args;
   const byId = new Map(users.map((u) => [u.staffId, u]));
   const firstOf = (ids: string[]): OrgUserInput | null => {
@@ -805,7 +806,7 @@ export function resolveStepAssigneeDefaults(
 
 /**
  * 某關是否已有確定的承接人（送關閘門用，D10／D11）：
- * - 有具名指派（assigneeId）即確定；
+ * - 有具名指派（assigneeId；院外專家為 assigneeExternal＋姓名，無職編）即確定；
  * - 無具名時，依現行 canDecideStep 資格邏輯判斷至少有一位候選人
  *   （scope 名單非空，或 users 中有人符合該關角色／職稱）；
  * - users 未傳或為空陣列時無法判斷，回 true（不擋，沿用舊案 grandfather 語義，
@@ -813,11 +814,13 @@ export function resolveStepAssigneeDefaults(
  *   （否則只要有管理員就永遠有候選人，閘門失去意義）。
  */
 export function stepHasCandidate(
-  step: { role: string; assigneeId?: string },
+  step: { role: string; assigneeId?: string; assigneeName?: string; assigneeExternal?: boolean },
   scope?: ApprovalScope,
   users?: OrgUserInput[],
 ): boolean {
   if (step.assigneeId?.trim()) return true;
+  // v1.89.48：院外專家無職編，但具名（assigneeExternal＋姓名）即視為已確定承接人。
+  if (step.assigneeExternal && step.assigneeName?.trim()) return true;
   if (!users || users.length === 0) return true;
   const hasTitleOrRole = (needle: string): boolean =>
     users.some(
@@ -851,7 +854,8 @@ export function stepHasCandidate(
         : hasTitleOrRole("品管組召集人") || hasTitleOrRole("召集人");
     case "專家":
       // 專家只認具名指派（送審人自選；D10 覆蓋兩位專家關：第一位專家核准時，
-      // 第二位專家須已具名，否則擋下）。
+      // 第二位專家須已具名，否則擋下）。院外專家無職編，具名即算已確定
+      //（上方 assigneeExternal＋姓名分支已放行，走到此處即未具名）。
       return false;
     default:
       return hasTitleOrRole(step.role);

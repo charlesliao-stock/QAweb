@@ -329,11 +329,26 @@ check("A2／Q5／B2：審核作業頁單件檢視＋審核通過勾選＋共用�
   assert(!page.includes("notApplicable: true"), "確認事項不應再有「本案不適用」標記（A1，只剩勾選）");
 });
 
-check("版號：src/version.ts 與 package.json 同為 1.89.47", () => {
+check("v1.89.48：送審時加「手填院外專家」入口（文件／指標兩頁），院外關卡標記「院外」", () => {
+  for (const file of ["src/features/DocumentsPage.tsx", "src/features/IndicatorOverviewPage.tsx"]) {
+    const page = readFileSync(resolve(ROOT, file), "utf8");
+    assert(page.includes("手填院外專家"), `${file} 應有「手填院外專家」入口`);
+    assert(page.includes("院外專家姓名（必填）"), `${file} 院外專家應有必填姓名欄`);
+    assert(page.includes("EXTERNAL_EXPERT_QUALIFICATIONS"), `${file} 院外專家資格應走共用選項`);
+    assert(page.includes("resolveExpertAssigneeDefaults"), `${file} 專家自選應走共用解析（系統內／院外並用）`);
+    assert(page.includes("院外專家無職編，審查時由幹事／管理員代寫"), `${file} 應說明院外專家走代寫`);
+    assert(!page.includes("reviewFormExpert1"), `${file} 不應再有舊版 reviewFormExpert1 狀態`);
+  }
+  const review = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
+  assert(review.includes("・院外"), "審核作業關卡顯示應標記院外專家");
+  assert(review.includes("具名院外專家（有姓名、無職編）不顯示此框"), "具名院外專家關不應顯示手動指定承接人框");
+});
+
+check("版號：src/version.ts 與 package.json 同為 1.89.48", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.47"'), "src/version.ts 應為 1.89.47");
+  assert(version.includes('VERSION = "1.89.48"'), "src/version.ts 應為 1.89.48");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.47", "package.json 應為 1.89.47");
+  assert(pkg.version === "1.89.48", "package.json 應為 1.89.48");
 });
 
 console.log(`\n${pass} checks passed`);

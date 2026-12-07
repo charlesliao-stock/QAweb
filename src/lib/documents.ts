@@ -166,6 +166,16 @@ export interface DocumentApprovalStep {
   /** 具名指派（審查員須由組長指定；未指定時依角色／職稱判斷）。 */
   assigneeId?: string;
   assigneeName?: string;
+  /**
+   * 院外專家（v1.89.48）：無職編，手填姓名；assigneeId 留空（不編造職編），
+   * 審查走簽名／代寫模式（reviewAuthMode 為 sign；幹事／管理員代寫）。
+   * 資格／所屬單位為顯示用，不參與資格判定。
+   */
+  assigneeExternal?: boolean;
+  /** 院外專家資格（例 主治醫師／教授／N4／其他）。 */
+  assigneeQualification?: string;
+  /** 院外專家所屬單位／機構。 */
+  assigneeAffiliation?: string;
   decision: ApprovalDecision;
   note?: string;
   decidedBy?: string;
@@ -184,6 +194,17 @@ export interface DocumentApprovalTemplateStep {
   enabled: boolean;
   defaultAssigneeId?: string;
   defaultAssigneeName?: string;
+}
+
+/** 各關預設承接人（建案時快照進 DocumentApprovalStep）。院外專家無職編時
+ * assigneeId 留空、assigneeName 填手填姓名、assigneeExternal 為 true
+ *（v1.89.48；資格／所屬單位見 assigneeQualification／assigneeAffiliation）。 */
+export interface StepAssigneeDefault {
+  assigneeId: string;
+  assigneeName: string;
+  assigneeExternal?: boolean;
+  assigneeQualification?: string;
+  assigneeAffiliation?: string;
 }
 
 /**
@@ -523,7 +544,7 @@ export function visibleStepSignatures(
  * 指派專家，見 orgStructure.resolveStepAssigneeDefaults）。 */
 export function buildApprovalSteps(
   templateSteps: DocumentApprovalTemplateStep[],
-  derivedDefaults?: Array<{ assigneeId: string; assigneeName: string }>,
+  derivedDefaults?: Array<StepAssigneeDefault>,
   flowVersion: "v1" | "v2" | "v3" = "v3",
 ): DocumentApprovalStep[] {
   const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
@@ -537,9 +558,22 @@ export function buildApprovalSteps(
           ? { assigneeId: step.defaultAssigneeId.trim(), assigneeName: step.defaultAssigneeName.trim() }
           : null;
       const derived = derivedDefaults?.[index];
+      // v1.89.48：具名以 assigneeName 為準——系統內須 id＋姓名齊全；
+      // 院外專家無職編（assigneeExternal），姓名具名即寫入、assigneeId 留空，
+      // 審查走簽名／代寫模式（不可因無職編而丟掉手填姓名）。
       const fallback =
-        derived?.assigneeId.trim() && derived?.assigneeName.trim()
-          ? { assigneeId: derived.assigneeId.trim(), assigneeName: derived.assigneeName.trim() }
+        derived?.assigneeName.trim() && (derived.assigneeId.trim() || derived.assigneeExternal)
+          ? {
+              assigneeId: derived.assigneeId.trim(),
+              assigneeName: derived.assigneeName.trim(),
+              ...(derived.assigneeExternal ? { assigneeExternal: true } : {}),
+              ...(derived.assigneeQualification?.trim()
+                ? { assigneeQualification: derived.assigneeQualification.trim() }
+                : {}),
+              ...(derived.assigneeAffiliation?.trim()
+                ? { assigneeAffiliation: derived.assigneeAffiliation.trim() }
+                : {}),
+            }
           : null;
       const assignee = templateDefault ?? fallback;
       return assignee ? { ...base, ...assignee } : base;
@@ -3038,6 +3072,14 @@ function normalizeApprovalSteps(raw: unknown): DocumentApprovalStep[] {
       role: asString(row.role),
       ...(asString(row.assigneeId) ? { assigneeId: asString(row.assigneeId) } : {}),
       ...(asString(row.assigneeName) ? { assigneeName: asString(row.assigneeName) } : {}),
+      // v1.89.48：院外專家標記與資格／所屬單位（讀庫時保留）。
+      ...(row.assigneeExternal === true ? { assigneeExternal: true } : {}),
+      ...(asString(row.assigneeQualification)
+        ? { assigneeQualification: asString(row.assigneeQualification) }
+        : {}),
+      ...(asString(row.assigneeAffiliation)
+        ? { assigneeAffiliation: asString(row.assigneeAffiliation) }
+        : {}),
       decision,
       ...(asString(row.note) ? { note: asString(row.note) } : {}),
       ...(asString(row.decidedBy) ? { decidedBy: asString(row.decidedBy) } : {}),

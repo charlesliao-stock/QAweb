@@ -1315,13 +1315,15 @@ export function MyReviewPage({
                     <div>
                       <b>
                         第 {stepIndex + 1} 關 · {step.phase} · {step.role}
-                        {step.assigneeName ? `（${maskName(step.assigneeName)}）` : ""}
+                        {step.assigneeName ? `（${maskName(step.assigneeName)}${step.assigneeExternal ? "・院外" : ""}）` : ""}
                       </b>
                       <small>
                         {step.decision}
                         {showStepSignature && step.decidedBy ? ` · ${maskName(step.decidedBy)}` : ""}
                         {showStepSignature && step.decidedAt ? ` · 簽屬日 ${step.decidedAt.slice(0, 10)}` : ""}
                         {step.note ? ` · ${step.note}` : ""}
+                        {step.assigneeExternal && step.assigneeQualification ? ` · ${step.assigneeQualification}` : ""}
+                        {step.assigneeExternal && step.assigneeAffiliation ? ` · ${step.assigneeAffiliation}` : ""}
                       </small>
                       <small>
                         <span className={`review-wizard-auth-badge ${mode}`}>
@@ -1415,7 +1417,8 @@ export function MyReviewPage({
           )}
           {item.status === "審核中" && currentStep && currentStep.phase === phase && (
             <>
-              {!currentStep.assigneeId && canAssignStep && (
+              {/* v1.89.48：具名院外專家（有姓名、無職編）不顯示此框——該關走簽名／代寫，不需再指定職編。 */}
+              {!currentStep.assigneeId && !currentStep.assigneeName && canAssignStep && (
                 <>
                   <p className="settings-note">
                     目前第 {index + 1} 關（{currentStep.role}）尚未指定承接人：管理員／執行幹事／組長可在此手動指定一位承接人（職編＋姓名），指定後只認該人審核。
@@ -2359,13 +2362,15 @@ export function MyReviewPage({
               <div>
                 <b>
                   第 {stepIndex + 1} 關 · {step.phase} · {step.role}
-                  {step.assigneeName ? `（${maskName(step.assigneeName)}）` : ""}
+                  {step.assigneeName ? `（${maskName(step.assigneeName)}${step.assigneeExternal ? "・院外" : ""}）` : ""}
                 </b>
                 <small>
                   {step.decision}
                   {step.decidedBy ? ` · ${maskName(step.decidedBy)}` : ""}
                   {step.decidedAt ? ` · ${step.decidedAt.slice(0, 10)}` : ""}
                   {step.note ? ` · ${step.note}` : ""}
+                  {step.assigneeExternal && step.assigneeQualification ? ` · ${step.assigneeQualification}` : ""}
+                  {step.assigneeExternal && step.assigneeAffiliation ? ` · ${step.assigneeAffiliation}` : ""}
                 </small>
               </div>
             </div>
