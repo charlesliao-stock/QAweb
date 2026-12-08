@@ -460,6 +460,10 @@
     "scripts/test-v1.89.54-unit-blocks.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.55-review-flow-v4.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

@@ -13,7 +13,7 @@
  * (3) 送審設定：每個文件類別各一個方塊，方塊內有 [設定負責小組及審核關卡]
  *     按鈕，點開彈窗設定負責小組（品管組／工作小組，沿用
  *     SubCategoryFlowSettings）與審核關卡（預設全部關卡都有，可增減／調整
- *     順序，沿用 ApprovalStepsEditor）；未設定者沿用 v3 預設八關。
+ *     順序，沿用 ApprovalStepsEditor）；未設定者沿用 v4 預設關卡。
  * 負責工作小組由彈窗內的 SubCategoryFlowSettings 各自儲存；其餘設定以
  * 同一顆「儲存設定」按鈕儲存。
  */
@@ -22,7 +22,7 @@ import { Modal, PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import {
-  V3_APPROVAL_TEMPLATE_STEPS,
+  V4_APPROVAL_TEMPLATE_STEPS,
   cloneTemplateSteps,
   documentCategoryTarget,
   formatRemindDaysBefore,
@@ -106,6 +106,7 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
             loaded.templates,
             target.category,
             target.subCategory,
+            "v4",
           );
         }
         setStepsByKey(steps);
@@ -163,7 +164,7 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
     const target = documentCategoryTarget(label);
     setStepsByKey((current) => ({
       ...current,
-      [templateKeyFor(target.category, target.subCategory)]: cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS),
+      [templateKeyFor(target.category, target.subCategory)]: cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS),
     }));
     setSelectedCategory(label);
     setNewCategory("");
@@ -232,8 +233,8 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
     for (const label of categories) {
       const target = documentCategoryTarget(label);
       const key = templateKeyFor(target.category, target.subCategory);
-      const steps = stepsByKey[key] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS);
-      const check = validateTemplateSteps(steps);
+      const steps = stepsByKey[key] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS);
+      const check = validateTemplateSteps(steps, "v4");
       if (!check.ok) {
         setError(`「${label}」送審關卡設定有誤：${check.reason}`);
         return false;
@@ -279,7 +280,7 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
     ? templateKeyFor(modalTarget.category, modalTarget.subCategory)
     : "";
   const modalSteps = modalTarget
-    ? (stepsByKey[modalKey] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS))
+    ? (stepsByKey[modalKey] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS))
     : [];
 
   return (
@@ -483,7 +484,7 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
                 <div className="subcat-flow-grid">
                   {targets.map((target) => {
                     const key = templateKeyFor(target.category, target.subCategory);
-                    const steps = stepsByKey[key] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS);
+                    const steps = stepsByKey[key] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS);
                     const groupSetting = resolveSubCategoryResponsibleGroup(
                       settings,
                       target.category,
@@ -554,6 +555,8 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
           />
           <ApprovalStepsEditor
             label={`${modalTarget.label}（${modalKey}）`}
+            flowVersion="v4"
+            defaultSteps={V4_APPROVAL_TEMPLATE_STEPS}
             steps={modalSteps}
             onChange={(next) =>
               setStepsByKey((current) => ({ ...current, [modalKey]: next }))

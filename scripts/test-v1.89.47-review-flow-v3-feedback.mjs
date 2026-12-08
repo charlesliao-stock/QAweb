@@ -9,6 +9,7 @@
  * B1（Q1 A）. firestore.rules：召集人可直接發站內公告（建立放寬到召集人，刪除仍限管理員）。
  * B2（Q2 A）. 院外專家代寫：專家關未具名指派時（簽名模式）幹事可代寫簽核；
  *     UI 提供打字或手寫簽名欄。
+ *     v1.89.55 Q4 定案變更：院外專家代寫改由申請人代勾（幹事代寫已取消）。
  * B3（Q3 A）. 刪除「作業標準」空殼方塊（DOCUMENT_FLOW_TARGETS 剩 5 類）。
  * B4（Q4 B）. 舊案相容區（舊子類流程／審核表設定）已移除。
  * B5（Q5 A）. 審核通過為待選項目（勾選項）：勾選送往下一關，未勾選走要求修改／回覆流程；
@@ -256,7 +257,7 @@ check("A3：申請人回覆說明為選填——空說明可送出回覆", () =>
 
 /* ---------------- B2. 院外專家代寫閘門 ---------------- */
 
-check("B2：專家關未具名指派時，幹事可代寫簽核，一般人員仍擋下", () => {
+check("B2：專家關未具名指派時，v1.89.55 Q4 改由申請人代勾（幹事代寫已取消），一般人員仍擋下", () => {
   const doc = {
     ...makeDoc({ status: "送審中" }),
     submittedBy: "9999",
@@ -264,8 +265,10 @@ check("B2：專家關未具名指派時，幹事可代寫簽核，一般人員�
   };
   assert(doc.approvalSteps[0].role === "專家", "v3 第 1 關應為專家");
   assert(!doc.approvalSteps[0].assigneeId, "測試用專家關應為未具名指派（簽名模式）");
+  const applicant = lib.canDecideStep(doc, 0, actorOf("9999"));
+  assert(applicant.ok, `申請人代勾未具名專家關應放行：${applicant.reason}`);
   const officer = lib.canDecideStep(doc, 0, actorOf("1005", { roles: ["品管組執行幹事"] }));
-  assert(officer.ok, `幹事代寫未具名專家關應放行：${officer.reason}`);
+  assert(officer.ok === false, "幹事代寫已於 v1.89.55 取消，不應再放行");
   const plain = lib.canDecideStep(doc, 0, actorOf("1012"));
   assert(plain.ok === false, "一般人員不應可審未具名專家關");
   const admin = lib.canDecideStep(doc, 0, actorOf("1000", { isAdmin: true }));
@@ -321,12 +324,15 @@ check("A2／Q5／B2：審核作業頁單件檢視＋審核通過勾選＋共用�
   assert(page.includes("審核通過"), "決定區應有「審核通過」勾選項（Q5 A）");
   assert(page.includes("審核意見（通過與要求修改皆須填寫）"), "意見欄應標明通過與要求修改皆須填寫");
   assert(page.includes("手寫簽名（與打字擇一）"), "專家簽核應提供手寫簽名欄（B2 代寫）");
-  assert(page.includes("院外專家無職編時，可由幹事／管理員"), "代寫說明應出現在簽名欄");
+  assert(page.includes("院外專家無職編時，由申請人"), "代寫說明應出現在簽名欄（v1.89.55 Q4：改由申請人代寫）");
   assert(page.includes("回覆說明（選填）"), "回覆說明應標為選填（A3）");
   assert(page.includes("審查結果（請參考後回覆）"), "待回覆區應呈現審查結果給申請人參考（A3）");
   const backCount = page.split('setExpandedId("")').length - 1;
   assert(backCount >= 5, `派工／審核／回覆／要求修改後應回到列表（setExpandedId("") 至少 5 處，實為 ${backCount} 處）`);
-  assert(!page.includes("notApplicable: true"), "確認事項不應再有「本案不適用」標記（A1，只剩勾選）");
+  // v1.89.55 Q1 定案變更：逐項不適用加回來——v4 非必要項目可勾不適用（必要項目除外），
+  // 取代 v1.89.47 A1「不呈現不適用選項」。
+  assert(page.includes("toggleNotApplicable"), "v4 應加回逐項不適用切換（非必要項目可勾）");
+  assert(page.includes("REQUIRED_CHECK_ITEM_IDS"), "v4 不適用應排除必要項目");
 });
 
 check("v1.89.48：送審時加「手填院外專家」入口（文件／指標兩頁），院外關卡標記「院外」", () => {
@@ -336,7 +342,7 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
     assert(page.includes("院外專家姓名（必填）"), `${file} 院外專家應有必填姓名欄`);
     assert(page.includes("EXTERNAL_EXPERT_QUALIFICATIONS"), `${file} 院外專家資格應走共用選項`);
     assert(page.includes("resolveExpertAssigneeDefaults"), `${file} 專家自選應走共用解析（系統內／院外並用）`);
-    assert(page.includes("院外專家無職編，審查時由幹事／管理員代寫"), `${file} 應說明院外專家走代寫`);
+    assert(page.includes("院外專家無職編，審查時由申請人代寫"), `${file} 應說明院外專家走代寫（v1.89.55 Q4：改由申請人代寫）`);
     assert(!page.includes("reviewFormExpert1"), `${file} 不應再有舊版 reviewFormExpert1 狀態`);
   }
   const review = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
@@ -344,11 +350,11 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
   assert(review.includes("具名院外專家（有姓名、無職編）不顯示此框"), "具名院外專家關不應顯示手動指定承接人框");
 });
 
-check("版號 v1.89.54", () => {
+check("版號 v1.89.55", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.54"'), "src/version.ts 應為 1.89.54");
+  assert(version.includes('VERSION = "1.89.55"'), "src/version.ts 應為 1.89.55");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.54", "package.json 應為 1.89.54");
+  assert(pkg.version === "1.89.55", "package.json 應為 1.89.55");
 });
 
 console.log(`\n${pass} checks passed`);

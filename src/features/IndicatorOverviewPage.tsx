@@ -46,11 +46,13 @@ import {
   type OrgUserInput,
 } from "../lib/orgStructure";
 import {
+  isReviewMonthOpen,
   loadApprovalSettings,
-  resolveApprovalTemplateSteps,
+  resolveIndicatorApprovalTemplateSteps,
   resolveReviewFormFields,
   reviewScheduleClass,
   reviewScheduleText,
+  todayLocalISODate,
   type DocumentApprovalSettings,
 } from "../lib/documents";
 import {
@@ -188,8 +190,10 @@ export function IndicatorOverviewPage({
     kind: ReviewCaseKind;
   } | null>(null);
   const [reviewFormMain, setReviewFormMain] = useState("");
-  const [reviewFormImpact, setReviewFormImpact] = useState("");
+  // v4 Q2：影響範圍欄位已刪除（state 一併移除）。
   const [reviewFormAlternative, setReviewFormAlternative] = useState("");
+  // v4 Q1 規格第 1 關：護理指標申請時另選結構／過程／結果類（記在案內，不回寫主檔子類）。
+  const [reviewFormIndicatorChoice, setReviewFormIndicatorChoice] = useState("");
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
   // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
   // v1.89.48：系統內候選或手填院外專家並用，合計 2 位。
@@ -585,6 +589,15 @@ export function IndicatorOverviewPage({
     } else if (row.status !== "啟用" && row.status !== "草稿") {
       return "送審中的指標已有進行中的審查流程。";
     }
+    // v4 Q5 B：審閱只在審閱期限月才能發起（整月開放）；修訂／廢止不受限。
+    if (kind === "審閱") {
+      const monthCheck = isReviewMonthOpen(
+        { lastReviewDate: row.lastReviewDate, announceDate: row.createdDate },
+        settings?.review,
+        todayLocalISODate(),
+      );
+      if (!monthCheck.allowed) return monthCheck.reason;
+    }
     return "";
   };
 
@@ -595,8 +608,9 @@ export function IndicatorOverviewPage({
       return;
     }
     setReviewFormMain("");
-    setReviewFormImpact("");
     setReviewFormAlternative("");
+    // v4 Q1：指標類別申請時另選，預設為現行子類。
+    setReviewFormIndicatorChoice(row.subCategory);
     setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
     setReviewFormFiles([]);
     setReviewFormTarget({ row, kind });
@@ -614,11 +628,12 @@ export function IndicatorOverviewPage({
     const leaderNames = (scope?.leaderIds ?? []).map(
       (id) => users.find((u) => u.staffId === id)?.name ?? id,
     );
-    const stepsForIndicator = resolveApprovalTemplateSteps(
-      settings?.templates ?? {},
-      "護理指標",
-      row.subCategory,
-    );
+    // v4：分開設定真的被讀（已知失效修復）＋公版＋類別調整解析（Q8 B）。
+    const stepsForIndicator = resolveIndicatorApprovalTemplateSteps(settings, {
+      groupId: row.groupId,
+      subCategory: row.subCategory,
+      kind,
+    });
     // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
     const fieldsForIndicator = resolveReviewFormFields(
       settings?.reviewFormFields ?? {},
@@ -627,15 +642,18 @@ export function IndicatorOverviewPage({
     );
     // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForIndicator 內，
     // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
+    // v4 Q11 A：督導由系統自動配對申請人所屬督導（同單位＞同品管組＞全院）。
+    const applicantUser = users.find((user) => user.staffId === actorId);
     const stepAssigneeDefaults = resolveStepAssigneeDefaults(stepsForIndicator, {
       scope,
       reviewGroupId: row.groupId,
       reviewWorkGroupId: row.reviewWorkGroupId,
       users,
+      applicant: applicantUser,
     });
-    // v1.89.45 包 C：專家由送審人自選 2 位（Q1 A；廢止案無專家關，不選）。
-    // v1.89.48：系統內候選或手填院外專家並用，合計 2 位；未選齊／重複／
-    // 不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
+    // v1.89.45 包 C：專家由送審人自選（Q1 A；廢止案無專家關，不選）。
+    // v1.89.48：系統內候選或手填院外專家並用；v4 制定只有 1 位專家，
+    // 其餘 2 位。未選齊／重複／不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
     let expertDefaults = stepAssigneeDefaults;
     if (kind !== "廢止") {
       const expertCandidates = findExpertCandidates(users);
@@ -644,7 +662,7 @@ export function IndicatorOverviewPage({
         .filter(({ step }) => step.role === "專家")
         .map(({ index }) => index);
       const resolved = resolveExpertAssigneeDefaults(
-        reviewFormExperts,
+        reviewFormExperts.slice(0, expertIndexes.length),
         expertIndexes,
         stepAssigneeDefaults,
         expertCandidates,
@@ -671,7 +689,7 @@ export function IndicatorOverviewPage({
         revisionContent: kind === "修訂" ? reviewFormMain : "",
         abolishReason: kind === "廢止" ? reviewFormMain : "",
         submitNote: kind === "審閱" ? reviewFormMain : "",
-        impactScope: reviewFormImpact,
+        impactScope: "",
         alternativeDoc: reviewFormAlternative,
         revisionDiff: [],
       },
@@ -683,7 +701,12 @@ export function IndicatorOverviewPage({
       },
       { id: actorId, name: actorName },
       approvalCases,
-      { reviewFormFields: fieldsForIndicator, stepAssigneeDefaults: expertDefaults },
+      {
+        reviewFormFields: fieldsForIndicator,
+        stepAssigneeDefaults: expertDefaults,
+        flowVersion: "v4",
+        indicatorSubCategoryChoice: reviewFormIndicatorChoice,
+      },
     );
     if (!result.ok || !result.reviewCase) {
       setError(result.reason);
@@ -1405,7 +1428,7 @@ export function IndicatorOverviewPage({
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.row.code || "未填編號"}）`}
-          note="送出後建立審查表案（待完成內容）、指標改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（2 位專家＋督導），專業審查通過後由組長派工、組員審核，核准才生效；廢止核准後狀態才改停用。"
+          note="送出後建立審查表案（待完成內容）、指標改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（修訂／審閱 2 位專家＋督導；制定 1 位專家），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效；廢止核准後狀態才改停用。"
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
@@ -1420,7 +1443,7 @@ export function IndicatorOverviewPage({
           </p>
           <label className="form-field">
             {reviewFormTarget.kind === "修訂"
-              ? "修訂內容與理由（必填）"
+              ? "修訂內容與理由（選填）"
               : reviewFormTarget.kind === "廢止"
                 ? "廢止理由（必填）"
                 : "審閱說明"}
@@ -1430,7 +1453,7 @@ export function IndicatorOverviewPage({
               onChange={(event) => setReviewFormMain(event.target.value)}
               placeholder={
                 reviewFormTarget.kind === "修訂"
-                  ? "填寫修訂內容與理由"
+                  ? "填寫修訂內容與理由（可空）"
                   : reviewFormTarget.kind === "廢止"
                     ? "填寫廢止理由"
                     : "填寫審閱說明（可空）"
@@ -1438,13 +1461,18 @@ export function IndicatorOverviewPage({
             />
           </label>
           <label className="form-field">
-            影響範圍
-            <input
+            指標類別（申請時另選，不回寫主檔子類）
+            <select
               className="text-input"
-              value={reviewFormImpact}
-              onChange={(event) => setReviewFormImpact(event.target.value)}
-              placeholder="例如 影響單位／適用人員"
-            />
+              value={reviewFormIndicatorChoice}
+              onChange={(event) => setReviewFormIndicatorChoice(event.target.value)}
+              aria-label="指標類別"
+            >
+              <option value="">（請選）</option>
+              <option value="結構類">結構類</option>
+              <option value="過程類">過程類</option>
+              <option value="結果類">結果類</option>
+            </select>
           </label>
           {reviewFormTarget.kind === "廢止" && (
             <label className="form-field">
@@ -1459,13 +1487,13 @@ export function IndicatorOverviewPage({
           )}
           {reviewFormTarget.kind !== "廢止" && (
             <>
-              <p className="settings-note">專家由送審人自選 2 位（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查時由幹事／管理員代寫。</p>
+              <p className="settings-note">專家由送審人自選 2 位（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查時由申請人代寫（代勾審查結果）。督導由系統自動配對申請人所屬督導。</p>
               {expertPickField(0, "專家 1")}
               {expertPickField(1, "專家 2")}
             </>
           )}
           <label className="form-field">
-            夾帶送審檔案（可多選，單檔上限 10MB）
+            夾帶送審檔案{reviewFormTarget.kind === "廢止" ? "（可空，可多選，單檔上限 10MB）" : "（必填，至少 1 個檔案；可多選，單檔上限 10MB）"}
             <input
               type="file"
               multiple
@@ -1495,9 +1523,10 @@ export function IndicatorOverviewPage({
               onClick={() => void submitReviewForm()}
               disabled={
                 reviewFormSaving ||
-                (reviewFormTarget.kind !== "審閱" && !reviewFormMain.trim()) ||
+                (reviewFormTarget.kind === "廢止" && !reviewFormMain.trim()) ||
                 (reviewFormTarget.kind !== "廢止" &&
-                  !expertPicksValid(reviewFormExperts))
+                  !expertPicksValid(reviewFormExperts)) ||
+                (reviewFormTarget.kind !== "廢止" && reviewFormFiles.length === 0)
               }
             >
               {reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}

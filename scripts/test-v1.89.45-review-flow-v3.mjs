@@ -701,7 +701,7 @@ check("送組長 v3：系統內＋院外專家可送出；兩關皆未具名仍�
   assert(!lib.submitCaseToLeader(fillContent(noExpert.reviewCase), actor).ok, "兩關皆未具名仍應擋下送出");
 });
 
-check("院外專家審查走既有代寫機制：幹事可代寫簽核，D10 認具名院外為已確定承接人", () => {
+check("院外專家審查走代寫機制：v1.89.55 Q4 改由申請人代勾（幹事代寫已取消），D10 認具名院外為已確定承接人", () => {
   const resolved = lib.resolveExpertAssigneeDefaults(
     [externalPick("王院外"), { source: "internal", staffId: "1009" }],
     [0, 1],
@@ -715,13 +715,15 @@ check("院外專家審查走既有代寫機制：幹事可代寫簽核，D10 認
   assert(lib.stepHasCandidate({ role: "專家", assigneeExternal: true, assigneeName: "王院外" }, scopeOf(makeDoc()), users) === true, "D10：具名院外專家應視為有候選人");
   assert(lib.stepHasCandidate({ role: "專家" }, scopeOf(makeDoc()), users) === false, "D10：專家無具名時仍視為無候選人");
   const scope = scopeOf(makeDoc());
+  const applicantActor = actorOf("9999");
+  const gate = lib.canDecideCaseStep(item, 0, applicantActor, scope);
+  assert(gate.ok, `申請人代勾院外專家關應放行：${gate.reason}`);
   const officer = actorOf("1005", { roles: ["品管組執行幹事"] });
-  const gate = lib.canDecideCaseStep(item, 0, officer, scope);
-  assert(gate.ok, `幹事代寫院外專家關應放行：${gate.reason}`);
+  assert(!lib.canDecideCaseStep(item, 0, officer, scope).ok, "幹事代寫已於 v1.89.55 取消，不應再放行");
   const plain = lib.canDecideCaseStep(item, 0, actorOf("1012"), scope);
   assert(!plain.ok, "一般人員不應可審院外專家關");
-  const decided = lib.decideCaseStep(item, 0, officer, "核准", "同意", scope, { name: "王院外", method: "打字簽名" }, users);
-  assert(decided.ok, `幹事代寫核准應成功：${decided.reason}`);
+  const decided = lib.decideCaseStep(item, 0, applicantActor, "核准", "同意", scope, { name: "王院外", method: "打字簽名" }, users);
+  assert(decided.ok, `申請人代勾核准應成功：${decided.reason}`);
   assert(decided.reviewCase.approvalSteps[0].decidedBy === "王院外", "代寫時 decidedBy 應記簽名人（專家本人），非經手人");
   assert(
     decided.reviewCase.history.some((h) => h.action.includes("第 1 關核准") && h.note.includes("代寫")),

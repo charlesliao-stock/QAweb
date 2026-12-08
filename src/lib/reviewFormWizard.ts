@@ -2,7 +2,11 @@
  * 審核表逐關進行 wizard（v1.89.34，示意圖 shen-he-biao-shi-yi-tu）：
  * 純函式層，不碰 DB／rules／設定模型。
  *
- * 六關固定順序：申請單位填寫 → 確認事項 → 民眾簽名 → 專業審查 → 行政審查 → 公告。
+ * 六關固定順序（v1–v3）：申請單位填寫 → 確認事項 → 民眾簽名 → 專業審查 → 行政審查 → 公告。
+ * 五關固定順序（v4，2026-12-09，Q1 A）：申請單位填寫 → 確認事項 → 專業審查1
+ * （2 位專家）→ 專業審查2（督導）→ 行政審查；民眾簽名不再獨立一關，
+ * 併入確認事項（只有衛教教材才出現且為必要項目）；公告是召集人手動動作，
+ * 不占一關（Q9 B）。
  * 進度一律在前端依案內快照（approvalSteps＋申請欄位＋確認事項狀態＋民眾簽名）計算；
  * 不適用的關卡／欄位排除在分母之外（`pct: null`），已在審查中的舊案件不受影響
  * （舊案無新欄位時以預設空值計，決定流程不變）。
@@ -31,12 +35,14 @@
 import type { DocumentApprovalStep, ReviewFormFieldSettings } from "./documents";
 import type { ReviewCase } from "./reviewCases";
 
-/** 六關 id（示意圖順序）。 */
+/** 六關 id（示意圖順序；v4 以 professional1／professional2 取代 public／professional）。 */
 export type WizardStepId =
   | "apply"
   | "confirm"
   | "public"
   | "professional"
+  | "professional1"
+  | "professional2"
   | "admin"
   | "publish";
 
@@ -48,6 +54,18 @@ export const WIZARD_STEP_LABELS: { id: WizardStepId; label: string }[] = [
   { id: "admin", label: "行政審查" },
   { id: "publish", label: "公告" },
 ];
+
+/** v4 五關（Q1 A）：民眾簽名併入確認事項，不獨立成關。 */
+export const V4_WIZARD_STEP_LABELS: { id: WizardStepId; label: string }[] = [
+  { id: "apply", label: "申請單位填寫" },
+  { id: "confirm", label: "確認事項" },
+  { id: "professional1", label: "專業審查1" },
+  { id: "professional2", label: "專業審查2" },
+  { id: "admin", label: "行政審查" },
+];
+
+/** 確認事項必要項目（v4：不可勾不適用；其餘項目可勾不適用，見 confirmStepProgress）。 */
+export const REQUIRED_CHECK_ITEM_IDS: readonly string[] = ["content", "public-validity"];
 
 /** 確認項目群組（與 documents.ts REVIEW_CONFIRM_ITEMS 對應）。 */
 export type ReviewFormCheckGroup =
@@ -459,6 +477,27 @@ function isFilled(value: string): boolean {
 }
 
 function applyStepProgress(reviewCase: ReviewCase): WizardStepProgress {
+  // v4（Q2 A／Q3 A）：影響範圍整欄刪除、修訂內容改選填；第 1 關必填只剩
+  // 編號、主題（廢止另加廢止理由）。
+  if ((reviewCase.flowVersion ?? "v1") === "v4") {
+    const required: { label: string; value: string }[] = [
+      { label: "編號", value: reviewCase.targetCode },
+      { label: "主題", value: reviewCase.targetName },
+    ];
+    if (reviewCase.kind === "廢止") {
+      required.push({ label: "廢止理由", value: reviewCase.abolishReason });
+    }
+    const done = required.filter((field) => isFilled(field.value)).length;
+    const pct = Math.round((done / required.length) * 100);
+    return {
+      id: "apply",
+      label: "申請單位填寫",
+      pct,
+      done,
+      total: required.length,
+      detail: `${done} / ${required.length} 項必填已填`,
+    };
+  }
   // 必填：編號、主題、影響範圍；理由依 kind（修訂→修訂內容、廢止→廢止理由；
   // 審閱說明可空，不計分母）。
   const required: { label: string; value: string }[] = [
@@ -486,10 +525,45 @@ function applyStepProgress(reviewCase: ReviewCase): WizardStepProgress {
 function confirmStepProgress(
   fields: ReviewFormCheckItem[],
   checklist: ReviewFormChecklistState[],
+  opts?: {
+    flowVersion?: string;
+    template?: ReviewFormTemplate;
+    publicSignature?: PublicSignatureState | null;
+  },
 ): WizardStepProgress {
+  const stateById = new Map(checklist.map((row) => [row.id, row]));
+  // v4（Q1／Q2 規格第 2 關）：非指定項目可勾不適用——勾不適用即算完成，
+  // 但必要項目（內容正確、簡潔、流暢；衛教教材表面效度）不可勾不適用，
+  // 勾了也不算完成。民眾簽名併入本關：衛教教材另計 1 項（簽名完成才算）。
+  if (opts?.flowVersion === "v4") {
+    const isDone = (item: ReviewFormCheckItem): boolean => {
+      const row = stateById.get(item.id);
+      if (row?.checked === true) return true;
+      if (row?.notApplicable === true && !REQUIRED_CHECK_ITEM_IDS.includes(item.id)) return true;
+      return false;
+    };
+    const signatureNeeded = opts.template?.publicSignature === true;
+    const signatureDone =
+      !signatureNeeded ||
+      (opts.publicSignature?.contentUnderstood === true &&
+        opts.publicSignature?.wordingUnderstood === true &&
+        isFilled(opts.publicSignature?.signerName ?? "") &&
+        isFilled(opts.publicSignature?.signedAt ?? ""));
+    const total = fields.length + (signatureNeeded ? 1 : 0);
+    const done =
+      fields.filter(isDone).length + (signatureNeeded && signatureDone ? 1 : 0);
+    const pct = total === 0 ? 100 : Math.round((done / total) * 100);
+    return {
+      id: "confirm",
+      label: "確認事項",
+      pct,
+      done,
+      total,
+      detail: `${done} / ${total} 項已完成（含不適用）`,
+    };
+  }
   // v1.89.47：只計顯示的適用項目（fields 已由 resolveWizardCheckItems 依子類
   // 篩選）；不再有「不適用」分母排除，舊 notApplicable 標記不採計。
-  const stateById = new Map(checklist.map((row) => [row.id, row]));
   const total = fields.length;
   const done = fields.filter((item) => stateById.get(item.id)?.checked === true).length;
   const pct = total === 0 ? 100 : Math.round((done / total) * 100);
@@ -506,7 +580,19 @@ function confirmStepProgress(
 function publicStepProgress(
   template: ReviewFormTemplate,
   signature: PublicSignatureState | null | undefined,
+  flowVersion?: string,
 ): WizardStepProgress {
+  // v4：民眾簽名併入確認事項，不獨立成關（pct null，不計入進度）。
+  if (flowVersion === "v4") {
+    return {
+      id: "public",
+      label: "民眾簽名",
+      pct: null,
+      done: 0,
+      total: 0,
+      detail: "已併入確認事項・不獨立成關",
+    };
+  }
   if (!template.publicSignature) {
     return {
       id: "public",
@@ -539,8 +625,11 @@ function phaseStepProgress(
   label: string,
   steps: DocumentApprovalStep[],
   phase: "專業審查" | "行政審查",
+  roles?: string[],
 ): WizardStepProgress {
-  const rows = steps.filter((step) => step.phase === phase);
+  const rows = steps.filter(
+    (step) => step.phase === phase && (!roles || roles.includes(step.role)),
+  );
   if (rows.length === 0) {
     return { id, label, pct: null, done: 0, total: 0, detail: "不適用・不計入進度" };
   }
@@ -592,8 +681,12 @@ export function isReviewFormReadyForLeader(
     };
   }
   const reasons: string[] = [];
+  // v4：內容關只剩申請單位填寫／確認事項（民眾簽名已併入確認事項，
+  // 不再單獨列 public 關）；v3（含）以前維持 apply／confirm／public。
+  const contentIds =
+    (reviewCase.flowVersion ?? "v1") === "v4" ? ["apply", "confirm"] : ["apply", "confirm", "public"];
   for (const step of progress.steps) {
-    if (step.id !== "apply" && step.id !== "confirm" && step.id !== "public") continue;
+    if (!contentIds.includes(step.id)) continue;
     if (step.pct === null) continue;
     if (step.pct !== 100) reasons.push(`「${step.label}」尚未完成（${step.detail}）`);
   }
@@ -617,9 +710,42 @@ export function computeWizardProgress(args: {
   subCategory: string;
 }): WizardProgress {
   const { reviewCase, template, fields, checklist, publicSignature } = args;
+  const isV4 = (reviewCase.flowVersion ?? "v1") === "v4";
   const apply = applyStepProgress(reviewCase);
-  const confirm = confirmStepProgress(fields, checklist);
-  const pub = publicStepProgress(template, publicSignature);
+  const confirm = confirmStepProgress(fields, checklist, {
+    flowVersion: reviewCase.flowVersion ?? "v1",
+    template,
+    publicSignature,
+  });
+  const pub = publicStepProgress(template, publicSignature, reviewCase.flowVersion ?? "v1");
+  if (isV4) {
+    // v4 五關：專業審查拆為 1（2 位專家）／2（督導）；公告不占一關，
+    // 由召集人在行政審查通過後手動按公告鈕（決定關「公告」在行政段內）。
+    const professional1 = phaseStepProgress(
+      "professional1",
+      "專業審查1",
+      reviewCase.approvalSteps,
+      "專業審查",
+      ["專家"],
+    );
+    const professional2 = phaseStepProgress(
+      "professional2",
+      "專業審查2",
+      reviewCase.approvalSteps,
+      "專業審查",
+      ["督導"],
+    );
+    const admin = phaseStepProgress("admin", "行政審查", reviewCase.approvalSteps, "行政審查");
+    const steps = [apply, confirm, professional1, professional2, admin];
+    const applicable = steps.filter((step) => step.pct !== null);
+    const overall =
+      applicable.length === 0
+        ? 0
+        : Math.round(applicable.reduce((sum, step) => sum + (step.pct ?? 0), 0) / applicable.length);
+    const publishable =
+      applicable.length > 0 && applicable.every((step) => step.pct === 100);
+    return { steps, overall, publishable, published: reviewCase.status === "核准生效" };
+  }
   const professional = phaseStepProgress(
     "professional",
     "專業審查",

@@ -92,7 +92,7 @@ import {
   resolveReviewFormTemplate,
   resolveWizardCheckItems,
   reviewAuthMode,
-  WIZARD_STEP_LABELS,
+  REQUIRED_CHECK_ITEM_IDS,
   type PublicSignatureState,
   type ReviewFormCheckItem,
   type ReviewFormReadiness,
@@ -313,7 +313,9 @@ export function MyReviewPage({
         ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請完成審查表內容後按「送組長」。`
         : target.flowVersion === "v3"
           ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請在進度查詢完成審查表內容後送出（開始專家審查）。`
-          : `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`,
+          : target.flowVersion === "v4"
+            ? `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），案件已暫存為「待完成內容」，請在進度查詢完成審查表內容（五關：申請→確認→專業審查1→專業審查2→行政審查）後送出（開始專家審查）。`
+            : `已為你展開剛提出的審查表案（${target.targetCode || ""} ${target.targetName || ""}・${target.kind}），請依序填寫六關審查表。`,
     );
     // 剛提出的案在「進度查詢」（提出人相關）；待辦案則切到所屬待辦子頁。
     const placement = classifyReviewCaseForTabs(target, actor, scopeFor(target));
@@ -642,7 +644,7 @@ export function MyReviewPage({
       return;
     }
     // 簽名模式（舊案專家關無指派，無法指定人員）：打字簽名，送出日期即簽屬日期。
-    // v1.89.47（Q2 A，院外專家代寫）：幹事／管理員代寫時，打字或手寫簽名皆可。
+    // v1.89.55 Q4（專業審查1）：院外專家代寫改由申請人代寫，打字或手寫簽名皆可。
     const signMode = decision === "核准" && reviewAuthMode(step) === "sign";
     if (signMode && !signerName.trim()) {
       setError("本關以簽名／打字方式簽核，請先輸入簽名人姓名。");
@@ -984,7 +986,11 @@ export function MyReviewPage({
     try {
       await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "送組長", `${item.targetCode}｜審查表內容已完成，送組長分派組員`);
       updateCaseLocal(result.reviewCase);
-      onAction("已送組長：待負責小組組長分派組員審核");
+      onAction(
+        item.flowVersion === "v4" || item.flowVersion === "v3"
+          ? "已送出：開始專家審查"
+          : "已送組長：待負責小組組長分派組員審核",
+      );
     } catch (cause) {
       setError(toErrorMessage(cause, "送組長儲存失敗，請確認權限與資料庫連線。"));
     } finally {
@@ -999,11 +1005,17 @@ export function MyReviewPage({
     setSaving(true);
     setError("");
     try {
-      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長送行政審查", `${item.targetCode}｜廢止案直接進行政審查（執行幹事→召集人→副主任）`);
+      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長送行政審查", `${item.targetCode}｜廢止案直接進行政審查（${item.flowVersion === "v4" ? "組長→副召集人→召集人→公告" : item.flowVersion === "v3" ? "組長→召集人→副主任→公告" : "執行幹事→召集人→副主任"}）`);
       updateCaseLocal(result.reviewCase);
       // A2：派工（收案）後回到列表，不自動跳下一件（由列表處點選另一件）。
       setExpandedId("");
-      onAction("廢止案已送行政審查：執行幹事→召集人→副主任");
+      onAction(
+        item.flowVersion === "v4"
+          ? "廢止案已送行政審查：組長→副召集人→召集人→公告"
+          : item.flowVersion === "v3"
+            ? "廢止案已送行政審查：組長→召集人→副主任→公告"
+            : "廢止案已送行政審查：執行幹事→召集人→副主任",
+      );
     } catch (cause) {
       setError(toErrorMessage(cause, "送行政審查儲存失敗，請確認權限與資料庫連線。"));
     } finally {
@@ -1042,6 +1054,21 @@ export function MyReviewPage({
       }
       return current.map((entry) =>
         entry.id === id ? { ...entry, checked: !entry.checked } : entry,
+      );
+    });
+  };
+
+  /** v4：確認事項「不適用」切換（非必要項目可勾；必要項目由模型判定不採計）。 */
+  const toggleNotApplicable = (id: string) => {
+    setChecklistDraft((current) => {
+      const row = current.find((entry) => entry.id === id);
+      if (!row) {
+        return [...current, { id, checked: false, notApplicable: true }];
+      }
+      return current.map((entry) =>
+        entry.id === id
+          ? { ...entry, notApplicable: !entry.notApplicable, checked: false }
+          : entry,
       );
     });
   };
@@ -1225,6 +1252,7 @@ export function MyReviewPage({
     const isLeader = item.leaderIds.includes(actorId);
     const members = item.reviewWorkGroupId ? findWorkGroupMembers(users, item.reviewWorkGroupId) : [];
     const isV2 = item.flowVersion === "v2";
+    const isV4 = item.flowVersion === "v4";
     const { category, subCategory, template, formFields, fields } =
       wizardContextFor(item);
     const progress = computeWizardProgress({
@@ -1235,10 +1263,12 @@ export function MyReviewPage({
       publicSignature: publicSigDraft,
       subCategory,
     });
-    // v2 送組長判定（Q1）：適用內容關皆 100% 才算完成；廢止案只看廢止理由。
-    const readiness = isV2 && item.status === "待完成內容"
-      ? isReviewFormReadyForLeader(item, { template, fields, subCategory })
-      : null;
+    // 送組長判定（Q1）：適用內容關皆 100% 才算完成；廢止案只看廢止理由。
+    // v2／v3／v4 皆在「待完成內容」時顯示（v4 為五關：申請／確認）。
+    const readiness =
+      (isV2 || item.flowVersion === "v3" || isV4) && item.status === "待完成內容"
+        ? isReviewFormReadyForLeader(item, { template, fields, subCategory })
+        : null;
     const canEditForm =
       (actorId === item.submittedBy || isAdmin) &&
       (item.status === "待指派" || item.status === "待完成內容" || item.status === "待組長分派" || item.status === "審核中");
@@ -1283,10 +1313,10 @@ export function MyReviewPage({
       professionalRows.length > 0 &&
       professionalRows.every((step) => step.decision === "核准");
 
-    const renderPhasePanel = (phase: "專業審查" | "行政審查") => {
+    const renderPhasePanel = (phase: "專業審查" | "行政審查", roles?: string[]) => {
       const rows = item.approvalSteps
         .map((step, stepIndex) => ({ step, stepIndex }))
-        .filter(({ step }) => step.phase === phase);
+        .filter(({ step }) => step.phase === phase && (!roles || roles.includes(step.role)));
       return (
         <>
           <p className="settings-note">
@@ -1338,13 +1368,13 @@ export function MyReviewPage({
               })}
             </div>
           )}
-          {(item.status === "待指派" || item.status === "待組長分派") && phase === "專業審查" && (
+          {(item.status === "待指派" || item.status === "待組長分派") && phase === "專業審查" && (!roles || roles.includes("專家")) && (
             <>
-              {isV2 && item.kind === "廢止" ? (
+              {(isV2 || isV4) && item.kind === "廢止" ? (
                 (isLeader || isAdmin) ? (
                   <>
                     <p className="settings-note">
-                      廢止案不經組員審核：組長確認後直接送行政審查（執行幹事→召集人→副主任）。
+                      廢止案不經組員審核：組長確認後直接送行政審查（{isV4 ? "組長→副召集人→召集人→公告" : isV2 ? "執行幹事→召集人→副主任" : "組長→召集人→副主任→公告"}）。
                     </p>
                     <div className="approval-actions">
                       <button
@@ -1415,7 +1445,7 @@ export function MyReviewPage({
           {phase === "行政審查" && !professionalDone && item.status === "審核中" && (
             <p className="capa-warning-inline">專業審查尚未全部完成，不開放行政審查。</p>
           )}
-          {item.status === "審核中" && currentStep && currentStep.phase === phase && (
+          {item.status === "審核中" && currentStep && currentStep.phase === phase && (!roles || roles.includes(currentStep.role)) && (
             <>
               {/* v1.89.48：具名院外專家（有姓名、無職編）不顯示此框——該關走簽名／代寫，不需再指定職編。 */}
               {!currentStep.assigneeId && !currentStep.assigneeName && canAssignStep && (
@@ -1472,7 +1502,7 @@ export function MyReviewPage({
                       </label>
                       <p className="settings-note">
                         本關審查者無法在系統預先指定（如醫師、院外專家），以簽名方式簽核：
-                        打字輸入審查者姓名，或手寫簽名皆可。院外專家無職編時，可由幹事／管理員
+                        打字輸入審查者姓名，或手寫簽名皆可。院外專家無職編時，由申請人
                         代寫（簽名人為專家本人，系統記錄代寫經手人）。
                         送出日期即為簽屬日期，送出後系統自動帶入當日日期，不需另填簽名日期。
                       </p>
@@ -1614,13 +1644,155 @@ export function MyReviewPage({
       );
     };
 
+    // v4 Q1：民眾簽名不再獨立一關，併入確認事項——簽名區塊本體（v3 沿用第 3 關，
+    // v4 在確認事項關內呈現；只有衛教教材才出現且為必要項目）。
+    const publicSignatureBody = (
+      <>
+
+          {!template.publicSignature ? (
+            <div className="review-wizard-na-box">
+              <p>
+                <b>本類別不需民眾簽名。</b>
+                只有衛教教材有民眾表面效度簽名欄。
+              </p>
+              <p>本關不適用：不列入流程進度追蹤、不計入完成度。</p>
+            </div>
+          ) : (
+            <>
+              <p className="settings-note">
+                只有衛教教材有這一欄：民眾實際閱讀教材後，確認內容與字義能了解並簽名
+                （表面效度）。
+              </p>
+              {item.publicSignature && (
+                <p>
+                  <b>已存簽名：</b>
+                  {maskName(item.publicSignature.signerName)}（
+                  {item.publicSignature.method === "手寫" ? "手寫" : "打字"}簽名，簽屬日{" "}
+                  {item.publicSignature.signedAt || "—"}）
+                </p>
+              )}
+              <label className="form-field">
+                民眾姓名
+                <input
+                  className="text-input"
+                  value={sig.readerName}
+                  onChange={(event) =>
+                    setPublicSigDraft({ ...sig, readerName: event.target.value })
+                  }
+                  disabled={!canEditForm}
+                  placeholder="實際閱讀本教材之民眾"
+                />
+              </label>
+              <label className="form-field">
+                閱讀日期
+                <input
+                  className="text-input"
+                  value={sig.readDate}
+                  onChange={(event) =>
+                    setPublicSigDraft({ ...sig, readDate: event.target.value })
+                  }
+                  disabled={!canEditForm}
+                  placeholder="例：2026-11-05"
+                />
+              </label>
+              <p className="review-wizard-group-title">閱讀後確認（表面效度）</p>
+              <div className="review-wizard-check">
+                <button
+                  type="button"
+                  className="review-wizard-check-btn"
+                  disabled={!canEditForm}
+                  onClick={() =>
+                    setPublicSigDraft({ ...sig, contentUnderstood: !sig.contentUnderstood })
+                  }
+                  aria-pressed={sig.contentUnderstood}
+                >
+                  <span className="review-wizard-box">
+                    {sig.contentUnderstood ? "✓" : ""}
+                  </span>
+                  <span>教材內容能了解。</span>
+                </button>
+              </div>
+              <div className="review-wizard-check">
+                <button
+                  type="button"
+                  className="review-wizard-check-btn"
+                  disabled={!canEditForm}
+                  onClick={() =>
+                    setPublicSigDraft({ ...sig, wordingUnderstood: !sig.wordingUnderstood })
+                  }
+                  aria-pressed={sig.wordingUnderstood}
+                >
+                  <span className="review-wizard-box">
+                    {sig.wordingUnderstood ? "✓" : ""}
+                  </span>
+                  <span>教材字義能了解。</span>
+                </button>
+              </div>
+              <label className="form-field">
+                民眾簽名（打字輸入姓名，與手寫簽名擇一即可）
+                <input
+                  className="text-input"
+                  value={sig.signerName}
+                  onChange={(event) =>
+                    setPublicSigDraft({
+                      ...sig,
+                      signerName: event.target.value,
+                      method: "打字",
+                    })
+                  }
+                  disabled={!canEditForm}
+                  placeholder="打字簽名：輸入民眾姓名"
+                />
+              </label>
+              <label className="form-field">
+                手寫簽名
+                {canEditForm ? (
+                  <SignaturePad
+                    onDrawn={() => setSigDrawn(true)}
+                    onClear={() => setSigDrawn(false)}
+                  />
+                ) : (
+                  <span className="muted-text">手寫簽名欄（僅提出人或管理員可填寫）。</span>
+                )}
+              </label>
+              <p className="review-wizard-sign-note">
+                送出日期即為簽屬日期：按下儲存後，系統自動以送出當日作為簽屬日期，
+                不需另外填寫簽名日期；簽屬日期不可手改為過去日期。
+              </p>
+              {canEditForm && (
+                <div className="capa-action-bar">
+                  {item.publicSignature && (
+                    <button
+                      type="button"
+                      className="button button-outline"
+                      onClick={() => void clearPublicSignature(item)}
+                      disabled={saving}
+                    >
+                      清除簽名
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => void savePublicSignature(item)}
+                    disabled={saving}
+                  >
+                    儲存民眾簽名
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+      </>
+    );
+
     return (
       <div className="review-wizard">
         <div className="review-wizard-progress">
           <div className="review-wizard-progress-head">
             <span>
               整體進度 —— 目前在第 {wizardStep + 1} 關：
-              {WIZARD_STEP_LABELS[wizardStep].label}
+              {progress.steps[wizardStep]?.label ?? progress.steps[0]?.label ?? ""}
             </span>
             <span className="review-wizard-pct">
               {progress.overall}% <small>完成</small>
@@ -1879,7 +2051,7 @@ export function MyReviewPage({
                 />
               </label>
               <label className="form-field">
-                修訂內容與理由（修訂案必填）
+                修訂內容與理由{isV4 ? "（選填）" : "（修訂案必填）"}
                 <textarea
                   className="text-input"
                   value={submissionDraft.revisionContent}
@@ -1900,17 +2072,19 @@ export function MyReviewPage({
                   placeholder="廢止案填寫廢止理由"
                 />
               </label>
-              <label className="form-field">
-                影響範圍
-                <input
-                  className="text-input"
-                  value={submissionDraft.impactScope}
-                  onChange={(event) =>
-                    setSubmissionDraft((current) => ({ ...current, impactScope: event.target.value }))
-                  }
-                  placeholder="影響範圍"
-                />
-              </label>
+              {!isV4 && (
+                <label className="form-field">
+                  影響範圍
+                  <input
+                    className="text-input"
+                    value={submissionDraft.impactScope}
+                    onChange={(event) =>
+                      setSubmissionDraft((current) => ({ ...current, impactScope: event.target.value }))
+                    }
+                    placeholder="影響範圍"
+                  />
+                </label>
+              )}
               <label className="form-field">
                 替代文件（僅廢止用）
                 <input
@@ -1953,10 +2127,31 @@ export function MyReviewPage({
                   {item.abolishReason}
                 </p>
               )}
-              {item.impactScope && (
+              {item.impactScope && !isV4 && (
                 <p>
                   <b>影響範圍：</b>
                   {item.impactScope}
+                </p>
+              )}
+              {isV4 && item.needsLinkedIndicatorRevision !== undefined && (
+                <p>
+                  <b>需要修改對應護理指標：</b>
+                  {item.needsLinkedIndicatorRevision ? "是" : "否"}
+                  {item.linkedIndicatorIds && item.linkedIndicatorIds.length > 0
+                    ? `（對應指標：${item.linkedIndicatorIds.join("、")}，已提醒負責人）`
+                    : ""}
+                </p>
+              )}
+              {isV4 && item.indicatorSubCategoryChoice && (
+                <p>
+                  <b>指標類別（申請時另選）：</b>
+                  {item.indicatorSubCategoryChoice}
+                </p>
+              )}
+              {isV4 && item.eduMediaKind && (
+                <p>
+                  <b>衛教媒體形式（申請時另選）：</b>
+                  {item.eduMediaKind}
                 </p>
               )}
               {item.alternativeDoc && (
@@ -2005,6 +2200,7 @@ export function MyReviewPage({
             大綱與編排依送審項目而不同；字型、參考資料、內容、圖／影音來源為共通項目
             （衛教教材的內容多一項民眾表面效度）。只列出與本文件類別相關的確認項目，
             全部勾選完才算完成（未完成無法送組長，可先暫存）。
+            {isV4 && " 新流程 v4：非必要項目可勾「不適用」；必要項目（內容正確、簡潔、流暢；衛教教材民眾表面效度）不可勾不適用。"}
           </p>
           {!canEditForm && (
             <p className="capa-warning-inline">
@@ -2024,19 +2220,37 @@ export function MyReviewPage({
               {group.items.map((field) => {
                 const state = draftById.get(field.id);
                 const checked = state?.checked ?? false;
+                const notApplicable = state?.notApplicable ?? false;
+                const required = REQUIRED_CHECK_ITEM_IDS.includes(field.id);
                 return (
                   <div key={field.id} className="review-wizard-check">
                     <button
                       type="button"
                       className="review-wizard-check-btn"
-                      disabled={!canEditForm}
+                      disabled={!canEditForm || notApplicable}
                       onClick={() => toggleChecklist(field.id)}
                       aria-pressed={checked}
                       aria-label={field.text}
                     >
                       <span className="review-wizard-box">{checked ? "✓" : ""}</span>
-                      <span>{field.text}</span>
+                      <span>
+                        {field.text}
+                        {required ? "（必要）" : ""}
+                        {notApplicable ? "（不適用）" : ""}
+                      </span>
                     </button>
+                    {isV4 && !required && (
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        disabled={!canEditForm}
+                        onClick={() => toggleNotApplicable(field.id)}
+                        aria-pressed={notApplicable}
+                        title={notApplicable ? "取消不適用" : "本項不適用"}
+                      >
+                        {notApplicable ? "取消不適用" : "不適用"}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -2054,156 +2268,51 @@ export function MyReviewPage({
               </button>
             </div>
           )}
-        </section>
-
-        <section className={panelClass(2)} aria-label="民眾簽名">
-          <h3>
-            3．民眾簽名{" "}
-            <span className="review-wizard-step-status">{stepStatusText(2)}</span>
-          </h3>
-          {!template.publicSignature ? (
-            <div className="review-wizard-na-box">
-              <p>
-                <b>本類別不需民眾簽名。</b>
-                只有衛教教材有民眾表面效度簽名欄。
-              </p>
-              <p>本關不適用：不列入流程進度追蹤、不計入完成度。</p>
-            </div>
-          ) : (
+          {isV4 && template.publicSignature && (
             <>
-              <p className="settings-note">
-                只有衛教教材有這一欄：民眾實際閱讀教材後，確認內容與字義能了解並簽名
-                （表面效度）。
-              </p>
-              {item.publicSignature && (
-                <p>
-                  <b>已存簽名：</b>
-                  {maskName(item.publicSignature.signerName)}（
-                  {item.publicSignature.method === "手寫" ? "手寫" : "打字"}簽名，簽屬日{" "}
-                  {item.publicSignature.signedAt || "—"}）
-                </p>
-              )}
-              <label className="form-field">
-                民眾姓名
-                <input
-                  className="text-input"
-                  value={sig.readerName}
-                  onChange={(event) =>
-                    setPublicSigDraft({ ...sig, readerName: event.target.value })
-                  }
-                  disabled={!canEditForm}
-                  placeholder="實際閱讀本教材之民眾"
-                />
-              </label>
-              <label className="form-field">
-                閱讀日期
-                <input
-                  className="text-input"
-                  value={sig.readDate}
-                  onChange={(event) =>
-                    setPublicSigDraft({ ...sig, readDate: event.target.value })
-                  }
-                  disabled={!canEditForm}
-                  placeholder="例：2026-11-05"
-                />
-              </label>
-              <p className="review-wizard-group-title">閱讀後確認（表面效度）</p>
-              <div className="review-wizard-check">
-                <button
-                  type="button"
-                  className="review-wizard-check-btn"
-                  disabled={!canEditForm}
-                  onClick={() =>
-                    setPublicSigDraft({ ...sig, contentUnderstood: !sig.contentUnderstood })
-                  }
-                  aria-pressed={sig.contentUnderstood}
-                >
-                  <span className="review-wizard-box">
-                    {sig.contentUnderstood ? "✓" : ""}
-                  </span>
-                  <span>教材內容能了解。</span>
-                </button>
-              </div>
-              <div className="review-wizard-check">
-                <button
-                  type="button"
-                  className="review-wizard-check-btn"
-                  disabled={!canEditForm}
-                  onClick={() =>
-                    setPublicSigDraft({ ...sig, wordingUnderstood: !sig.wordingUnderstood })
-                  }
-                  aria-pressed={sig.wordingUnderstood}
-                >
-                  <span className="review-wizard-box">
-                    {sig.wordingUnderstood ? "✓" : ""}
-                  </span>
-                  <span>教材字義能了解。</span>
-                </button>
-              </div>
-              <label className="form-field">
-                民眾簽名（打字輸入姓名，與手寫簽名擇一即可）
-                <input
-                  className="text-input"
-                  value={sig.signerName}
-                  onChange={(event) =>
-                    setPublicSigDraft({
-                      ...sig,
-                      signerName: event.target.value,
-                      method: "打字",
-                    })
-                  }
-                  disabled={!canEditForm}
-                  placeholder="打字簽名：輸入民眾姓名"
-                />
-              </label>
-              <label className="form-field">
-                手寫簽名
-                {canEditForm ? (
-                  <SignaturePad
-                    onDrawn={() => setSigDrawn(true)}
-                    onClear={() => setSigDrawn(false)}
-                  />
-                ) : (
-                  <span className="muted-text">手寫簽名欄（僅提出人或管理員可填寫）。</span>
-                )}
-              </label>
-              <p className="review-wizard-sign-note">
-                送出日期即為簽屬日期：按下儲存後，系統自動以送出當日作為簽屬日期，
-                不需另外填寫簽名日期；簽屬日期不可手改為過去日期。
-              </p>
-              {canEditForm && (
-                <div className="capa-action-bar">
-                  {item.publicSignature && (
-                    <button
-                      type="button"
-                      className="button button-outline"
-                      onClick={() => void clearPublicSignature(item)}
-                      disabled={saving}
-                    >
-                      清除簽名
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    onClick={() => void savePublicSignature(item)}
-                    disabled={saving}
-                  >
-                    儲存民眾簽名
-                  </button>
-                </div>
-              )}
+              <h4 className="review-wizard-group-title">
+                民眾簽名（已併入確認事項，衛教教材必要項目）
+              </h4>
+              {publicSignatureBody}
             </>
           )}
         </section>
 
-        <section className={panelClass(3)} aria-label="專業審查">
-          <h3>
-            4．專業審查{" "}
-            <span className="review-wizard-step-status">{stepStatusText(3)}</span>
-          </h3>
-          {renderPhasePanel("專業審查")}
-        </section>
+        {isV4 ? (
+          <section className={panelClass(2)} aria-label="專業審查1">
+            <h3>
+              3．專業審查1（2 位專家）{" "}
+              <span className="review-wizard-step-status">{stepStatusText(2)}</span>
+            </h3>
+            {renderPhasePanel("專業審查", ["專家"])}
+          </section>
+        ) : (
+          <section className={panelClass(2)} aria-label="民眾簽名">
+            <h3>
+              3．民眾簽名{" "}
+              <span className="review-wizard-step-status">{stepStatusText(2)}</span>
+            </h3>
+            {publicSignatureBody}
+          </section>
+        )}
+
+        {isV4 ? (
+          <section className={panelClass(3)} aria-label="專業審查2">
+            <h3>
+              4．專業審查2（督導）{" "}
+              <span className="review-wizard-step-status">{stepStatusText(3)}</span>
+            </h3>
+            {renderPhasePanel("專業審查", ["督導"])}
+          </section>
+        ) : (
+          <section className={panelClass(3)} aria-label="專業審查">
+            <h3>
+              4．專業審查{" "}
+              <span className="review-wizard-step-status">{stepStatusText(3)}</span>
+            </h3>
+            {renderPhasePanel("專業審查")}
+          </section>
+        )}
 
         <section className={panelClass(4)} aria-label="行政審查">
           <h3>
@@ -2213,6 +2322,7 @@ export function MyReviewPage({
           {renderPhasePanel("行政審查")}
         </section>
 
+        {!isV4 && (
         <section className={panelClass(5)} aria-label="公告">
           <h3>
             6．公告{" "}
@@ -2239,10 +2349,11 @@ export function MyReviewPage({
             {item.announceStatus === "已公告" ? item.announcedAt.slice(0, 10) : "—"}
           </p>
         </section>
+        )}
 
         <div className="review-wizard-foot">
           <span>
-            第 {wizardStep + 1} / 6 關：{WIZARD_STEP_LABELS[wizardStep].label}
+            第 {wizardStep + 1} / {progress.steps.length} 關：{activeProgress.label}
             {activeProgress.id === "publish"
               ? `（${stepStatusText(5)}）`
               : activeProgress.pct === null
@@ -2262,11 +2373,13 @@ export function MyReviewPage({
               type="button"
               className="button button-primary"
               onClick={() =>
-                setWizardStep((step) => Math.min(WIZARD_STEP_LABELS.length - 1, step + 1))
+                setWizardStep((step) => Math.min(progress.steps.length - 1, step + 1))
               }
-              disabled={wizardStep === WIZARD_STEP_LABELS.length - 1}
+              disabled={wizardStep === progress.steps.length - 1}
             >
-              {wizardStep === WIZARD_STEP_LABELS.length - 2 ? "到最後一關：公告 →" : "下一關 →"}
+              {wizardStep === progress.steps.length - 2
+                ? `到最後一關：${progress.steps[progress.steps.length - 1]?.label ?? ""} →`
+                : "下一關 →"}
             </button>
           </span>
         </div>
@@ -2304,7 +2417,7 @@ export function MyReviewPage({
             {item.kind === "審閱" ? "閱" : item.kind === "修訂" ? "修" : item.kind === "制定" ? "製" : "廢"}
           </span>
           <div>
-            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}{item.flowVersion === "v2" ? " · 新流程" : item.flowVersion === "v3" ? " · 新流程 v3" : " · 舊流程"}</b>
+            <b>{item.targetCode || "—"} · {item.targetName || "—"}（{item.targetVersion}）· {item.kind}{" · "}{item.flowVersion === "v2" ? "新流程" : item.flowVersion === "v3" ? "新流程 v3" : item.flowVersion === "v4" ? "新流程 v4" : "舊流程"}</b>
             <small>
               {item.status}
               {item.status === "待完成內容" ? "（待提出人完成審查表內容，可暫存）" : ""}

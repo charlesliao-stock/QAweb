@@ -316,6 +316,37 @@ export function findSupervisors(users: OrgUserInput[]): OrgUserInput[] {
 }
 
 /**
+ * 申請人所屬督導（v4，Q11 A）：同單位配對，系統自動配對申請人所屬督導。
+ * 優先順序：同單位督導（unitCode 相同）→ 同品管組督導（memberships 群組
+ * 交集）→ 全院第一位督導 → 無。停用者排除、申請人本人排除（不可自己督導自己）。
+ * 回傳 source 供 UI／測試說明配對來源；該單位沒有督導時以同品管組／全院
+ * 補上，皆無時回 null（建案不擋，送出閘門擋下，見 reviewCases.submitCaseToLeader）。
+ */
+export type SupervisorMatchSource = "同單位" | "同品管組" | "全院" | "無";
+export function findSupervisorForApplicant(
+  applicant: { staffId: string; unitCode?: string; memberships: Membership[] },
+  users: OrgUserInput[],
+): { supervisor: OrgUserInput | null; source: SupervisorMatchSource } {
+  const candidates = findSupervisors(users).filter(
+    (u) => u.status !== "停用" && u.staffId !== applicant.staffId,
+  );
+  if (candidates.length === 0) return { supervisor: null, source: "無" };
+  const unit = (applicant.unitCode ?? "").trim();
+  if (unit) {
+    const sameUnit = candidates.find((u) => (u.unitCode ?? "").trim() === unit);
+    if (sameUnit) return { supervisor: sameUnit, source: "同單位" };
+  }
+  const applicantGroups = new Set(applicant.memberships.map((m) => m.groupId));
+  if (applicantGroups.size > 0) {
+    const sameGroup = candidates.find((u) =>
+      u.memberships.some((m) => applicantGroups.has(m.groupId)),
+    );
+    if (sameGroup) return { supervisor: sameGroup, source: "同品管組" };
+  }
+  return { supervisor: candidates[0], source: "全院" };
+}
+
+/**
  * 副主任（2026-12-06 審查表預設承接人，D6 預設值）：
  * 同督導，職稱／角色含「副主任」者全列，預設承接人取第一位。
  */
@@ -675,12 +706,13 @@ export function checkSingleRolePerCase(
 /** 由 scope 名單算出某人在此案中符合的角色（供 canDecideStep 的 Q4 C 檢查用）。 */
 export function caseRolesOf(
   staffId: string,
-  scope: { reviewerIds?: string[]; leaderIds?: string[]; convenerIds?: string[] },
+  scope: { reviewerIds?: string[]; leaderIds?: string[]; convenerIds?: string[]; viceConvenerIds?: string[] },
 ): string[] {
   const roles: string[] = [];
   if (scope.reviewerIds?.includes(staffId)) roles.push(ORG_ROLE_REVIEWER);
   if (scope.leaderIds?.includes(staffId)) roles.push(ORG_ROLE_LEADER);
   if (scope.convenerIds?.includes(staffId)) roles.push(ORG_ROLE_CONVENER);
+  if (scope.viceConvenerIds?.includes(staffId)) roles.push(ORG_ROLE_VICE_CONVENER);
   return roles;
 }
 
@@ -693,6 +725,8 @@ export interface ApprovalScope {
   leaderIds: string[];
   /** 該案負責品管組的召集人職編。 */
   convenerIds: string[];
+  /** 該案負責品管組的副召集人職編（v4，Q10：行政鏈組員→組長→副召集人→召集人→公告）。 */
+  viceConvenerIds: string[];
   /** 該案負責品管組的執行幹事職編（2026-12-06 預設承接人推導用）。 */
   officerIds: string[];
   /** 職稱／角色含「督導」者職編（全院，不限品管組；D6 預設值）。 */
@@ -724,6 +758,9 @@ export function buildApprovalScope(
       : [],
     convenerIds: reviewGroupId
       ? findGroupConveners(users, reviewGroupId).map((u) => u.staffId)
+      : [],
+    viceConvenerIds: reviewGroupId
+      ? findGroupViceConveners(users, reviewGroupId).map((u) => u.staffId)
       : [],
     officerIds: reviewGroupId
       ? findGroupOfficers(users, reviewGroupId).map((u) => u.staffId)
@@ -760,9 +797,11 @@ export function resolveStepAssigneeDefaults(
     reviewGroupId?: string;
     reviewWorkGroupId?: string;
     users: OrgUserInput[];
+    /** v4 Q11 A：申請人（有值時督導關改由同單位配對，見 findSupervisorForApplicant）。 */
+    applicant?: { staffId: string; unitCode?: string; memberships: Membership[] };
   },
 ): Array<StepAssigneeDefault> {
-  const { scope, reviewGroupId, users } = args;
+  const { scope, reviewGroupId, users, applicant } = args;
   const byId = new Map(users.map((u) => [u.staffId, u]));
   const firstOf = (ids: string[]): OrgUserInput | null => {
     for (const id of ids) {
@@ -783,7 +822,14 @@ export function resolveStepAssigneeDefaults(
       case "專家":
         return empty;
       case "督導":
-        return asDefault(findSupervisors(users)[0] ?? null);
+        // v4 Q11 A：有申請人時同單位配對；無申請人（舊呼叫端）維持全院第一位。
+        return asDefault(
+          applicant
+            ? findSupervisorForApplicant(applicant, users).supervisor
+            : findSupervisors(users)[0] ?? null,
+        );
+      case "品管組副召集人":
+        return asDefault(firstOf(scope?.viceConvenerIds ?? []));
       case "組長":
         return asDefault(firstOf(scope?.leaderIds ?? []));
       case "執行幹事": {
@@ -837,6 +883,10 @@ export function stepHasCandidate(
       return scope ? scope.leaderIds.length > 0 : hasTitleOrRole("品管組組長") || hasTitleOrRole("組長");
     case "品管組召集人":
       return scope ? scope.convenerIds.length > 0 : hasTitleOrRole("品管組召集人");
+    case "品管組副召集人":
+      return scope
+        ? (scope.viceConvenerIds?.length ?? 0) > 0
+        : hasTitleOrRole("品管組副召集人") || hasTitleOrRole("副召集人");
     case "執行幹事":
       return (
         (scope?.officerIds?.length ?? 0) > 0 ||

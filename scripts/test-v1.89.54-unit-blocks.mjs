@@ -303,8 +303,8 @@ check("9. 接線與範圍：逗號框＋提示＋本單位註記；挑選路徑�
   has(blocksTs, "auditFields", "寫入應帶 auditFields");
 });
 
-check("10. 整合升版：v1.89.54；UnitEditPage 離開攔截由整合補上（登記中心＋返回前攔截＋beforeunload）", () => {
-  has(versionTs, 'VERSION = "1.89.54"', "整合升版後應為 1.89.54");
+check("10. 整合升版：v1.89.55；UnitEditPage 離開攔截由整合補上（登記中心＋返回前攔截＋beforeunload）", () => {
+  has(versionTs, 'VERSION = "1.89.55"', "整合升版後應為 1.89.55");
   has(blocksTs, "beforeunload", "整合應補 beforeunload 離開提醒（比照 B1）");
   has(blocksTs, 'registerUnsavedPending("unit-edit-blocks"', "整合應登記 unit-edit-blocks");
 });

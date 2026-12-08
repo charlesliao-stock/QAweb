@@ -409,9 +409,13 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     docsListPage.includes("resolveReviewFormFields(settings?.reviewFormFields"),
     "文件建案應解析審核表欄位設定",
   );
+  // v1.89.55：建案選項改為多行物件（含 flowVersion 等 v4 欄位），逐鍵斷言。
   assert(
-    docsListPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults: expertDefaults, responsibleGroup }"),
-    "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup；v1.89.45 包 C 專家自選覆寫為 expertDefaults）",
+    docsListPage.includes("reviewFormFields: fieldsForDoc,") &&
+      docsListPage.includes("stepAssigneeDefaults: expertDefaults,") &&
+      docsListPage.includes("responsibleGroup,") &&
+      docsListPage.includes('flowVersion: "v4"'),
+    "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup；v1.89.45 包 C 專家自選覆寫為 expertDefaults；v1.89.55 加 flowVersion 等 v4 欄位）",
   );
   const indPage = readFileSync(
     resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"),
@@ -438,8 +442,10 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
   );
   assert(indSettingsPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
   assert(
-    indPage.includes("{ reviewFormFields: fieldsForIndicator, stepAssigneeDefaults: expertDefaults }"),
-    "指標建案應快照審核表欄位設定與預設承接人（v1.89.45 包 C 專家自選覆寫為 expertDefaults）",
+    indPage.includes("reviewFormFields: fieldsForIndicator,") &&
+      indPage.includes("stepAssigneeDefaults: expertDefaults,") &&
+      indPage.includes('flowVersion: "v4"'),
+    "指標建案應快照審核表欄位設定與預設承接人（v1.89.45 包 C 專家自選覆寫為 expertDefaults；v1.89.55 加 flowVersion 等 v4 欄位）",
   );
   const comp = readFileSync(
     resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"),

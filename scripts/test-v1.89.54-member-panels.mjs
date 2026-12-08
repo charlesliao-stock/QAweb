@@ -219,8 +219,8 @@ check("7. 每面板一顆儲存鈕、暫存標示未儲存、可取消；BatchIm
   has(actionsTs, "clearPending", "儲存成功／取消應清掉暫存");
 });
 
-check("8. 整合升版：v1.89.54；C 當下不動 GroupsPage／OrgStructureTab／UnitEditBlocks（頁籤攔截由整合接登記中心）", () => {
-  has(versionTs, 'VERSION = "1.89.54"', "整合升版後應為 1.89.54");
+check("8. 整合升版：v1.89.55；C 當下不動 GroupsPage／OrgStructureTab／UnitEditBlocks（頁籤攔截由整合接登記中心）", () => {
+  has(versionTs, 'VERSION = "1.89.55"', "整合升版後應為 1.89.55");
   assert(!/import\s+.*GroupsPage(?!Props)/.test(panelsTs), "面板不應 import GroupsPage（頁籤層級攔截由整合接手；GroupsPageProps 型別不算）");
   assert(!/import\s+.*GroupsPage(?!Props)/.test(actionsTs), "actions 不應 import GroupsPage");
   assert(!/import\s+.*OrgStructureTab/.test(panelsTs + actionsTs), "兩檔不應碰 OrgStructureTab");

@@ -52,6 +52,7 @@ import {
   normalizeReviewFormFields,
   startRevision,
   templateKeyFor,
+  v4TemplateStepsForKind,
   type ApprovalActor,
   type DocumentApprovalStep,
   type DocumentApprovalTemplateStep,
@@ -74,8 +75,14 @@ export type ReviewCaseKind = "審閱" | "修訂" | "廢止" | "制定";
 export const REVIEW_CASE_KINDS: ReviewCaseKind[] = ["審閱", "修訂", "廢止", "制定"];
 
 /** 流程版本：v1＝舊流程（六關、待指派）；v2＝五關／廢止三關（待完成內容→待組長分派）；
- * v3＝八關／廢止四關（專家×2＋督導→組員審核→組長→召集人→副主任→公告；新案預設）。 */
-export type ReviewFlowVersion = "v1" | "v2" | "v3";
+ * v3＝八關／廢止四關（專家×2＋督導→組員審核→組長→召集人→副主任→公告）。
+ * v4（2026-12-09，Q1–Q12 定案；新案預設）：修訂走五關呈現
+ * （申請單位填寫→確認事項→專業審查1→專業審查2→行政審查），決定關 8 關＝
+ * 專家→專家→督導→組員審核→組長→品管組副召集人→品管組召集人→公告；
+ * 制定 7 關（專家 1 位）、廢止 4 關（行政鏈 only）；影響範圍欄位刪除、
+ * 修訂內容改選填、提出時須完成到 2 位專家＋夾帶檔案、審閱限期限月、
+ * 督導同單位自動配對。舊案 v1／v2／v3 以案內快照走完舊流程。 */
+export type ReviewFlowVersion = "v1" | "v2" | "v3" | "v4";
 
 /** 審查表案狀態：v1 待指派 → 審核中 → 核准生效／退回；
  * v2 待完成內容 → 待組長分派 → 審核中 → 核准生效／退回；
@@ -158,6 +165,7 @@ export const REPLY_TARGETS_BY_ROLE: Record<string, ReviewCaseReplyTargetKind[]> 
   "審查員": ["申請人"],
   "組長": ["申請人", "組員"],
   "品管組召集人": ["申請人", "組員", "組長"],
+  "品管組副召集人": ["申請人", "組員", "組長"],
   "副主任": ["申請人", "組員", "組長"],
 };
 
@@ -253,8 +261,21 @@ export interface ReviewCase {
   submitNote: string;
   /** 廢止理由（廢止案必填；核准後才寫進文件主檔 abolishReason）。 */
   abolishReason: string;
-  /** 影響範圍。 */
+  /**
+   * 影響範圍（v4 已刪除：Q2 A 整欄刪掉，提出 Modal＋wizard 第 1 關＋進度
+   * 計算＋顯示四處全刪；欄位僅供舊案相容保留，normalize 補 ""，新案一律 ""，
+   * 不再顯示、不再必填、不再參與完成判定）。
+   */
   impactScope: string;
+  /** v4 申請時選擇（Q1 規格第 1 關；記在案內，不回寫主檔子類）： */
+  /** 是否需要修改對應護理指標（Q6 A；只提醒對應指標負責人）。 */
+  needsLinkedIndicatorRevision: boolean;
+  /** 對應護理指標 id（文件主檔 relatedIndicatorIds 的當下快照）。 */
+  linkedIndicatorIds: string[];
+  /** 護理指標案申請時另選的類別（結構類／過程類／結果類；不回寫主檔子類）。 */
+  indicatorSubCategoryChoice: string;
+  /** 衛教教材案申請時另選的媒體形式（書面／影音／電子書；不回寫主檔子類）。 */
+  eduMediaKind: string;
   /** 替代文件（廢止案用，可空）。 */
   alternativeDoc: string;
   /** 修訂案的舊版版號（提出時記下；核准後升小版）。 */
@@ -409,8 +430,9 @@ export function expertPicksValid(picks: ExpertPick[]): boolean {
 }
 
 /**
- * 專家自選解析（v1.89.48，文件／指標兩頁共用）：
- * 兩格專家（系統內候選或手填院外）寫入專家關的預設承接人。
+ * 專家自選解析（v1.89.48，文件／指標兩頁共用；v4 制定只有 1 位專家）：
+ * 專家格數＝流程模板專家關數（修訂／審閱 2 格、制定 1 格），
+ * 系統內候選或手填院外寫入專家關的預設承接人。
  * - 系統內：須在候選名單內（資格不符或已停用擋下），寫入職編＋姓名。
  * - 院外：姓名必填，寫入姓名＋資格／所屬單位、assigneeExternal 為 true，
  *   assigneeId 留空（不編造職編）；審查時走既有簽名／代寫機制
@@ -423,14 +445,15 @@ export function resolveExpertAssigneeDefaults(
   baseDefaults: StepAssigneeDefault[],
   candidates: OrgUserInput[],
 ): { ok: boolean; reason: string; defaults?: StepAssigneeDefault[] } {
-  if (expertIndexes.length < 2) {
-    return { ok: false, reason: "本案流程模板專家關不足 2 關，請檢查子類流程設定。" };
+  if (expertIndexes.length < 1) {
+    return { ok: false, reason: "本案流程模板無專家關，請檢查子類流程設定。" };
   }
-  if (picks.length !== 2) {
-    return { ok: false, reason: "請選定 2 位專家（送審人自選），再送出。" };
+  const expected = expertIndexes.length;
+  if (picks.length !== expected) {
+    return { ok: false, reason: `請選定 ${expected} 位專家（送審人自選），再送出。` };
   }
   if (picks.some((pick) => !expertPickComplete(pick))) {
-    return { ok: false, reason: "請選定 2 位專家（系統內自選或手填院外專家），再送出。" };
+    return { ok: false, reason: `請選定 ${expected} 位專家（系統內自選或手填院外專家），再送出。` };
   }
   const resolved: StepAssigneeDefault[] = [];
   for (const pick of picks) {
@@ -460,8 +483,11 @@ export function resolveExpertAssigneeDefaults(
   }
   const names = resolved.map((entry) => entry.assigneeName.trim());
   const ids = resolved.map((entry) => entry.assigneeId.trim()).filter(Boolean);
-  if (names[0] === names[1] || (ids.length === 2 && ids[0] === ids[1])) {
-    return { ok: false, reason: "請選定 2 位不同的專家（送審人自選），再送出。" };
+  if (
+    new Set(names).size !== names.length ||
+    new Set(ids).size !== ids.length
+  ) {
+    return { ok: false, reason: `請選定 ${expected} 位不同的專家（送審人自選），再送出。` };
   }
   const defaults = baseDefaults.map((entry, index) => {
     const expertOrder = expertIndexes.indexOf(index);
@@ -486,6 +512,7 @@ export function buildReviewCase(args: {
   revisionContent: string;
   abolishReason: string;
   submitNote: string;
+  /** Q2 A：v4 已刪，舊呼叫端相容保留（新案一律存 ""）。 */
   impactScope: string;
   alternativeDoc: string;
   revisionOfVersion: string;
@@ -495,8 +522,13 @@ export function buildReviewCase(args: {
   /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
   reviewFormFields?: ReviewFormFieldSettings;
   flowKey?: string;
-  /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
+  /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"；舊案相容時傳 "v2"／"v1"）。 */
   flowVersion?: ReviewFlowVersion;
+  /** v4 申請時選擇（見 ReviewCase 欄位說明；未傳＝預設值）。 */
+  needsLinkedIndicatorRevision?: boolean;
+  linkedIndicatorIds?: string[];
+  indicatorSubCategoryChoice?: string;
+  eduMediaKind?: string;
   /**
    * 各關預設承接人（與 templateSteps 同順序對齊，見 orgStructure
    * resolveStepAssigneeDefaults；模板預設值優先，見 documents.buildApprovalSteps）。
@@ -508,9 +540,27 @@ export function buildReviewCase(args: {
   const now = new Date().toISOString();
   const flowVersion: ReviewFlowVersion = args.flowVersion ?? "v3";
   let templateSteps = args.templateSteps;
+  if (flowVersion === "v4" && args.kind === "制定") {
+    // v4 制定只留第 1 位專家（防禦性裁切；廢止的裁切在下方廢止分支做，
+    // 須以 args.templateSteps 原序號對齊預設承接人，不可先切）。
+    templateSteps = v4TemplateStepsForKind(templateSteps, args.kind);
+  }
   let stepAssigneeDefaults = args.stepAssigneeDefaults;
   if (args.kind === "廢止") {
-    if (flowVersion === "v3") {
+    if (flowVersion === "v4") {
+      // 廢止案 v4 只有組長→副召集人→召集人→公告（Q7 B／Q10）：依角色過濾，
+      // 預設承接人依原序號同步過濾。
+      const kept: number[] = [];
+      const keepRoles = new Set(["組長", "品管組副召集人", "品管組召集人", "公告"]);
+      templateSteps = args.templateSteps.filter((step, index) => {
+        const keep = keepRoles.has(step.role);
+        if (keep) kept.push(index);
+        return keep;
+      });
+      if (stepAssigneeDefaults) {
+        stepAssigneeDefaults = kept.map((index) => stepAssigneeDefaults?.[index] ?? { assigneeId: "", assigneeName: "" });
+      }
+    } else if (flowVersion === "v3") {
       // 廢止案 v3 只有組長→召集人→副主任→公告：依角色過濾，預設承接人依原序號同步過濾。
       const kept: number[] = [];
       const keepRoles = new Set(["組長", "品管組召集人", "副主任", "公告"]);
@@ -564,7 +614,12 @@ export function buildReviewCase(args: {
     revisionContent: args.revisionContent,
     submitNote: args.submitNote,
     abolishReason: args.abolishReason,
-    impactScope: args.impactScope,
+    // Q2 A：v4 新案影響範圍一律 ""（舊版新案沿用傳入值供相容）。
+    impactScope: flowVersion === "v4" ? "" : args.impactScope,
+    needsLinkedIndicatorRevision: args.needsLinkedIndicatorRevision ?? false,
+    linkedIndicatorIds: [...(args.linkedIndicatorIds ?? [])],
+    indicatorSubCategoryChoice: (args.indicatorSubCategoryChoice ?? "").trim(),
+    eduMediaKind: (args.eduMediaKind ?? "").trim(),
     alternativeDoc: args.alternativeDoc,
     revisionOfVersion: args.revisionOfVersion,
     revisionDiff: [...args.revisionDiff],
@@ -632,10 +687,15 @@ export function buildReviewCaseForDoc(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
-    /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
+    /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
     /** 解析後的負責組別（見上方說明）；未傳＝文件本身綁定。 */
     responsibleGroup?: { reviewGroupId: string; reviewWorkGroupId: string };
+    /** v4 申請時選擇（見 ReviewCase 欄位說明）。 */
+    needsLinkedIndicatorRevision?: boolean;
+    linkedIndicatorIds?: string[];
+    indicatorSubCategoryChoice?: string;
+    eduMediaKind?: string;
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; doc?: GuidelineDoc } {
   if (openCases.some((c) => c.targetId === item.id && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(c.status))) {
@@ -649,7 +709,8 @@ export function buildReviewCaseForDoc(
       return { ok: false, reason: "已發起修訂的草稿請走修訂，不可再發起制定。" };
     }
   }
-  if (kind === "修訂" && !input.revisionContent.trim()) {
+  // Q3 A（v4）：修訂內容與理由整欄改選填，不再必填；v3（含）以前維持必填。
+  if (kind === "修訂" && (options?.flowVersion ?? "v3") !== "v4" && !input.revisionContent.trim()) {
     return { ok: false, reason: "請填寫修訂內容與理由。" };
   }
   if (kind === "廢止" && !input.abolishReason.trim()) {
@@ -701,6 +762,10 @@ export function buildReviewCaseForDoc(
     flowKey: templateKeyFor(item.category, item.subCategory),
     flowVersion,
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
+    needsLinkedIndicatorRevision: options?.needsLinkedIndicatorRevision,
+    linkedIndicatorIds: options?.linkedIndicatorIds,
+    indicatorSubCategoryChoice: options?.indicatorSubCategoryChoice,
+    eduMediaKind: options?.eduMediaKind,
     actor,
   });
   const nextDoc: GuidelineDoc = {
@@ -733,12 +798,12 @@ export function assignCaseReviewer(
   users: OrgUserInput[],
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
   const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
-  if (flowVersion === "v3") {
+  if (flowVersion === "v3" || flowVersion === "v4") {
     if (item.kind === "廢止") {
       return { ok: false, reason: "廢止案跳過組員審核、不需分派組員：請組長收案並送行政審查。" };
     }
     if (item.status !== "審核中") {
-      return { ok: false, reason: "v3 派工須在專業審查通過後（案件審核中、目前待審為組員審核關時）才可指派組員。" };
+      return { ok: false, reason: `${flowVersion} 派工須在專業審查通過後（案件審核中、目前待審為組員審核關時）才可指派組員。` };
     }
     const currentIndex = currentCaseStepIndex(item);
     const currentStep = item.approvalSteps[currentIndex];
@@ -758,7 +823,7 @@ export function assignCaseReviewer(
   }
   const check = assignReviewerToMember(leader.id, member.id, item.reviewWorkGroupId, users);
   if (!check.ok) return check;
-  const reviewerRole = flowVersion === "v3" ? "組員審核" : "審查員";
+  const reviewerRole = flowVersion === "v3" || flowVersion === "v4" ? "組員審核" : "審查員";
   const reviewerIndex = item.approvalSteps.findIndex((step) => step.role === reviewerRole);
   if (reviewerIndex < 0) return { ok: false, reason: `此案模板無${reviewerRole}關卡，無法指派。` };
   const steps = item.approvalSteps.map((step, index) =>
@@ -781,10 +846,10 @@ export function assignCaseReviewer(
       ...item.history,
       historyEntry(
         leader,
-        flowVersion === "v3"
+        flowVersion === "v3" || flowVersion === "v4"
           ? `組長派工指派組員 ${member.name.trim()}`
           : `組長指派審查員 ${member.name.trim()}`,
-        flowVersion === "v3" ? "派工完成，組員審核關開放" : "指派完成，案件進入審核中",
+        flowVersion === "v3" || flowVersion === "v4" ? "派工完成，組員審核關開放" : "指派完成，案件進入審核中",
       ),
     ],
   };
@@ -804,8 +869,8 @@ export function startAbolishAdminReview(
   leader: { id: string; name: string; isAdmin?: boolean },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
   const flowVersion: ReviewFlowVersion = item.flowVersion ?? "v1";
-  if ((flowVersion !== "v2" && flowVersion !== "v3") || item.kind !== "廢止") {
-    return { ok: false, reason: "此動作只適用於新流程（v2／v3）的廢止案。" };
+  if ((flowVersion !== "v2" && flowVersion !== "v3" && flowVersion !== "v4") || item.kind !== "廢止") {
+    return { ok: false, reason: "此動作只適用於新流程（v2／v3／v4）的廢止案。" };
   }
   if (item.status !== "待組長分派") {
     return { ok: false, reason: `只有待組長分派的廢止案可以直接送行政審查（目前狀態：${item.status}）。` };
@@ -875,25 +940,50 @@ export function submitCaseToLeader(
       return { ok: false, reason: "請先選定 2 位專家（送審人自選），再送出開始專家審查。" };
     }
   }
+  if (flowVersion === "v4" && item.kind !== "廢止") {
+    // Q4：提出時就要完成到 2 位專家審查的資料輸入，夾帶檔案後才能送出。
+    // 修訂／審閱 2 位專家、制定 1 位專家；督導須已由系統自動配對
+    // （Q11 A，建案時 resolveStepAssigneeDefaults 以申請人同單位配對；
+    // 配對不到任何督導時在此擋下，請管理員補督導或手動指定）。
+    const expertSteps = item.approvalSteps.filter((step) => step.role === "專家");
+    const expectedExperts = item.kind === "制定" ? 1 : 2;
+    if (expertSteps.length < expectedExperts) {
+      return { ok: false, reason: `v4 流程至少須有 ${expectedExperts} 位專家（請檢查流程公版／類別設定是否保留專家關）。` };
+    }
+    const unassigned = expertSteps.filter(
+      (step) => !step.assigneeId?.trim() && !(step.assigneeExternal && step.assigneeName?.trim()),
+    );
+    if (unassigned.length > 0) {
+      return { ok: false, reason: `請先選定 ${expectedExperts} 位專家（送審人自選），再送出開始專家審查。` };
+    }
+    const supervisorStep = item.approvalSteps.find((step) => step.role === "督導");
+    if (supervisorStep && !supervisorStep.assigneeId?.trim() && !supervisorStep.assigneeName?.trim()) {
+      return { ok: false, reason: "督導尚未自動配對（申請人所屬單位、同品管組、全院皆無督導），請管理員補督導或手動指定督導後再送出。" };
+    }
+    if (item.attachments.length === 0) {
+      return { ok: false, reason: "請先夾帶送審檔案（至少 1 個檔案），再送出開始專家審查。" };
+    }
+  }
   const now = new Date().toISOString();
   const isV3Abolish = flowVersion === "v3" && item.kind === "廢止";
+  const isV4Abolish = flowVersion === "v4" && item.kind === "廢止";
   const next: ReviewCase = {
     ...item,
-    status: isV3Abolish ? "待組長分派" : flowVersion === "v3" ? "審核中" : "待組長分派",
+    status: isV3Abolish || isV4Abolish ? "待組長分派" : flowVersion === "v3" || flowVersion === "v4" ? "審核中" : "待組長分派",
     updatedAt: now,
     history: [
       ...item.history,
       historyEntry(
         actor,
-        isV3Abolish
+        isV3Abolish || isV4Abolish
           ? "送組長（待組長分派）"
-          : flowVersion === "v3"
+          : flowVersion === "v3" || flowVersion === "v4"
             ? "送出，開始專家審查"
             : "送組長（待組長分派）",
-        isV3Abolish
+        isV3Abolish || isV4Abolish
           ? "廢止案審查表內容已完成，請組長收案並送行政審查"
-          : flowVersion === "v3"
-            ? "審查表內容已完成，2 位專家審查開始"
+          : flowVersion === "v3" || flowVersion === "v4"
+            ? "審查表內容已完成，專家審查開始"
             : "審查表內容已完成，請組長分派組員審核",
       ),
     ],
@@ -910,8 +1000,12 @@ function minimalFormReadiness(item: ReviewCase): { ready: boolean; reasons: stri
   }
   if (!item.targetCode.trim()) reasons.push("編號未填");
   if (!item.targetName.trim()) reasons.push("主題未填");
-  if (!item.impactScope.trim()) reasons.push("影響範圍未填");
-  if (item.kind === "修訂" && !item.revisionContent.trim()) reasons.push("請填寫修訂內容與理由");
+  // Q2 A／Q3 A（v4）：影響範圍已刪、修訂內容改選填，不再檢查。
+  // v3（含）以前的案件維持舊檢查（建案時已必填，舊案皆有值，不影響實務）。
+  if ((item.flowVersion ?? "v1") !== "v4") {
+    if (!item.impactScope.trim()) reasons.push("影響範圍未填");
+    if (item.kind === "修訂" && !item.revisionContent.trim()) reasons.push("請填寫修訂內容與理由");
+  }
   const unresolved = item.formChecklist.filter((row) => !row.checked && !row.notApplicable);
   if (unresolved.length > 0) reasons.push(`確認事項尚有 ${unresolved.length} 項未勾選或標不適用`);
   return { ready: reasons.length === 0, reasons };
@@ -1274,8 +1368,14 @@ export function updateReviewCaseSubmission(
     revisionContent?: string;
     submitNote?: string;
     abolishReason?: string;
+    /** v3（含）以前保留：影響範圍（Q2 A 只在 v4 刪除，舊案仍可改）。 */
     impactScope?: string;
     alternativeDoc?: string;
+    /** v4 申請時選擇（Q6／Q1 規格第 1 關）。 */
+    needsLinkedIndicatorRevision?: boolean;
+    linkedIndicatorIds?: string[];
+    indicatorSubCategoryChoice?: string;
+    eduMediaKind?: string;
   },
   actor: { id: string; name: string; isAdmin?: boolean },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
@@ -1291,14 +1391,20 @@ export function updateReviewCaseSubmission(
     abolishReason: "廢止理由",
     impactScope: "影響範圍",
     alternativeDoc: "替代文件",
+    indicatorSubCategoryChoice: "指標類別選擇",
+    eduMediaKind: "衛教媒體形式",
   } as const;
   type SubmissionKey = keyof typeof labels;
   const changed: string[] = [];
   let next: ReviewCase = { ...item, updatedAt: new Date().toISOString() };
   for (const key of Object.keys(labels) as SubmissionKey[]) {
     if (patch[key] === undefined) continue;
+    // Q2 A：影響範圍只在 v4 刪除——v4 案件的 patch 內若仍帶舊值一律忽略
+    // （不寫入、不報錯、不計變更）；v3（含）以前舊案仍可更新。
+    if (key === "impactScope" && (item.flowVersion ?? "v1") === "v4") continue;
     const value = patch[key]?.trim() ?? "";
-    if (item.kind === "修訂" && key === "revisionContent" && !value) {
+    // Q3 A（v4）：修訂內容改選填，不再擋空值；v3（含）以前維持舊檢查。
+    if ((item.flowVersion ?? "v1") !== "v4" && item.kind === "修訂" && key === "revisionContent" && !value) {
       return { ok: false, reason: "請填寫修訂內容與理由。" };
     }
     if (item.kind === "廢止" && key === "abolishReason" && !value) {
@@ -1307,6 +1413,17 @@ export function updateReviewCaseSubmission(
     if (value !== (item[key] ?? "")) {
       next = { ...next, [key]: value };
       changed.push(labels[key]);
+    }
+  }
+  if (patch.needsLinkedIndicatorRevision !== undefined && patch.needsLinkedIndicatorRevision !== item.needsLinkedIndicatorRevision) {
+    next = { ...next, needsLinkedIndicatorRevision: patch.needsLinkedIndicatorRevision };
+    changed.push("是否修改對應護理指標");
+  }
+  if (patch.linkedIndicatorIds !== undefined) {
+    const ids = [...new Set(patch.linkedIndicatorIds.map((id) => id.trim()).filter(Boolean))];
+    if (JSON.stringify(ids) !== JSON.stringify(item.linkedIndicatorIds)) {
+      next = { ...next, linkedIndicatorIds: ids };
+      changed.push("對應護理指標");
     }
   }
   if (changed.length === 0) return { ok: false, reason: "沒有要更新的申請內容。" };
@@ -1344,10 +1461,10 @@ export function canDecideCaseStep(
           : "案件待回覆：請等候回覆完成後再審核。",
       };
     }
-    if (flowVersion === "v3" && item.status === "待組長分派") {
+    if ((flowVersion === "v3" || flowVersion === "v4") && item.status === "待組長分派") {
       return { ok: false, reason: "案件待組長收案：廢止案請組長收案並送行政審查。" };
     }
-    if (flowVersion === "v3" && item.status === "待完成內容") {
+    if ((flowVersion === "v3" || flowVersion === "v4") && item.status === "待完成內容") {
       return { ok: false, reason: "案件尚未送出：請先完成審查表內容並送出，開始專家審查後才開放審核。" };
     }
     if (flowVersion === "v2" && item.status === "待完成內容") {
@@ -1710,8 +1827,13 @@ export function buildReviewCaseForIndicator(
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
-    /** 流程版本（未傳＝"v3"）；舊案相容時傳 "v2"／"v1"。 */
+    /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
+    /** v4 申請時選擇（見 ReviewCase 欄位說明）。 */
+    needsLinkedIndicatorRevision?: boolean;
+    linkedIndicatorIds?: string[];
+    indicatorSubCategoryChoice?: string;
+    eduMediaKind?: string;
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
   if (kind === "制定") {
@@ -1720,7 +1842,8 @@ export function buildReviewCaseForIndicator(
   if (openCases.some((c) => c.targetId === item.id && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(c.status))) {
     return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
   }
-  if (kind === "修訂" && !input.revisionContent.trim()) {
+  // Q3 A（v4）：修訂內容與理由整欄改選填，不再必填；v3（含）以前維持必填。
+  if (kind === "修訂" && (options?.flowVersion ?? "v3") !== "v4" && !input.revisionContent.trim()) {
     return { ok: false, reason: "請填寫修訂內容與理由。" };
   }
   if (kind === "廢止" && !input.abolishReason.trim()) {
@@ -1757,6 +1880,10 @@ export function buildReviewCaseForIndicator(
     flowKey: templateKeyFor("護理指標", item.subCategory),
     flowVersion: options?.flowVersion ?? "v3",
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
+    needsLinkedIndicatorRevision: options?.needsLinkedIndicatorRevision,
+    linkedIndicatorIds: options?.linkedIndicatorIds,
+    indicatorSubCategoryChoice: options?.indicatorSubCategoryChoice,
+    eduMediaKind: options?.eduMediaKind,
     actor,
   });
   return { ok: true, reason: "", reviewCase, docStatusBefore: item.status };
@@ -1957,7 +2084,14 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
       ? (status as ReviewCaseStatus)
       : "待指派",
     // 缺欄位視為 "v1"（fallback 不可動，見檔頭）；"v2"／"v3" 原樣保留，未知值退回 "v1"。
-    flowVersion: asString(data.flowVersion) === "v2" ? "v2" : asString(data.flowVersion) === "v3" ? "v3" : "v1",
+    flowVersion:
+      asString(data.flowVersion) === "v2"
+        ? "v2"
+        : asString(data.flowVersion) === "v3"
+          ? "v3"
+          : asString(data.flowVersion) === "v4"
+            ? "v4"
+            : "v1",
     targetKind: targetKind === "指標" ? "指標" : "文件",
     targetId: asString(data.targetId),
     targetCode: asString(data.targetCode),
@@ -1976,6 +2110,10 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     submitNote: asString(data.submitNote),
     abolishReason: asString(data.abolishReason),
     impactScope: asString(data.impactScope),
+    needsLinkedIndicatorRevision: data.needsLinkedIndicatorRevision === true,
+    linkedIndicatorIds: asStringArray(data.linkedIndicatorIds),
+    indicatorSubCategoryChoice: asString(data.indicatorSubCategoryChoice),
+    eduMediaKind: asString(data.eduMediaKind),
     alternativeDoc: asString(data.alternativeDoc),
     revisionOfVersion: asString(data.revisionOfVersion),
     revisionDiff: asStringArray(data.revisionDiff),

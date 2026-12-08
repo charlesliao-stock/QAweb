@@ -147,8 +147,8 @@ check("7. 單位所屬品管組單選維持現況；必填欄位與匯入不動"
   has(unitsTab, "BatchImporter", "單位匯入應保留");
 });
 
-check("8. 整合升版：v1.89.54；D 當下不動禁改檔", () => {
-  has(versionTs, 'VERSION = "1.89.54"', "整合升版後應為 1.89.54");
+check("8. 整合升版：v1.89.55；D 當下不動禁改檔", () => {
+  has(versionTs, 'VERSION = "1.89.55"', "整合升版後應為 1.89.55");
   for (const rel of [
     "src/features/groups/tabs/OrgStructureTab.tsx",
     "src/features/groups/tabs/units/UnitEditBlocks.tsx",

@@ -23,7 +23,7 @@ import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import {
   DEFAULT_INDICATOR_APPROVAL_SETTINGS,
-  V3_APPROVAL_TEMPLATE_STEPS,
+  V4_APPROVAL_TEMPLATE_STEPS,
   cloneTemplateSteps,
   formatRemindDaysBefore,
   loadApprovalSettings,
@@ -154,12 +154,12 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, unitKeys.map((unit) => unit.key).join("|")]);
 
-  /** 共用設定時生效的關卡（沿用文件「護理指標」同一套 v3；彈窗內只顯示、不編輯）。 */
+  /** 共用設定時生效的關卡（沿用文件「護理指標」同一套 v4；彈窗內只顯示、不編輯）。 */
   const sharedSteps = useMemo(
     () =>
       settings
         ? resolveIndicatorApprovalTemplateSteps(settings, { groupId: "", subCategory: "" })
-        : cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS),
+        : cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS),
     [settings],
   );
 
@@ -193,8 +193,8 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
     };
     if (mode === "分開設定") {
       for (const unit of unitKeys) {
-        const steps = stepsByUnit[unit.key] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS);
-        const check = validateTemplateSteps(steps);
+        const steps = stepsByUnit[unit.key] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS);
+        const check = validateTemplateSteps(steps, "v4");
         if (!check.ok) {
           setError(`「${unit.label}」送審關卡設定有誤：${check.reason}`);
           return false;
@@ -241,7 +241,7 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
   };
 
   const modalSteps = modalUnit
-    ? (stepsByUnit[modalUnit.key] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS))
+    ? (stepsByUnit[modalUnit.key] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS))
     : [];
 
   return (
@@ -434,7 +434,7 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
                   {unitKeys.map((unit) => {
                     const steps =
                       mode === "分開設定"
-                        ? (stepsByUnit[unit.key] ?? cloneTemplateSteps(V3_APPROVAL_TEMPLATE_STEPS))
+                        ? (stepsByUnit[unit.key] ?? cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS))
                         : sharedSteps;
                     return (
                       <article key={unit.key} className="subcat-flow-card">
@@ -444,7 +444,7 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
                         </div>
                         <div className="subcat-flow-meta">
                           {mode === "共用設定"
-                            ? "共用設定：沿用文件同一套 v3 關卡"
+                            ? "共用設定：沿用文件同一套 v4 關卡"
                             : `審核關卡共 ${steps.length} 關`}
                         </div>
                         <div className="capa-action-bar">
@@ -498,6 +498,8 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
           {mode === "分開設定" ? (
             <ApprovalStepsEditor
               label={`${modalUnit.label}（${splitBy === "依品管組" ? "依品管組" : "依子類"}）`}
+              flowVersion="v4"
+              defaultSteps={V4_APPROVAL_TEMPLATE_STEPS}
               steps={modalSteps}
               onChange={(next) =>
                 setStepsByUnit((current) => ({ ...current, [modalUnit.key]: next }))
@@ -507,7 +509,7 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
             <div>
               <h4>送審關卡（共用設定，共 {sharedSteps.length} 關；順序即審核順序）</h4>
               <p className="settings-note">
-                共用設定時沿用文件「護理指標」類別的同一套 v3 關卡，於此只顯示、不編輯；如需為此單位自訂關卡，請先切換為分開設定。
+                共用設定時沿用文件「護理指標」類別的同一套 v4 關卡，於此只顯示、不編輯；如需為此單位自訂關卡，請先切換為分開設定。
               </p>
               <ol>
                 {sharedSteps.map((step, index) => (
