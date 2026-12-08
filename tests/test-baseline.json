@@ -432,6 +432,10 @@
     "scripts/test-v1.89.51-doc-indicator-settings-fix.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.52-sidebar-nav.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

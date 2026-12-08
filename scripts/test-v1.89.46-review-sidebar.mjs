@@ -4,9 +4,11 @@
  * 示意圖 pin-guan-shen-he-liu-cheng-shi-yi-tu 左側為獨立「審核作業」區，
  * 下有待派工／待審核／待回覆／進度查詢（附角標）與審核流程設定。
  *
- * 1. 側邊欄結構：品質管理區內「審核作業」為獨立段落（與「組織與人員管理」
- *    段落同層級），其下五子項依序為待派工／待審核／待回覆／進度查詢／送審設定；
- *    原單一「審核作業」入口不再出現在側邊欄（手機更多選單仍保留單一入口）。
+ * 1. 側邊欄結構（v1.89.52 重排為六大區，覆蓋本版原「品質管理區內段落」寫法）：
+ *    「審核作業」為獨立大區，其下五子項依序為待派工／待審核／待回覆／進度查詢／
+ *    審核設定（原送審設定更名）；原單一「審核作業」入口不再出現在側邊欄
+ *    （手機更多選單仍保留單一入口）。六大區順序與完整子項見
+ *    test-v1.89.52-sidebar-nav.mjs，本支只驗審核作業區本身。
  * 2. 四子頁直達：同一頁 my-review 的四子頁，側邊欄以 reviewTab 直達；
  *    MyReviewPage 以 initialTab 掛載、頁內切換經 onTabChange 回寫 App 同步高亮；
  *    角標與計數行為不變（件數仍在頁內頁籤上，側邊欄不新增角標）。
@@ -32,32 +34,29 @@ function assert(cond, msg) {
 
 /* ---------------- 靜態：側邊欄結構 ---------------- */
 
-check("側邊欄：審核作業獨立成區，五子項依序列出", () => {
+check("側邊欄：審核作業獨立大區，五子項依序列出", () => {
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
-  // v1.89.49：組織與人員管理合併為單一入口（不再是段落標題＋五子項），
-  // 仍在「審核作業」區之前。
-  const orgIdx = app.indexOf('{ id: "groups", label: "組織與人員管理"');
-  const auditIdx = app.indexOf('{ section: "審核作業" }');
-  assert(orgIdx !== -1, "側邊欄應有單一入口「組織與人員管理」");
-  assert(auditIdx !== -1, "側邊欄應有獨立「審核作業」段落");
-  assert(auditIdx > orgIdx, "「審核作業」區應在「組織與人員管理」入口之後");
+  // v1.89.52：六大區之一，不再是品質管理區內的分隔段落。
+  const auditIdx = app.indexOf('label: "審核作業"');
+  assert(auditIdx !== -1, "側邊欄應有獨立大區「審核作業」");
+  assert(!app.includes('{ section: "審核作業" }'), "審核作業不應再是區內分隔標題");
   const subItems = [
     '{ id: "my-review", reviewTab: "assign", label: "待派工"',
     '{ id: "my-review", reviewTab: "review", label: "待審核"',
     '{ id: "my-review", reviewTab: "reply", label: "待回覆"',
     '{ id: "my-review", reviewTab: "progress", label: "進度查詢"',
-    '{ id: "review-settings", label: "送審設定"',
+    '{ id: "review-settings", label: "審核設定"',
   ];
   let prev = auditIdx;
   for (const item of subItems) {
     const idx = app.indexOf(item);
     assert(idx !== -1, `側邊欄「審核作業」區下應有子項 ${item}`);
-    assert(idx > prev, `子項 ${item} 應在「審核作業」段落之後且依序排列`);
+    assert(idx > prev, `子項 ${item} 應在「審核作業」大區之後且依序排列`);
     prev = idx;
   }
-  // 五子項之後才是品管審查排程（審核作業區不含其他頁）。
-  const scheduleIdx = app.indexOf('{ id: "schedule", label: "品管審查排程"');
-  assert(scheduleIdx > prev, "「品管審查排程」應在審核作業五子項之後");
+  // 五子項之後才是下一大區「品管審查」（審核作業區不含其他頁）。
+  const reviewIdx = app.indexOf('label: "品管審查"');
+  assert(reviewIdx > prev, "「品管審查」大區應在審核作業五子項之後");
   // 側邊欄不再有單一「審核作業」入口（手機更多選單的單一入口保留，不在此斷言）。
   const sidebarSingle = app.indexOf('{ id: "my-review", label: "審核作業"');
   const moreMenuSingle = app.lastIndexOf('{ id: "my-review", label: "審核作業"');
@@ -84,14 +83,15 @@ check("四子頁直達：reviewTab 導覽＋高亮同步", () => {
   }
 });
 
-check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal 相同", () => {
+check("審核設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal 相同", () => {
   const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
   assert(types.includes('"review-settings"'), "PageId 應含 review-settings");
   const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
-  assert(perms.includes('"review-settings": "page.admin"'), "送審設定應沿用系統管理權限鍵（不新增權限鍵）");
+  assert(perms.includes('"review-settings": "page.admin"'), "審核設定應沿用系統管理權限鍵（不新增權限鍵）");
   const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
   assert(ui.includes('"review-settings": {'), "頁首文案應有 review-settings");
-  assert(ui.includes('title: "送審設定"'), "頁首標題應為送審設定");
+  // v1.89.52：更名為「審核設定」（僅側邊欄標籤與頁首標題）。
+  assert(ui.includes('title: "審核設定"'), "頁首標題應為審核設定");
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
   assert(app.includes('page === "review-settings" && <ReviewSettingsPage'), "App 應渲染送審設定獨立頁");
   const settingsPage = readFileSync(resolve(ROOT, "src/features/ReviewSettingsPage.tsx"), "utf8");
@@ -107,11 +107,11 @@ check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
   assert(!flow.includes("hideSubmissionTargets"), "設定器不應再支援隱藏六類方塊（v1.89.47 Q4 B：指標區已移除）");
 });
 
-check("版號：src/version.ts 與 package.json 同為 1.89.51", () => {
+check("版號 v1.89.52", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.51"'), "src/version.ts 應為 1.89.51");
+  assert(version.includes('VERSION = "1.89.52"'), "src/version.ts 應為 1.89.52");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.51", "package.json 應為 1.89.51");
+  assert(pkg.version === "1.89.52", "package.json 應為 1.89.52");
 });
 
 console.log(`\n${pass} checks passed`);

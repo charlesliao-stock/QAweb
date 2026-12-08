@@ -289,7 +289,7 @@ check("7b. 指標管理頁：頁首 [+新增][+批次新增][設定]；有批次
   has(indSettingsPage, "依子類", "分開設定時應可選依子類");
 });
 
-check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.51", () => {
+check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.52", () => {
   has(app, '"document-settings"', "App 應有文件管理設定路由");
   has(app, '"indicator-settings"', "App 應有指標管理設定路由");
   has(app, "DocumentSettingsPage", "App 應載入文件管理設定頁");
@@ -297,8 +297,8 @@ check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩
   has(ui, '"document-settings"', "頁首文案應有文件管理設定");
   has(ui, '"indicator-settings"', "頁首文案應有指標管理設定");
   lacks(css, "margin-right: 34px", "文件清單方塊不應再右收 34px（應與篩選器同寬）");
-  assert(versionTs.includes('VERSION = "1.89.51"'), "src/version.ts 應為 1.89.51");
-  assert(pkg.version === "1.89.51", "package.json 應為 1.89.51");
+  assert(versionTs.includes('VERSION = "1.89.52"'), "src/version.ts 應為 1.89.52");
+  assert(pkg.version === "1.89.52", "package.json 應為 1.89.52");
 });
 
 console.log(`\nPASS ${pass} checks`);

@@ -116,19 +116,20 @@ check(
 );
 
 // ---- 5. 任務交接移入品質管理 ----
+// v1.89.52：側邊欄重排為六大區，「品質管理」區已拆分；任務交接現位於
+// 「品管審查」大區（結果分析之後），不在「系統管理」大區。
 const navGroups = app.slice(app.indexOf("const NAV_GROUPS"), app.indexOf("];", app.indexOf("const NAV_GROUPS")));
-const qualitySection = navGroups.slice(
-  navGroups.indexOf('label: "品質管理"'),
-  navGroups.indexOf('label: "組織與設定"'),
+const reviewSection = navGroups.slice(
+  navGroups.indexOf('label: "品管審查"'),
+  navGroups.indexOf('label: "改善分析"'),
 );
-const orgSection = navGroups.slice(navGroups.indexOf('label: "組織與設定"'));
+const sysSection = navGroups.slice(navGroups.indexOf('label: "系統管理"'));
 check(
-  "任務交接在品質管理分區（結果分析之後、CAPA 之前）",
-  qualitySection.includes('{ id: "handoff"') &&
-    qualitySection.indexOf('{ id: "results"') < qualitySection.indexOf('{ id: "handoff"') &&
-    qualitySection.indexOf('{ id: "handoff"') < qualitySection.indexOf('{ id: "capa"'),
+  "任務交接在品管審查分區（結果分析之後）",
+  reviewSection.includes('{ id: "handoff"') &&
+    reviewSection.indexOf('{ id: "results"') < reviewSection.indexOf('{ id: "handoff"'),
 );
-check("任務交接已不在組織與設定分區", !orgSection.includes('{ id: "handoff"'));
+check("任務交接已不在系統管理分區", !sysSection.includes('{ id: "handoff"'));
 check(
   "任務交接權限不變：仍為 page.handoff、仍列群組專屬鍵",
   perms.includes('handoff: "page.handoff"') &&

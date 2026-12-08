@@ -40,8 +40,10 @@ check("入口：左側＋手機更多選單為「審核作業」，page id 與�
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
   // v1.89.46：側邊欄「審核作業」獨立成區、五子項直達（單一入口改為四子頁＋
   // 送審設定）；手機更多選單仍保留單一「審核作業」入口。
+  // v1.89.52：六大區重排，「審核作業」改為獨立大區（label），不再是區內
+  // 分隔段落標題（{ section } 已移除）。
   assert(app.includes('{ id: "my-review", label: "審核作業"'), "手機更多選單應仍為審核作業");
-  assert(app.includes('{ section: "審核作業" }'), "側邊欄應有獨立「審核作業」區");
+  assert(app.includes('label: "審核作業"'), "側邊欄應有獨立「審核作業」大區");
   assert(app.includes('page === "my-review"'), "App 仍以 my-review 渲染審核作業頁");
   assert(!app.includes("待我審核"), "App 不應殘留舊名待我審核");
   const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");

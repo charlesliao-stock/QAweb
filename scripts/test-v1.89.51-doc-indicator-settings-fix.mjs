@@ -13,7 +13,7 @@
  * 5. 設定頁：組織架構版式左右方塊（.org-layout 左清單＋右詳情）、刪除為
  *    每列小巧操作；修審提醒改回全類別一致的單一設定；送審設定每類別／
  *    每單位一個方塊，方塊內有 [設定負責小組及審核關卡] 彈窗按鈕。
- * 6. 版號 v1.89.51。
+ * 6. 版號 v1.89.52。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -211,9 +211,9 @@ check("5e. 兩設定頁送審設定：每類別／每單位一個方塊＋[設�
 });
 
 /* ---------- 6. 版號 ---------- */
-check("6. 版號 v1.89.51（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.51"'), "src/version.ts 應為 1.89.51");
-  assert(pkg.version === "1.89.51", "package.json 應為 1.89.51");
+check("6. 版號 v1.89.52（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.52"'), "src/version.ts 應為 1.89.52");
+  assert(pkg.version === "1.89.52", "package.json 應為 1.89.52");
   assert(versionTs.includes('BUILD_DATE = "2026-12-08"'), "BUILD_DATE 應為 2026-12-08");
 });
 

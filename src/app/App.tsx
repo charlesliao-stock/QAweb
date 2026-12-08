@@ -130,12 +130,14 @@ type CapaLaunchContext = {
 };
 
 const NAV_GROUPS = [
+  // v1.89.52（2026-12-08）：側邊欄重排為六大區（順序照使用者定案）。
+  // 只改分區、順序與標籤，入口、路由、權限過濾、角標行為一律不動。
   {
-    label: "工作台",
+    label: "工作臺",
     items: [{ id: "dashboard", label: "總覽儀表板", kind: "dashboard" as BottomNavIconKind }],
   },
   {
-    label: "品質管理",
+    label: "文件指標管理",
     items: [
       // 文件管理：文件是基礎，指標依文件制定，審查用指標，故列於指標管理之前。
       { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
@@ -143,35 +145,43 @@ const NAV_GROUPS = [
       // 指標編輯頁已整合進本頁（每列「管理」直達編輯頁、頁首可新增），
       // 側邊欄不再單列指標編輯頁入口，編輯頁本身保留供本頁深連。
       { id: "overview", label: "指標管理", kind: "overview" as BottomNavIconKind },
-      // v1.89.49（2026-12-08）：五個獨立頁合併回單一入口（比照結果分析
-      // 頁內頁籤制）：側邊欄只留單一入口「組織與人員管理」（PageId groups），
-      // 進入頁面後以頁內五個頁籤切換品管組／單位／人員／角色／職稱。
-      // 示意圖導覽順序：總覽／文件管理／指標管理／組織與人員管理／審核作業。
-      { id: "groups", label: "組織與人員管理", kind: "groups" as BottomNavIconKind },
-      // v1.89.46：審核作業獨立成區（與「組織與人員管理」段落同層級）：
-      // 原單一入口改為五子項直達——待派工／待審核／待回覆／進度查詢
-      // （同一頁 my-review 的四子頁，Sidebar 以 reviewTab 直達；角標與計數
-      // 行為不變，件數仍顯示在頁內頁籤上，側邊欄不新增角標）＋送審設定
-      // （獨立頁 review-settings，僅管理員可見；內容與原設定 Modal 相同）。
-      // 示意圖 pin-guan-shen-he-liu-cheng-shi-yi-tu 左側亦為獨立「審核作業」區。
-      { section: "審核作業" },
+    ],
+  },
+  {
+    label: "審核作業",
+    items: [
+      // 待派工／待審核／待回覆／進度查詢是同一頁 my-review 的四子頁，
+      // Sidebar 以 reviewTab 直達，不拆頁；件數仍顯示在頁內頁籤上，
+      // 側邊欄不新增角標。審核設定（原送審設定）為獨立頁 review-settings，
+      // 僅管理員可見。
       { id: "my-review", reviewTab: "assign", label: "待派工", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "review", label: "待審核", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "reply", label: "待回覆", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "progress", label: "進度查詢", kind: "audit" as BottomNavIconKind },
-      { id: "review-settings", label: "送審設定", kind: "admin" as BottomNavIconKind },
-      { id: "schedule", label: "品管審查排程", kind: "schedule" as BottomNavIconKind },
-      { id: "audit", label: "品管審查", kind: "audit" as BottomNavIconKind },
-      { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
-      // v1.56.0：任務交接由組織與設定移入品質管理（只改導覽位置與所屬分區，功能與權限不動）。
-      { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },
-      { id: "capa", label: "CAPA 改善追蹤", kind: "capa" as BottomNavIconKind },
+      { id: "review-settings", label: "審核設定", kind: "admin" as BottomNavIconKind },
     ],
   },
   {
-    label: "組織與設定",
+    label: "品管審查",
     items: [
-      { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
+      { id: "schedule", label: "審查排程", kind: "schedule" as BottomNavIconKind },
+      { id: "audit", label: "審查作業", kind: "audit" as BottomNavIconKind },
+      { id: "results", label: "結果分析", kind: "results" as BottomNavIconKind },
+      { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },
+    ],
+  },
+  {
+    label: "改善分析",
+    items: [{ id: "capa", label: "CAPA 改善追蹤", kind: "capa" as BottomNavIconKind }],
+  },
+  {
+    // v1.89.49：組織與人員管理合併回單一入口（比照結果分析頁內頁籤制）：
+    // 側邊欄只留單一入口（PageId groups），進入頁面後以頁內五個頁籤
+    // 切換品管組／單位／人員／角色／職稱。
+    label: "系統管理",
+    items: [
+      { id: "groups", label: "組織人員管理", kind: "groups" as BottomNavIconKind },
+      { id: "admin", label: "系統設定", kind: "admin" as BottomNavIconKind },
       { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
     ],
   },
@@ -643,34 +653,14 @@ function Sidebar({
         </div>
         <nav className="main-nav" aria-label="主要導覽">
           {NAV_GROUPS.map((group) => {
-            // v1.89.43：段落標題（{ section }）只在它後面、下一段落前至少一頁
-            // 可見時才顯示；頁面入口依權限過濾。
-            const visibleItems = group.items.filter((item, idx) => {
-              if ("section" in item) {
-                for (let i = idx + 1; i < group.items.length; i++) {
-                  const next = group.items[i];
-                  if ("section" in next) break;
-                  if (canViewPage(next.id as PageId)) return true;
-                }
-                return false;
-              }
-              return canViewPage(item.id as PageId);
-            });
+            // v1.89.52：六大區各自獨立，不再有區內分隔段落標題（{ section } 已移除）；
+            // 頁面入口依權限過濾。
+            const visibleItems = group.items.filter((item) => canViewPage(item.id as PageId));
             if (visibleItems.length === 0) return null;
             return (
               <div className="nav-group" key={group.label}>
                 <span className="nav-group-label">{group.label}</span>
                 {visibleItems.map((item) => {
-                  if ("section" in item) {
-                    return (
-                      <span
-                        key={item.section}
-                        className="nav-group-label nav-section-label"
-                      >
-                        {item.section}
-                      </span>
-                    );
-                  }
                   // v1.89.46：審核作業子頁（同一頁 my-review 的四子頁）：
                   // 直達對應子頁，高亮看當前子頁；key 帶子頁，避免四項同 id 撞 key。
                   if ("reviewTab" in item) {

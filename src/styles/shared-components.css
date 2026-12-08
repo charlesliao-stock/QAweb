@@ -1226,6 +1226,18 @@ th[aria-sort="descending"] .th-sort .lucide {
   }
 }
 
+/* v1.89.52：文件／指標管理設定頁的類別、子類左右兩方塊各 50%。
+ * 專屬 class，只套在兩設定頁的 .org-layout 上（.org-layout 本身不動，
+ * 組織架構、角色、職稱頁仍維持左 308px＋右吃剩下）。窄螢幕維持單欄堆疊。 */
+.settings-half-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+@media (max-width: 1080px) {
+  .settings-half-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* 組織架構三方塊淡色區分（示意圖「品管組與人員」頁）：一、幹部淡藍／二、工作小組淡綠／三、所屬單位淡黃。
    示意圖尺寸：圓角 12px、內距 16px 18px 18px。 */
 .org-detail .org-block-officers,

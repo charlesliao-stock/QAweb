@@ -303,8 +303,8 @@ export function DocumentSettingsPage({ onAction }: { onAction: (message: string)
               <p className="settings-note">
                 左側選文件類別、右側編輯該類別的子類；修審提醒全類別一致只有一項；每類別的送審設定（負責小組及審核關卡）點方塊內的按鈕開彈窗設定。刪除類別或子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值；舊資料類別或子類不在新清單時，表單仍保留顯示舊值。
               </p>
-              {/* (1) 文件類別／子類：左右兩個方塊（組織架構版式）。 */}
-              <div className="org-layout">
+              {/* (1) 文件類別／子類：左右兩個方塊（組織架構版式），v1.89.52 各 50%。 */}
+              <div className="org-layout settings-half-layout">
                 <section className="panel" aria-label="文件類別">
                   <div className="orgblock-head">
                     <h3>文件類別</h3>

@@ -41,8 +41,9 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "待派工、待審核、待回覆、進度查詢：只顯示與你相關的審查表案，核准生效後才套用到文件",
     },
     // v1.89.46：送審設定獨立頁（側邊欄「審核作業」區第五子項）。
+    // v1.89.52：更名為「審核設定」（僅側邊欄標籤與頁首標題，功能／路由不動）。
     "review-settings": {
-      title: "送審設定",
+      title: "審核設定",
       description: "設定六類送審案由哪個工作小組負責；改設定只影響新案，已送審案件照原流程與原欄位走完",
     },
     // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
@@ -59,11 +60,13 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       description: "管理指標版本、閾值與審核狀態",
     },
     schedule: {
-      title: "品管審查排程",
+      // v1.89.52：更名為「審查排程」（僅側邊欄標籤與頁首標題）。
+      title: "審查排程",
       description: "設定指標審查排程（年度／學年度／臨時）、分工表並產生審查任務",
     },
     audit: {
-      title: "品管審查",
+      // v1.89.52：更名為「審查作業」（僅側邊欄標籤與頁首標題）。
+      title: "審查作業",
       description: "依權限列出進行中的審查排程，追蹤審核進度並執行品管審查",
     },
     results: {

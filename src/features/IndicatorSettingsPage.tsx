@@ -265,8 +265,8 @@ export function IndicatorSettingsPage({ onAction }: { onAction: (message: string
               <p className="settings-note">
                 目前送審設定：{mode === "共用設定" ? "共用設定（沿用文件同一套 v3 送審邏輯）" : `分開設定（${splitBy}分開設定）`}。左側品管組供對照、不可編輯，右側編輯指標子類；修審提醒全體一致只有一項；每單位的送審設定點方塊內的按鈕開彈窗設定。
               </p>
-              {/* (1) 品管組別／子類：左右兩個方塊（組織架構版式）。 */}
-              <div className="org-layout">
+              {/* (1) 品管組別／子類：左右兩個方塊（組織架構版式），v1.89.52 各 50%。 */}
+              <div className="org-layout settings-half-layout">
                 <section className="panel" aria-label="品管組別">
                   <div className="orgblock-head">
                     <h3>品管組別</h3>
