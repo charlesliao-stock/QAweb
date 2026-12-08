@@ -165,11 +165,15 @@ check("D8. 單位格內無「編輯」「成員管理」按鈕，編輯入口移
   assert(tab.includes("onEditUnit"), "單位編輯入口應保留在頁尾（舊測試 1b 守護）");
 });
 
-/* ---------- D9：刪除選取只刪矩陣上勾選的單位 ---------- */
-check("D9. 所屬單位「刪除選取」只刪矩陣上勾選的單位", () => {
+/* ---------- D9：移出選取只對矩陣上勾選的單位進移出暫存 ---------- */
+check("D9. 所屬單位「移出選取（暫存）」只對矩陣上勾選的單位進暫存（v1.89.54 B1：即寫改暫存）", () => {
   assert(
-    tab.includes("onRemoveUnits(groupId, visibleMemberCodes)"),
-    "刪除選取應傳矩陣上可見已勾選的單位代碼",
+    tab.includes("移出選取（暫存）"),
+    "「刪除選取」應改為「移出選取（暫存）」（勾選進暫存、儲存才寫入）",
+  );
+  assert(
+    tab.includes("onStageToggleUnit(code, false)"),
+    "移出選取應把矩陣上可見已勾選的單位代碼逐一進移出暫存",
   );
   assert(
     tab.includes("visibleMemberCodes.length === 0"),

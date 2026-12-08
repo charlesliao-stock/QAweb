@@ -91,14 +91,18 @@ export function RolesTab({ ctx }: { ctx: GroupsCtx }) {
             </div>
           ) : roleCreateOpen ? (
             <>
-              <SectionTitle title="新增角色" note="新角色預設無權限，建立後請至權限管理設定權限。角色以名稱唯一；跨品管組／跨單位設定請到權限管理。" />
+              <SectionTitle title="新增角色" note="建立新的角色：新角色預設無權限，建立後請至權限管理設定權限。角色以名稱唯一；跨品管組／跨單位設定請到權限管理。* 為必填欄位。" />
               {roleCreateError && (
-                <div className="login-error">{roleCreateError}</div>
+                <div className="login-error form-error-summary" role="alert">
+                  <b>請修正以下問題</b>
+                  <span>{roleCreateError}</span>
+                </div>
               )}
               <div className="form-field" style={{ maxWidth: 420 }}>
                 <label className="field-label">角色名稱 *</label>
                 <input
                   className="text-input"
+                  aria-required="true"
                   value={newRoleName}
                   placeholder="輸入角色名稱"
                   onChange={(event) => setNewRoleName(event.target.value)}
@@ -126,7 +130,7 @@ export function RolesTab({ ctx }: { ctx: GroupsCtx }) {
                   disabled={roleCreateSaving}
                   onClick={handleRoleCreate}
                 >
-                  {roleCreateSaving ? "建立中…" : "建立角色"}
+                  {roleCreateSaving ? "儲存中…" : "儲存"}
                 </button>
                 <button
                   className="button button-outline"

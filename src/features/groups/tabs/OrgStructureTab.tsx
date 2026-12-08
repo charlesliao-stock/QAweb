@@ -29,13 +29,25 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { EmptyState, SectionTitle } from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
 import { getFirebaseDb } from "../../../lib/firebase";
-import { collection, doc, deleteDoc, setDoc, updateDoc } from "../../../lib/db";
+import { collection, doc, deleteDoc, setDoc, updateDoc, type WriteBatch } from "../../../lib/db";
 import {
   deriveGroupIds,
   deriveStoredRoles,
   type Membership,
 } from "../../../lib/roleIdentity";
-import { auditFields } from "../model/forms";
+import { auditFields, commitInBatches } from "../model/forms";
+import {
+  hasUnsavedPending,
+  parseCommaList,
+  registerUnsavedPending,
+  resolveTokens,
+  saveThenForceRefetch,
+  UNIFIED_ADD_COMMA_HINT,
+  unsavedLeaveMessage,
+  validatePending,
+  type AmbiguousToken,
+  type PendingAdd,
+} from "../model/unifiedAdd";
 import { toErrorMessage } from "../../../lib/errors";
 import type { GroupsCtx } from "../hooks/useGroupsCtx";
 import { groupsPageUiState } from "../model/pageUiState";
@@ -135,7 +147,9 @@ export function PersonPicker({
           u.status !== "停用" &&
           !excludeStaffIds.includes(u.staffId) &&
           (u.staffId.toLowerCase().includes(kw) ||
-            u.name.toLowerCase().includes(kw)),
+            u.name.toLowerCase().includes(kw) ||
+            // v1.89.54 B1：另支援單位篩選（單位代號包含比對）。
+            u.unitCode.toLowerCase().includes(kw)),
       )
       .slice(0, 8);
   }, [text, users, excludeStaffIds]);
@@ -192,6 +206,9 @@ type OrgRoleTableRow = Pick<
   "staffId" | "name" | "unitCode" | "unitName" | "role" | "title"
 >;
 
+/** 暫存待加入人員（v1.89.54 B1 統一流程：PendingAdd＋本次指定角色）。 */
+export type PendingRoleAdd = PendingAdd & { role: string };
+
 /**
  * 角色表本體。單位編輯畫面（UnitEditBlocks）共用此表，不另 fork 一份。
  */
@@ -204,6 +221,9 @@ export function OrgRoleTable({
   addLabel,
   toolbar,
   onAdd,
+  stageAdd,
+  onSavePending,
+  onPendingChange,
   onChangeRole,
   onRemoveOne,
   onRemoveSelected,
@@ -218,6 +238,14 @@ export function OrgRoleTable({
   addLabel: string;
   toolbar?: (api: OrgRoleTableToolbarApi) => ReactNode;
   onAdd: (staffId: string, role: string) => void;
+  /** v1.89.54 B1 統一加入流程：true 時挑選／逗號輸入只進暫存、不直接寫入，
+   * 每方塊一顆儲存鈕一次寫入；不傳時維持舊的立即寫入（其他共用端行為不動）。 */
+  stageAdd?: boolean;
+  /** 暫存儲存（父層：validatePending 校驗＋召集人取代確認＋saveThenForceRefetch）；
+   * resolve 後本表自行清空暫存，reject 時暫存保留、錯誤由父層顯示。 */
+  onSavePending?: (items: PendingRoleAdd[]) => Promise<void>;
+  /** 暫存異動回報（父層彙總各方塊、供未儲存提醒用；只在異動時呼叫，不用 effect）。 */
+  onPendingChange?: (items: PendingRoleAdd[]) => void;
   onChangeRole: (staffId: string, oldRole: string, newRole: string) => void;
   onRemoveOne: (staffId: string, role: string) => void;
   onRemoveSelected: (items: { staffId: string; role: string }[]) => void;
@@ -225,6 +253,12 @@ export function OrgRoleTable({
   const [checked, setChecked] = useState<string[]>([]);
   const [addRole, setAddRole] = useState(roleOptions[0]?.value ?? "");
   const [addOpen, setAddOpen] = useState(false);
+  // v1.89.54 B1 暫存加入：逗號輸入、對不上的段、同名候選。
+  const [commaInput, setCommaInput] = useState("");
+  const [pending, setPending] = useState<PendingRoleAdd[]>([]);
+  const [unmatched, setUnmatched] = useState<{ token: string; reason: string }[]>([]);
+  const [ambiguous, setAmbiguous] = useState<AmbiguousToken[]>([]);
+  const commaInputId = useId();
   // v1.89.43：roleOptions 由 roles 集合非同步載入——初次掛載為空時 addRole
   // 為 ""，選項載入後若目前值不在選項內，改選第一項（避免新增時角色為空）。
   useEffect(() => {
@@ -238,9 +272,93 @@ export function OrgRoleTable({
   const addRoleId = useId();
   const rowKey = (row: OrgRoleTableRow) => `${row.staffId}|${row.role}`;
   // 新增排除：已持有「本次指定角色」者不列入挑選（同一人可兼多角，僅同角色不重複加入）。
-  const excludeStaffIds = rows
-    .filter((r) => r.role === addRole)
-    .map((r) => r.staffId);
+  // v1.89.54 B1：暫存中的同角色人員亦排除（挑選器不再列出）。
+  const excludeStaffIds = [
+    ...rows.filter((r) => r.role === addRole).map((r) => r.staffId),
+    ...pending.filter((p) => p.role === addRole).map((p) => p.staffId),
+  ];
+
+  /** 暫存異動：更新本表 state 並同步回報父層（供未儲存提醒彙總）。 */
+  function updatePending(next: PendingRoleAdd[]) {
+    setPending(next);
+    onPendingChange?.(next);
+  }
+
+  /** 單人進暫存（挑選器／同名候選共用）：已是成員、重複、停用者列入對不上、不進暫存。 */
+  function stagePerson(user: UserRow, token: string, role: string) {
+    if (rows.some((r) => r.role === role && r.staffId === user.staffId)) {
+      setUnmatched((prev) => [...prev, { token, reason: "已是成員" }]);
+      return;
+    }
+    if (pending.some((p) => p.role === role && p.staffId === user.staffId)) {
+      setUnmatched((prev) => [...prev, { token, reason: "重複" }]);
+      return;
+    }
+    if (user.status === "停用") {
+      setUnmatched((prev) => [...prev, { token, reason: "已停用" }]);
+      return;
+    }
+    updatePending([
+      ...pending,
+      {
+        staffId: user.staffId,
+        name: user.name,
+        unitCode: user.unitCode,
+        token,
+        role,
+      },
+    ]);
+  }
+
+  /** 逗號輸入進暫存：resolveTokens 分流 found／unknown／ambiguous；
+   * 對得上先加入暫存、對不上列出、同名列候選挑一個。 */
+  function handleCommaAdd() {
+    const result = resolveTokens(commaInput, users);
+    const next = [...pending];
+    const bad: { token: string; reason: string }[] = [];
+    for (const item of result.found) {
+      if (rows.some((r) => r.role === addRole && r.staffId === item.staffId)) {
+        bad.push({ token: item.token, reason: "已是成員" });
+        continue;
+      }
+      if (next.some((p) => p.role === addRole && p.staffId === item.staffId)) {
+        bad.push({ token: item.token, reason: "重複" });
+        continue;
+      }
+      next.push({ ...item, role: addRole });
+    }
+    updatePending(next);
+    setUnmatched((prev) => [
+      ...prev,
+      ...result.unknown.map((u) => ({ token: u.token, reason: u.reason })),
+      ...bad,
+    ]);
+    setAmbiguous((prev) => {
+      const seen = new Set(prev.map((a) => a.token));
+      return [...prev, ...result.ambiguous.filter((a) => !seen.has(a.token))];
+    });
+    setCommaInput("");
+  }
+
+  /** 同名候選挑一個進暫存（Q13 A：不自動挑）。 */
+  function pickAmbiguous(token: string, user: UserRow) {
+    stagePerson(user, token, addRole);
+    setAmbiguous((prev) => prev.filter((a) => a.token !== token));
+  }
+
+  /** 每方塊一顆儲存鈕：父層寫入成功才清空暫存，失敗保留暫存、錯誤由父層顯示。 */
+  async function savePending() {
+    if (!onSavePending || pending.length === 0) return;
+    try {
+      await onSavePending(pending);
+      updatePending([]);
+      setUnmatched([]);
+      setAmbiguous([]);
+      setCommaInput("");
+    } catch {
+      // 父層已寫入 error，暫存保留。
+    }
+  }
 
   // 勾選只保留仍存在的列（批次移除成功、資料重載後自動清除；未變動時回傳
   // 原陣列，避免 effect 每次渲染都觸發重渲染）。
@@ -299,7 +417,9 @@ export function OrgRoleTable({
       {editable && addOpen && (
         <div className="org-add-row">
           <label className="field-label" htmlFor={addRoleId}>
-            新增人員（先選角色，再輸入職編或姓名點選加入）
+            {stageAdd
+              ? "新增人員（先選角色，再輸入職編或姓名加入暫存，儲存後才寫入）"
+              : "新增人員（先選角色，再輸入職編或姓名點選加入）"}
           </label>
           <span className="org-add-controls">
             <select
@@ -320,9 +440,135 @@ export function OrgRoleTable({
               users={users}
               excludeStaffIds={excludeStaffIds}
               disabled={busy}
-              onPick={(staffId) => onAdd(staffId, addRole)}
+              onPick={(staffId) => {
+                if (stageAdd) {
+                  const target = users.find((u) => u.staffId === staffId);
+                  if (target) stagePerson(target, staffId, addRole);
+                } else {
+                  onAdd(staffId, addRole);
+                }
+              }}
             />
           </span>
+          {stageAdd && (
+            <>
+              <span className="org-add-controls">
+                <input
+                  id={commaInputId}
+                  className="text-input"
+                  value={commaInput}
+                  disabled={busy}
+                  placeholder="多位請以半形逗號分隔，如 930462,王小明,789012"
+                  onChange={(event) => setCommaInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleCommaAdd();
+                    }
+                  }}
+                  aria-label="以半形逗號分隔輸入多位職編或姓名"
+                />
+                <button
+                  type="button"
+                  className="button button-outline button-sm"
+                  disabled={busy || !commaInput.trim()}
+                  onClick={handleCommaAdd}
+                >
+                  加入暫存
+                </button>
+              </span>
+              <p className="org-add-hint">{UNIFIED_ADD_COMMA_HINT}</p>
+              {unmatched.length > 0 && (
+                <p className="org-add-unmatched" role="status">
+                  對不上、未加入：
+                  {unmatched.map((u) => `${u.token}（${u.reason}）`).join("、")}
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() => setUnmatched([])}
+                  >
+                    清除
+                  </button>
+                </p>
+              )}
+              {ambiguous.map((a) => (
+                <p key={a.token} className="org-add-ambiguous" role="status">
+                  「{a.token}」有多位同名，請挑一位：
+                  {a.candidates.map((c) => (
+                    <button
+                      key={c.staffId}
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => pickAmbiguous(a.token, c)}
+                    >
+                      {maskName(c.name)}（{c.staffId}
+                      {c.unitCode ? `・${c.unitCode}` : ""}）
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() =>
+                      setAmbiguous((prev) => prev.filter((x) => x.token !== a.token))
+                    }
+                  >
+                    取消
+                  </button>
+                </p>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+      {editable && stageAdd && pending.length > 0 && (
+        <div className="org-pending">
+          <p className="org-pending-note" role="status">
+            未儲存（{pending.length} 位）：以下人員尚未寫入，離開前請先按「儲存」。
+          </p>
+          <ul className="org-pending-list">
+            {pending.map((p) => (
+              <li key={`${p.staffId}|${p.role}`}>
+                {maskName(p.name)}（{p.staffId}）・{orgRoleShortLabel(p.role)}
+                {p.unitCode ? `・${p.unitCode}` : ""}{" "}
+                <span className="org-pending-badge">未儲存</span>{" "}
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() =>
+                    updatePending(
+                      pending.filter(
+                        (x) => !(x.staffId === p.staffId && x.role === p.role),
+                      ),
+                    )
+                  }
+                >
+                  取消
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="orgblock-tools">
+            <button
+              type="button"
+              className="button button-primary button-sm"
+              disabled={busy}
+              onClick={() => void savePending()}
+            >
+              儲存（{pending.length} 位）
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={busy}
+              onClick={() => updatePending([])}
+            >
+              全部取消
+            </button>
+          </div>
         </div>
       )}
       {rows.length === 0 ? (
@@ -443,8 +689,13 @@ function OrgUnitMatrix({
   units,
   editable,
   busy,
-  onRemoveUnits,
-  onToggleUnit,
+  // v1.89.54 B1：矩陣勾選即寫入改成勾選進暫存＋本方塊儲存鈕一次寫入
+  //（暫存由父層持有，跨切換品管組時由父層的未儲存提醒守住）。
+  pendingAdd,
+  pendingRemove,
+  onStageToggleUnit,
+  onSavePendingUnits,
+  onCancelPendingUnits,
   onCreateUnit,
   onEditUnit,
   validateUnitRows,
@@ -456,8 +707,11 @@ function OrgUnitMatrix({
   units: UnitRow[];
   editable: boolean;
   busy: boolean;
-  onRemoveUnits: (groupId: string, codes: string[]) => void;
-  onToggleUnit: (groupId: string, code: string, member: boolean) => void;
+  pendingAdd: string[];
+  pendingRemove: string[];
+  onStageToggleUnit: (code: string, nextMember: boolean) => void;
+  onSavePendingUnits: () => Promise<void>;
+  onCancelPendingUnits: () => void;
   onCreateUnit: () => void;
   onEditUnit: (code: string) => void;
   validateUnitRows: (rows: string[][]) => Promise<PreviewRow[]>;
@@ -468,6 +722,15 @@ function OrgUnitMatrix({
   const [search, setSearch] = useState("");
   // D8 搬移：單位格內不再放「編輯」按鈕，改由頁尾下拉選取已加入單位再編輯。
   const [editCode, setEditCode] = useState("");
+  // v1.89.54 B1 單位逗號輸入暫存：對不上的段、同名候選（代號／名稱精確比對）。
+  const [unitCommaInput, setUnitCommaInput] = useState("");
+  const [unmatchedUnits, setUnmatchedUnits] = useState<
+    { token: string; reason: string }[]
+  >([]);
+  const [ambiguousUnits, setAmbiguousUnits] = useState<
+    { token: string; candidates: UnitRow[] }[]
+  >([]);
+  const unitCommaInputId = useId();
 
   // 示意圖：矩陣列出單位主檔全部單位，勾選＝加入此組（同一單位可加入多個品管組）。
   const memberUnits = useMemo(
@@ -481,14 +744,71 @@ function OrgUnitMatrix({
     () => new Set(memberUnits.map((u) => u.code)),
     [memberUnits],
   );
+  /** 暫存生效後的成員狀態（勾選只改暫存，不直接寫入）。 */
+  const isEffectiveMember = (code: string) =>
+    memberCodes.has(code)
+      ? !pendingRemove.includes(code)
+      : pendingAdd.includes(code);
+  const isStaged = (code: string) =>
+    pendingAdd.includes(code) || pendingRemove.includes(code);
+  const pendingUnitCount = pendingAdd.length + pendingRemove.length;
+  /** 暫存儲存：父層寫入成功才清空本區的對不上／同名候選，失敗保留。 */
+  async function savePendingUnits() {
+    if (pendingUnitCount === 0) return;
+    try {
+      await onSavePendingUnits();
+      setUnmatchedUnits([]);
+      setAmbiguousUnits([]);
+      setUnitCommaInput("");
+    } catch {
+      // 父層已寫入 error，暫存保留。
+    }
+  }
+
+  /** 單位逗號輸入進暫存：代號精確比對優先，否則名稱精確比對；
+   * 對得上進暫存、對不上列出、同名列候選挑一個（類推人員五步流程）。 */
+  function stageUnit(unit: UnitRow) {
+    if (isEffectiveMember(unit.code)) {
+      setUnmatchedUnits((prev) => [
+        ...prev,
+        { token: unit.code, reason: "已加入" },
+      ]);
+      return;
+    }
+    onStageToggleUnit(unit.code, true);
+  }
+  function handleUnitCommaAdd() {
+    const bad: { token: string; reason: string }[] = [];
+    for (const token of parseCommaList(unitCommaInput)) {
+      const byCode = units.find((u) => u.code === token);
+      if (byCode) {
+        stageUnit(byCode);
+        continue;
+      }
+      const byName = units.filter((u) => u.name === token);
+      if (byName.length === 0) {
+        bad.push({ token, reason: "查無此單位" });
+      } else if (byName.length === 1) {
+        stageUnit(byName[0]);
+      } else {
+        setAmbiguousUnits((prev) => {
+          if (prev.some((a) => a.token === token)) return prev;
+          return [...prev, { token, candidates: byName }];
+        });
+      }
+    }
+    setUnmatchedUnits((prev) => [...prev, ...bad]);
+    setUnitCommaInput("");
+  }
   // 已選單位離開本組時，頁尾編輯下拉的舊值自動失效。
   const editCodeValid = editCode && memberCodes.has(editCode) ? editCode : "";
   const visibleUnits = useMemo(() => {
     const kw = search.trim().toLowerCase();
     // v1.89.43：已包含集中上方、未包含集中下方（各組內再按名稱排序）。
+    // v1.89.54 B1：以暫存生效後的成員狀態排序（暫存加入者亦集中上方）。
     const all = [...units].sort(
       (a, b) =>
-        (memberCodes.has(a.code) ? 0 : 1) - (memberCodes.has(b.code) ? 0 : 1) ||
+        (isEffectiveMember(a.code) ? 0 : 1) - (isEffectiveMember(b.code) ? 0 : 1) ||
         a.name.localeCompare(b.name, "zh-Hant"),
     );
     if (!kw) return all;
@@ -497,15 +817,18 @@ function OrgUnitMatrix({
         u.code.toLowerCase().includes(kw) ||
         u.name.toLowerCase().includes(kw),
     );
-  }, [units, search, memberCodes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [units, search, memberCodes, pendingAdd, pendingRemove]);
   // D9：刪除選取只刪「矩陣上勾選」的單位——以目前畫面可見且已勾選者為準，
   // 不再傳全部已加入單位（搜尋過濾時，被隱藏的已加入單位會保留）。
+  // v1.89.54 B1：改成暫存移出（進暫存、按儲存才寫入），不直接寫入。
   const visibleMemberCodes = useMemo(
     () =>
       visibleUnits
-        .filter((u) => memberCodes.has(u.code))
+        .filter((u) => isEffectiveMember(u.code))
         .map((u) => u.code),
-    [visibleUnits, memberCodes],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleUnits, memberCodes, pendingAdd, pendingRemove],
   );
 
   return (
@@ -550,14 +873,126 @@ function OrgUnitMatrix({
                 type="button"
                 className="button button-danger-line button-sm"
                 disabled={visibleMemberCodes.length === 0 || busy}
-                onClick={() => onRemoveUnits(groupId, visibleMemberCodes)}
+                onClick={() => {
+                  for (const code of visibleMemberCodes) {
+                    onStageToggleUnit(code, false);
+                  }
+                }}
               >
-                刪除選取
+                移出選取（暫存）
               </button>
             </>
           )}
         </div>
       </div>
+      {editable && (
+        <div className="org-add-row">
+          <label className="field-label" htmlFor={unitCommaInputId}>
+            加入單位（輸入單位代號或名稱，加入暫存，儲存後才寫入）
+          </label>
+          <span className="org-add-controls">
+            <input
+              id={unitCommaInputId}
+              className="text-input"
+              value={unitCommaInput}
+              disabled={busy}
+              placeholder="多位請以半形逗號分隔，如 9B,10A"
+              onChange={(event) => setUnitCommaInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  handleUnitCommaAdd();
+                }
+              }}
+              aria-label="以半形逗號分隔輸入多個單位代號或名稱"
+            />
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={busy || !unitCommaInput.trim()}
+              onClick={handleUnitCommaAdd}
+            >
+              加入暫存
+            </button>
+          </span>
+          <p className="org-add-hint">
+            多位請以半形逗號（,）分隔，例如：9B,10A（單位代號或名稱；全形逗號、空白、換行不當分隔符）
+          </p>
+          {unmatchedUnits.length > 0 && (
+            <p className="org-add-unmatched" role="status">
+              對不上、未加入：
+              {unmatchedUnits.map((u) => `${u.token}（${u.reason}）`).join("、")}
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => setUnmatchedUnits([])}
+              >
+                清除
+              </button>
+            </p>
+          )}
+          {ambiguousUnits.map((a) => (
+            <p key={a.token} className="org-add-ambiguous" role="status">
+              「{a.token}」有多個同名單位，請挑一個：
+              {a.candidates.map((c) => (
+                <button
+                  key={c.code}
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() => {
+                    stageUnit(c);
+                    setAmbiguousUnits((prev) =>
+                      prev.filter((x) => x.token !== a.token),
+                    );
+                  }}
+                >
+                  {c.name}（{c.code}）
+                </button>
+              ))}
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() =>
+                  setAmbiguousUnits((prev) =>
+                    prev.filter((x) => x.token !== a.token),
+                  )
+                }
+              >
+                取消
+              </button>
+            </p>
+          ))}
+        </div>
+      )}
+      {editable && pendingUnitCount > 0 && (
+        <div className="org-pending">
+          <p className="org-pending-note" role="status">
+            未儲存（{pendingUnitCount} 個單位異動：加入 {pendingAdd.length} 個、移出{" "}
+            {pendingRemove.length} 個）：尚未寫入，離開前請先按「儲存」。
+          </p>
+          <div className="orgblock-tools">
+            <button
+              type="button"
+              className="button button-primary button-sm"
+              disabled={busy}
+              onClick={() => void savePendingUnits()}
+            >
+              儲存單位異動（{pendingUnitCount} 個）
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-sm"
+              disabled={busy}
+              onClick={onCancelPendingUnits}
+            >
+              全部取消
+            </button>
+          </div>
+        </div>
+      )}
       {units.length === 0 ? (
         <p className="org-role-empty">尚無單位，請新增或匯入單位。</p>
       ) : visibleUnits.length === 0 ? (
@@ -565,11 +1000,12 @@ function OrgUnitMatrix({
       ) : (
         <div className="org-unit-matrix">
           {visibleUnits.map((u) => {
-            const member = memberCodes.has(u.code);
+            const member = isEffectiveMember(u.code);
+            const staged = isStaged(u.code);
             return (
               <div
                 key={u.code}
-                className={`org-unit-cell${member ? " on" : ""}`}
+                className={`org-unit-cell${member ? " on" : ""}${staged ? " is-pending" : ""}`}
               >
                 <label className="org-unit-cell-main">
                   <input
@@ -577,12 +1013,13 @@ function OrgUnitMatrix({
                     checked={member}
                     disabled={!editable || busy}
                     onChange={(event) =>
-                      void onToggleUnit(groupId, u.code, event.target.checked)
+                      onStageToggleUnit(u.code, event.target.checked)
                     }
                     aria-label={`${member ? "移出" : "加入"} ${u.name}`}
                   />
                   <span className="org-unit-cell-text">
                     <span className="org-unit-cell-name">{u.name}</span>
+                    {staged && <span className="org-pending-badge">未儲存</span>}
                   </span>
                 </label>
                 {/* D8：示意圖單位格只有 checkbox＋名稱，不放「編輯」「成員管理」按鈕。 */}
@@ -595,7 +1032,10 @@ function OrgUnitMatrix({
         <span>
           單位來源：單位主檔中所列單位，可直接勾選加入，或匯入後選取；同一單位可加入多個品管組。
         </span>
-        <span>已選取 {memberUnits.length} 個單位</span>
+        <span>
+          已選取 {units.filter((u) => isEffectiveMember(u.code)).length} 個單位
+          {pendingUnitCount > 0 ? `（含 ${pendingUnitCount} 個未儲存異動）` : ""}
+        </span>
         {editable && memberUnits.length > 0 && (
           <span className="org-unit-edit">
             <select
@@ -656,8 +1096,6 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
     setUnitForm,
     validateUnitRows,
     importUnitRows,
-    handleGroupUnitsRemove,
-    handleGroupUnitToggle,
   } = ctx;
 
   // v1.89.43 Q5 A：選中的品管組以快取為初始值、異動同步寫回，切頁回來還在；
@@ -675,6 +1113,92 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
   const [showAddWorkGroup, setShowAddWorkGroup] = useState(false);
   const [renameDraft, setRenameDraft] = useState<Record<string, string>>({});
   const [editingWorkGroupId, setEditingWorkGroupId] = useState<string | null>(null);
+  // v1.89.54 B1 統一加入流程暫存（父層彙總，供未儲存提醒用）：
+  // 各角色方塊的暫存由 OrgRoleTable 持有、經 onPendingChange 回報；
+  // 單位異動暫存由父層直接持有（矩陣＋逗號輸入共用同一組暫存）。
+  const [pendingByBlock, setPendingByBlock] = useState<
+    Record<string, PendingRoleAdd[]>
+  >({});
+  const [pendingUnitAdd, setPendingUnitAdd] = useState<string[]>([]);
+  const [pendingUnitRemove, setPendingUnitRemove] = useState<string[]>([]);
+
+  /** 各方塊暫存回報（內容相同時回傳原物件，避免無謂重渲染）。 */
+  function handleBlockPendingChange(blockKey: string, items: PendingRoleAdd[]) {
+    setPendingByBlock((prev) => {
+      const cur = prev[blockKey] ?? [];
+      if (
+        cur.length === items.length &&
+        cur.every(
+          (p, i) => p.staffId === items[i].staffId && p.role === items[i].role,
+        )
+      )
+        return prev;
+      if (items.length === 0) {
+        if (!(blockKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[blockKey];
+        return next;
+      }
+      return { ...prev, [blockKey]: items };
+    });
+  }
+
+  /** 全部未儲存人員（各方塊彙總）與單位異動。 */
+  const allPendingPeople = useMemo(
+    () => Object.values(pendingByBlock).flat(),
+    [pendingByBlock],
+  );
+  const pendingUnitCount = pendingUnitAdd.length + pendingUnitRemove.length;
+  const hasAnyUnsaved =
+    hasUnsavedPending(allPendingPeople) || pendingUnitCount > 0;
+
+  /** 未儲存提醒文字（Q2 A：切換品管組／離開前確認是否放棄）。 */
+  function unsavedMessage(): string {
+    const peopleMsg = unsavedLeaveMessage(allPendingPeople);
+    if (peopleMsg && pendingUnitCount > 0)
+      return `${peopleMsg}另有 ${pendingUnitCount} 個單位異動未儲存。`;
+    if (pendingUnitCount > 0)
+      return `尚有 ${pendingUnitCount} 個單位異動未儲存，離開將遺失未儲存的異動，是否放棄未儲存的內容？`;
+    return peopleMsg ?? "";
+  }
+
+  // v1.89.54 整合（Q2 A 遺留）：把本頁未儲存暫存登記到跨頁登記中心，
+  // 供 GroupsPage 切頁籤前攔截（本頁原有的切換品管組守衛＋beforeunload 不動）。
+  useEffect(() => {
+    return registerUnsavedPending("org-structure", {
+      getCount: () =>
+        allPendingPeople.length + pendingUnitAdd.length + pendingUnitRemove.length,
+      clear: () => {
+        setPendingByBlock({});
+        setPendingUnitAdd([]);
+        setPendingUnitRemove([]);
+      },
+    });
+  }, [allPendingPeople, pendingUnitAdd, pendingUnitRemove]);
+
+  /** 切換品管組守衛：有未儲存暫存時先確認，放棄才切換（暫存隨方塊卸載丟棄）。 */
+  function requestSelectGroup(id: string) {
+    if (id === selectedGroupId) return;
+    if (hasAnyUnsaved) {
+      if (!window.confirm(unsavedMessage())) return;
+      setPendingByBlock({});
+      setPendingUnitAdd([]);
+      setPendingUnitRemove([]);
+    }
+    setSelectedGroupId(id);
+  }
+
+  // Q2 A：離開頁面（關閉／重新整理／跳走）前提醒未儲存暫存。
+  // 注意：頁籤切換由 GroupsPage 層級控制，本頁攔不到；v1.89.54 整合已把
+  // 本頁暫存登記到跨頁登記中心，由 GroupsPage 層級切頁籤前攔截。
+  useEffect(() => {
+    if (!hasAnyUnsaved) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasAnyUnsaved]);
 
   // 人員清單是角色清單與指派挑選的來源；管理員掛載時已預載，非管理員在此補載。
   useEffect(() => {
@@ -796,6 +1320,175 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
       onAction(`已將 ${maskName(target.name)}（${staffId}）設為「${groupNameOf(groupId)}」的${displayRoleName(role)}`);
     } catch (cause) {
       setError(`設定失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * v1.89.54 B1：暫存儲存（每方塊一顆儲存鈕一次寫入）。
+   * 流程：按角色分組 validatePending 校驗（重複／停用／已是成員擋下，不寫入、
+   * 暫存保留）→ 召集人取代確認延到儲存時再問（Q1 A 語意）→ 寫入後
+   * saveThenForceRefetch(save, reloadAll)，不用手動重新整理也看得到。
+   * 校驗或確認失敗時 throw，OrgRoleTable 保留暫存、錯誤由本頁 error 顯示。
+   */
+  async function handleSavePendingRoles(groupId: string, items: PendingRoleAdd[]) {
+    if (items.length === 0 || !user) return;
+    const byRole = new Map<string, PendingRoleAdd[]>();
+    for (const item of items) {
+      const list = byRole.get(item.role) ?? [];
+      list.push(item);
+      byRole.set(item.role, list);
+    }
+    const issues: { staffId: string; error: string }[] = [];
+    for (const [role, list] of byRole) {
+      const existing = new Set(
+        users
+          .filter((u) =>
+            u.memberships.some(
+              (m) => m.groupId === groupId && m.roles.includes(role),
+            ),
+          )
+          .map((u) => u.staffId),
+      );
+      issues.push(...validatePending(list, { existingStaffIds: existing, users }));
+    }
+    if (issues.length > 0) {
+      setError(
+        `以下 ${issues.length} 筆無法儲存：${issues.map((i) => i.error).join("、")}（暫存已保留，請先取消問題人員再儲存）`,
+      );
+      throw new Error("validatePending failed");
+    }
+    // 召集人一位：儲存時才問取代確認（暫存階段不問）。
+    const toRemove: { row: UserRow; role: string }[] = [];
+    for (const item of items.filter((i) => i.role === ORG_ROLE_CONVENER)) {
+      const check = checkConvenerReplacement(users, groupId, item.staffId);
+      if (check.ok) continue;
+      if (
+        !window.confirm(
+          `${check.reason}\n\n確定由 ${maskName(item.name)}（${item.staffId}）取代嗎？`,
+        )
+      ) {
+        setError("已取消儲存（召集人取代未確認），暫存已保留。");
+        throw new Error("convener replacement declined");
+      }
+      for (const old of check.existing) {
+        const oldRow = users.find((u) => u.staffId === old.staffId);
+        if (oldRow) toRemove.push({ row: oldRow, role: ORG_ROLE_CONVENER });
+      }
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await saveThenForceRefetch({
+        save: async () => {
+          for (const { row, role } of toRemove) {
+            await saveUserMemberships(
+              row,
+              removeRoleFromMembership(row.memberships, groupId, role),
+            );
+          }
+          for (const item of items) {
+            const target = users.find((u) => u.staffId === item.staffId);
+            if (!target) continue;
+            await saveUserMemberships(
+              target,
+              addRoleToMembership(target.memberships, groupId, item.role),
+            );
+          }
+        },
+        reloadAll,
+      });
+      onAction(
+        `已儲存 ${items.length} 位人員加入「${groupNameOf(groupId)}」`,
+      );
+    } catch (cause) {
+      setError(
+        `儲存失敗：${toErrorMessage(cause)}（若為權限不足，請聯絡系統管理員協助設定）`,
+      );
+      throw cause;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 單位 groupIds 異動（沿用 useGroupsMemberActions.groupIdsAfter 語意）。 */
+  function groupIdsAfterUnit(code: string, groupId: string, join: boolean) {
+    const prev = units.find((u) => u.code === code)?.groupIds ?? [];
+    const groupIds = join
+      ? prev.includes(groupId)
+        ? prev
+        : [...prev, groupId]
+      : prev.filter((g) => g !== groupId);
+    return { groupIds, groupId: groupIds[0] ?? "" };
+  }
+
+  /** 單位矩陣勾選／逗號輸入進暫存（加入與移出互斥：後一次覆蓋前一次）。 */
+  function stageUnitToggle(code: string, nextMember: boolean) {
+    if (nextMember) {
+      setPendingUnitRemove((prev) => prev.filter((c) => c !== code));
+      setPendingUnitAdd((prev) => (prev.includes(code) ? prev : [...prev, code]));
+    } else {
+      setPendingUnitAdd((prev) => prev.filter((c) => c !== code));
+      setPendingUnitRemove((prev) =>
+        prev.includes(code) ? prev : [...prev, code],
+      );
+    }
+  }
+
+  /**
+   * v1.89.54 B1：單位暫存儲存（本方塊一顆儲存鈕一次寫入）。
+   * 寫入沿用 commitInBatches（units 文件 groupIds／groupId），儲存後
+   * saveThenForceRefetch(save, reloadAll)；失敗 throw，暫存保留。
+   */
+  async function handleSavePendingUnits(groupId: string) {
+    if (!user) return;
+    const actorId = user.staffId;
+    const adds = pendingUnitAdd.filter((code) => {
+      const unit = units.find((u) => u.code === code);
+      return unit && !unit.groupIds.includes(groupId);
+    });
+    const removes = pendingUnitRemove.filter((code) => {
+      const unit = units.find((u) => u.code === code);
+      return unit && unit.groupIds.includes(groupId);
+    });
+    if (adds.length === 0 && removes.length === 0) {
+      setPendingUnitAdd([]);
+      setPendingUnitRemove([]);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await saveThenForceRefetch({
+        save: async () => {
+          await commitInBatches([
+            ...adds.map(
+              (code) => (b: WriteBatch) =>
+                b.update(doc(getFirebaseDb(), "units", code), {
+                  ...groupIdsAfterUnit(code, groupId, true),
+                  ...auditFields(actorId, false),
+                }),
+            ),
+            ...removes.map(
+              (code) => (b: WriteBatch) =>
+                b.update(doc(getFirebaseDb(), "units", code), {
+                  ...groupIdsAfterUnit(code, groupId, false),
+                  ...auditFields(actorId, false),
+                }),
+            ),
+          ]);
+        },
+        reloadAll,
+      });
+      setPendingUnitAdd([]);
+      setPendingUnitRemove([]);
+      onAction(
+        `已儲存單位異動：加入 ${adds.length} 個、移出 ${removes.length} 個單位（品管組「${groupNameOf(groupId)}」）`,
+      );
+    } catch (cause) {
+      setError(`儲存單位失敗：${toErrorMessage(cause)}`);
+      throw cause;
     } finally {
       setBusy(false);
     }
@@ -1063,7 +1756,7 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                   type="button"
                   className={`org-side-item${g.id === selectedGroupId ? " is-selected" : ""}`}
                   aria-current={g.id === selectedGroupId}
-                  onClick={() => setSelectedGroupId(g.id)}
+                  onClick={() => requestSelectGroup(g.id)}
                 >
                   <span className="org-side-name">{g.name}</span>
                   <span className="org-side-counts">
@@ -1162,6 +1855,11 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                 </div>
               )}
               onAdd={(staffId, role) => void handleAddRole(selectedGroup.id, role, staffId)}
+              stageAdd
+              onSavePending={(items) => handleSavePendingRoles(selectedGroup.id, items)}
+              onPendingChange={(items) =>
+                handleBlockPendingChange(`officer:${selectedGroup.id}`, items)
+              }
               onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(selectedGroup.id, staffId, oldRole, newRole)}
               onRemoveOne={(staffId, role) => void handleRemoveRole(selectedGroup.id, role, staffId)}
               onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(selectedGroup.id, items)}
@@ -1304,6 +2002,11 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
                       )
                     }
                     onAdd={(staffId, role) => void handleAddRole(wg.id, role, staffId)}
+                    stageAdd
+                    onSavePending={(items) => handleSavePendingRoles(wg.id, items)}
+                    onPendingChange={(items) =>
+                      handleBlockPendingChange(`wg:${wg.id}`, items)
+                    }
                     onChangeRole={(staffId, oldRole, newRole) => void handleChangeOrgRole(wg.id, staffId, oldRole, newRole)}
                     onRemoveOne={(staffId, role) => void handleRemoveRole(wg.id, role, staffId)}
                     onRemoveSelected={(items) => void handleBatchRemoveOrgRoles(wg.id, items)}
@@ -1321,8 +2024,14 @@ export function OrgStructureTab({ ctx }: { ctx: GroupsCtx }) {
               units={units}
               editable={canEditSelected}
               busy={busy}
-              onRemoveUnits={(gid, codes) => void handleGroupUnitsRemove(gid, codes)}
-              onToggleUnit={(gid, code, member) => void handleGroupUnitToggle(gid, code, member)}
+              pendingAdd={pendingUnitAdd}
+              pendingRemove={pendingUnitRemove}
+              onStageToggleUnit={stageUnitToggle}
+              onSavePendingUnits={() => handleSavePendingUnits(selectedGroup.id)}
+              onCancelPendingUnits={() => {
+                setPendingUnitAdd([]);
+                setPendingUnitRemove([]);
+              }}
               onCreateUnit={handleCreateUnitForGroup}
               onEditUnit={(code) => openUnitEdit(code)}
               validateUnitRows={validateUnitRows}

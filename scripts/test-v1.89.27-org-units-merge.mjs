@@ -237,7 +237,7 @@ check("6. 二、工作小組：白色子方塊、右上四鈕、區塊右上新�
 });
 
 /* ---------- 7. 所屬單位矩陣 ---------- */
-check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜尋輸入框與四鈕、頁尾註（v1.89.44 示意圖按鈕文案）", () => {
+check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜尋輸入框與四鈕、頁尾註（v1.89.44 示意圖按鈕文案；v1.89.54 B1 矩陣勾選改暫存＋儲存鈕）", () => {
   assert(tab.includes("org-block-units"), "所屬單位方塊須套淡黃 class");
   assert(tab.includes("三、所屬單位"), "所屬單位方塊標題應為「三、所屬單位」");
   assert(tab.includes("org-unit-matrix"), "所屬單位須採矩陣呈現");
@@ -250,8 +250,14 @@ check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜�
   assert(tab.includes("＋新增單位"), "右上應有「＋新增單位」");
   assert(tab.includes('uploadLabel="匯入並加入此品管組"'), "右上應有「匯入並加入此品管組」");
   assert(tab.includes('downloadLabel="下載單位範本"'), "右上應有「下載單位範本」");
-  assert(tab.includes("handleGroupUnitToggle"), "矩陣勾選應即時加入／移出");
-  assert(tab.includes("handleGroupUnitsRemove"), "須能移出所選單位（刪除選取）");
+  assert(tab.includes("stageUnitToggle"), "矩陣勾選應進暫存（v1.89.54 B1：即寫改暫存＋儲存鈕）");
+  assert(tab.includes("onStageToggleUnit={stageUnitToggle}"), "矩陣勾選應接 stageUnitToggle");
+  assert(
+    tab.includes("pendingUnitAdd") && tab.includes("pendingUnitRemove"),
+    "單位異動須以暫存持有（加入／移出互斥）",
+  );
+  assert(tab.includes("handleSavePendingUnits"), "單位方塊須有一顆儲存鈕一次寫入暫存");
+  assert(tab.includes("移出選取（暫存）"), "「刪除選取」應改為「移出選取（暫存）」（按儲存才寫入）");
   assert(tab.includes("BatchImporter"), "須能匯入單位後再選取");
   assert(tab.includes("UNIT_SAMPLE") && tab.includes("UNIT_HEADER"), "單位匯入須用單位範本欄位");
   assert(tab.includes("新增單位"), "須能新增單位");
@@ -259,7 +265,7 @@ check("7. 三、所屬單位：全主檔矩陣 200px、不列人數、右上搜�
     tab.includes("單位來源：單位主檔中所列單位，可直接勾選加入，或匯入後選取；同一單位可加入多個品管組。"),
     "下方應註單位來源（含同一單位可加入多個品管組）",
   );
-  assert(tab.includes("已選取 {memberUnits.length} 個單位"), "下方應註「已選取 N 個單位」");
+  assert(tab.includes("已選取 {units.filter((u) => isEffectiveMember(u.code)).length} 個單位"), "下方應註「已選取 N 個單位」（v1.89.54 B1：含未儲存暫存的有效成員數）");
 });
 check("7b. 同一單位可加入多個品管組（groupIds 陣列）", () => {
   assert(loaders.includes("groupIds"), "載入器須衍生 groupIds");

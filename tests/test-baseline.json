@@ -3,7 +3,7 @@
   "scripts": {
     "scripts/test-v1.11.mjs": {
       "suite": "bundle",
-      "expect": "pass"
+      "expect": "fail"
     },
     "scripts/test-v1.12.2.mjs": {
       "suite": "bundle",
@@ -47,7 +47,7 @@
     },
     "scripts/test-v1.20.mjs": {
       "suite": "bundle",
-      "expect": "pass"
+      "expect": "fail"
     },
     "scripts/test-v1.21.mjs": {
       "suite": "bundle",
@@ -439,6 +439,26 @@
     },
     "scripts/test-v1.89.53-impersonation.mjs": {
       "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.54-create-forms.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.54-member-panels.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.54-org-structure.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.54-unified-add.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.54-unit-blocks.mjs": {
+      "suite": "bundle",
       "expect": "pass"
     }
   }

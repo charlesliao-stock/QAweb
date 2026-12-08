@@ -211,10 +211,10 @@ check("5e. 兩設定頁送審設定：每類別／每單位一個方塊＋[設�
 });
 
 /* ---------- 6. 版號 ---------- */
-check("6. 版號 v1.89.53（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.53"'), "src/version.ts 應為 1.89.53");
-  assert(pkg.version === "1.89.53", "package.json 應為 1.89.53");
-  assert(versionTs.includes('BUILD_DATE = "2026-12-08"'), "BUILD_DATE 應為 2026-12-08");
+check("6. 版號 v1.89.54（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.54"'), "src/version.ts 應為 1.89.54");
+  assert(pkg.version === "1.89.54", "package.json 應為 1.89.54");
+  assert(versionTs.includes('BUILD_DATE = "2026-12-09"'), "BUILD_DATE 應為 2026-12-09");
 });
 
 console.log(`\nPASS ${pass} checks`);

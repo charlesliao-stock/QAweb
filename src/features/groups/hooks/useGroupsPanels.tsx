@@ -7,6 +7,9 @@ import { SortableTh, FormSelect, SectionTitle } from "../../../components/ui";
 import { groupsPageUiState, UNGROUPED_LEVEL_ID } from "../model/pageUiState";
 import { maskName } from "../../../lib/mask";
 import { BatchImporter } from "../components/BatchImporter";
+import { UNIFIED_ADD_COMMA_HINT, hasUnsavedPending, unsavedLeaveMessage } from "../model/unifiedAdd";
+import type { PendingAdd, AmbiguousToken } from "../model/unifiedAdd";
+import type { PendingNotice } from "./useGroupsMemberActions";
 import { MemberChecklist } from "../components/MemberChecklist";
 import type { GroupsPageProps } from "../model/pageProps";
 import type { useGroupsState } from "./useGroupsState";
@@ -19,7 +22,7 @@ import type { useGroupsImporters } from "./useGroupsImporters";
 
 export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions> & ReturnType<typeof useGroupsMemberActions> & ReturnType<typeof useGroupsImporters>) {
   const { onOpenMemberPage, memberPage, onAction, onBackToGroups } = props;
-  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, handleRoleMemberRemoveOne, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupQiLabels, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, handleTitleMemberRemoveOne, openUserEdit, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove } = prev;
+  const { listSortKey, sortedRows, titles, titleLevels, roleRows, roleLevels, levelEdit, isAdmin, setLevelEdit, levelBusy, handleLevelRename, handleLevelMove, handleLevelDelete, levelCreateTarget, setLevelCreateTarget, setNewLevelName, setLevelError, newLevelName, levelError, handleLevelCreate, tableSort, toggleSort, handleItemMove, openTitleEdit, handleTitleDelete, openRoleEdit, openRoleMembers, handleRoleDelete, managingRole, childRolesFor, ROLE_MEMBER_UNIT_HEADER, ROLE_MEMBER_HEADER, groups, roleAddSearch, setRoleAddSearch, roleAddGroupId, setRoleAddGroupId, roleAddUnitCode, setRoleAddUnitCode, units, roleCandidates, roleAddChecked, setRoleAddChecked, roleBusy, handleRoleMembersAdd, handleRoleMemberRemoveOne, validateRoleMemberRows, importRoleMemberRows, loadUsers, roleMembers, groupQiLabels, unitLabelOf, roleMemberChecked, setRoleMemberChecked, handleRoleMembersRemove, managingTitle, childTitlesFor, titleMemberSearch, setTitleMemberSearch, titleUnitFilter, setTitleUnitFilter, titleUnitSearched, setAppliedTitleUnitFilter, setTitleUnitSearched, TITLE_MEMBER_HEADER, validateTitleMemberRows, importTitleMemberRows, filteredTitleMembers, titleMemberChecked, setTitleMemberChecked, handleTitleMembersRemove, handleTitleMemberRemoveOne, openUserEdit, titleBusy, titleAddSearch, setTitleAddSearch, titleCandidates, titleAddChecked, setTitleAddChecked, handleTitleMembersAdd, managingUnitCode, unitAddSearch, setUnitAddSearch, unitCandidates, unitBusy, handleUnitMemberAdd, unitMembers, unitMemberChecked, setUnitMemberChecked, handleUnitMembersRemove, titleUnitSupervisor, titleUnitAddSearch, setTitleUnitAddSearch, titleUnitCandidates, titleUnitAddChecked, setTitleUnitAddChecked, titleUnitBusy, handleTitleUnitsAdd, TITLE_UNIT_HEADER, validateTitleUnitRows, importTitleUnitRows, titleUnits, titleUnitChecked, setTitleUnitChecked, handleTitleUnitsRemove, rolePending, setRolePendingInput, rolePendingInput, rolePendingNotices, rolePendingAmbiguous, handleRolePendingResolve, handleRolePendingPick, handleRolePendingRemove, handleRolePendingClear, handleRolePendingClearNotices, handleRolePendingSave, roleAddUnitFilter, setRoleAddUnitFilter, titlePending, setTitlePendingInput, titlePendingInput, titlePendingNotices, titlePendingAmbiguous, handleTitlePendingResolve, handleTitlePendingPick, handleTitlePendingRemove, handleTitlePendingClear, handleTitlePendingClearNotices, handleTitlePendingSave, titleAddUnitFilter, setTitleAddUnitFilter, unitPending, setUnitPendingInput, unitPendingInput, unitPendingNotices, unitPendingAmbiguous, handleUnitPendingResolve, handleUnitPendingPick, handleUnitPendingRemove, handleUnitPendingClear, handleUnitPendingClearNotices, handleUnitPendingSave, unitAddUnitFilter, setUnitAddUnitFilter, unitAddChecked, setUnitAddChecked } = prev;
 
   // ---- v1.89.44 16 B：角色／職稱頁左側層級導覽卡（示意圖） ----
   // 選中的層級以快取為初始值、異動同步寫回，切頁回來還在（比照選中的品管組）；
@@ -48,6 +51,140 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
     if (ids.includes(cached)) return cached;
     if (cached === UNGROUPED_LEVEL_ID && hasUngrouped) return UNGROUPED_LEVEL_ID;
     return ids[0] ?? (hasUngrouped ? UNGROUPED_LEVEL_ID : "");
+  }
+
+  // ---- v1.89.54 C 件：三面板共用的暫存加入渲染 ----
+  // 對不上清單＋同名候選（解析結果）：放在逗號輸入下方。
+  function renderPendingNotices(args: {
+    notices: PendingNotice[];
+    ambiguous: AmbiguousToken[];
+    onPick: (token: string, staffId: string) => void;
+    onClearNotices: () => void;
+  }) {
+    const { notices, ambiguous, onPick, onClearNotices } = args;
+    if (notices.length === 0 && ambiguous.length === 0) return null;
+    return (
+      <>
+        {notices.length > 0 && (
+          <div className="form-field">
+            <label className="field-label">對不上的人員</label>
+            <ul className="settings-note">
+              {notices.map((n, i) => (
+                <li key={`${n.token}-${i}`}>
+                  {n.token} — {n.reason}
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="text-button" onClick={onClearNotices}>
+              清除提示
+            </button>
+          </div>
+        )}
+        {ambiguous.map((a) => (
+          <div key={a.token} className="form-field">
+            <label className="field-label">「{a.token}」有多位同名，請挑一位</label>
+            <div className="form-actions">
+              {a.candidates.map((c) => (
+                <button
+                  key={c.staffId}
+                  type="button"
+                  className="button button-outline button-sm"
+                  onClick={() => onPick(a.token, c.staffId)}
+                >
+                  {c.staffId} {maskName(c.name)}（{c.unitCode || "—"}）
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </>
+    );
+  }
+  // 暫存清單＋每面板一顆儲存鈕（一次寫入；未儲存標示、可單筆取消／全部取消）。
+  function renderPendingSave(args: {
+    pending: PendingAdd[];
+    busy: boolean;
+    onRemove: (staffId: string) => void;
+    onClear: () => void;
+    onSave: () => void;
+  }) {
+    const { pending, busy, onRemove, onClear, onSave } = args;
+    return (
+      <div className="form-field">
+        <label className="field-label">
+          待儲存{pending.length > 0 ? `（${pending.length} 位，未儲存）` : ""}
+        </label>
+        {pending.length === 0 ? (
+          <p className="settings-note">
+            尚無待儲存的人員。由上方輸入或勾選加入暫存，再按儲存一次寫入。
+          </p>
+        ) : (
+          <div className="table-scroll">
+            <table className="permission-table">
+              <thead>
+                <tr>
+                  <th>職編</th>
+                  <th>姓名</th>
+                  <th>所屬單位</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pending.map((p) => (
+                  <tr key={p.staffId}>
+                    <td>{p.staffId}</td>
+                    <td>{maskName(p.name)}</td>
+                    <td>{p.unitCode || "—"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => onRemove(p.staffId)}
+                      >
+                        取消
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={pending.length === 0 || busy}
+            onClick={onSave}
+          >
+            儲存（{pending.length} 位）
+          </button>
+          {pending.length > 0 && (
+            <button type="button" className="button button-outline" onClick={onClear}>
+              全部取消
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  /** v1.89.54 C 件：未儲存就離開／返回／切入下層頁時提醒（Q2 A；用
+   * hasUnsavedPending＋unsavedLeaveMessage）。使用者選放棄才清掉暫存
+   * 離開；選取消則留在本頁。頁籤層級的攔截由 v1.89.54 整合接手：三面板
+   * 暫存已登記到跨頁登記中心，GroupsPage 切頁籤／頂部返回前攔截。 */
+  function guardUnsavedThen(
+    pending: PendingAdd[],
+    onClear: () => void,
+    go: () => void,
+  ) {
+    if (!hasUnsavedPending(pending)) {
+      go();
+      return;
+    }
+    const msg = unsavedLeaveMessage(pending);
+    if (msg && !window.confirm(msg)) return;
+    onClear();
+    go();
   }
 
   // ---- v1.55.0：職稱／角色按層級分組 ----
@@ -427,19 +564,40 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             roleImportHeader,
             ["0000001", "王小明", committeeLevel ? "" : (groups[0]?.name ?? "病房組")],
           ];
+    // v1.89.54 C 件：加入區單位篩選（只篩候選人顯示，不影響寫入）。
+    const roleFilteredCandidates = roleAddUnitFilter
+      ? roleCandidates.filter((u) => u.unitCode === roleAddUnitFilter)
+      : roleCandidates;
     return (
       <section className="panel data-panel">
         <div className="panel-inset">
-        {/* v1.87.0：加入區移到既有成員清單上方 */}
-        <div className="form-field" style={{ maxWidth: 320 }}>
-          <label className="field-label">加入人員（搜尋＋全選）</label>
+        {/* v1.89.54 C 件：加入改統一流程——逗號輸入／搜尋＋全選→加入暫存→儲存一次寫入 */}
+        <div className="form-field" style={{ maxWidth: 480 }}>
+          <label className="field-label">加入人員（逗號清單）</label>
           <input
             className="text-input"
-            placeholder="輸入職編或姓名搜尋"
-            value={roleAddSearch}
-            onChange={(e) => setRoleAddSearch(e.target.value)}
+            placeholder="輸入職編或姓名，例如：930462,王小明,789012"
+            value={rolePendingInput}
+            onChange={(e) => setRolePendingInput(e.target.value)}
           />
+          <p className="settings-note">{UNIFIED_ADD_COMMA_HINT}</p>
         </div>
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button button-outline"
+            disabled={rolePendingInput.trim() === "" || roleBusy}
+            onClick={handleRolePendingResolve}
+          >
+            解析並加入暫存
+          </button>
+        </div>
+        {renderPendingNotices({
+          notices: rolePendingNotices,
+          ambiguous: rolePendingAmbiguous,
+          onPick: handleRolePendingPick,
+          onClearNotices: handleRolePendingClearNotices,
+        })}
         {/* v1.40.3：非單位級角色一律可指定群組加入，不再只對寫死名單顯示群組選單；v1.87.0：委員會角色不顯示 */}
         {managingRole.scope !== "unit" && !committeeLevel && (
             <FormSelect label="適用品管組 *" maxWidth={320} value={roleAddGroupId}
@@ -474,8 +632,26 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             </p>
           </>
         )}
+        <FormSelect label="依單位篩選候選人" maxWidth={320} value={roleAddUnitFilter}
+              onChange={(e) => setRoleAddUnitFilter(e.target.value)}>
+              <option value="">全部單位</option>
+              {units.map((u) => (
+                <option key={u.code} value={u.code}>
+                  {u.name}（{u.code}）
+                </option>
+              ))}
+            </FormSelect>
+        <div className="form-field" style={{ maxWidth: 320 }}>
+          <label className="field-label">加入人員（搜尋＋全選）</label>
+          <input
+            className="text-input"
+            placeholder="輸入職編或姓名搜尋"
+            value={roleAddSearch}
+            onChange={(e) => setRoleAddSearch(e.target.value)}
+          />
+        </div>
         {roleAddSearch.trim() !== "" &&
-          (roleCandidates.length === 0 ? (
+          (roleFilteredCandidates.length === 0 ? (
             <p className="settings-note">無符合的在職人員。</p>
           ) : (
             <>
@@ -487,15 +663,15 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                         <input
                           type="checkbox"
                           checked={
-                            roleCandidates.length > 0 &&
-                            roleCandidates.every((u) =>
+                            roleFilteredCandidates.length > 0 &&
+                            roleFilteredCandidates.every((u) =>
                               roleAddChecked.includes(u.staffId),
                             )
                           }
                           onChange={(e) =>
                             setRoleAddChecked(
                               e.target.checked
-                                ? roleCandidates.map((u) => u.staffId)
+                                ? roleFilteredCandidates.map((u) => u.staffId)
                                 : [],
                             )
                           }
@@ -508,7 +684,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                     </tr>
                   </thead>
                   <tbody>
-                    {roleCandidates.map((u) => (
+                    {roleFilteredCandidates.map((u) => (
                       <tr key={u.staffId}>
                         <td>
                           <input
@@ -538,11 +714,18 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                   disabled={roleAddChecked.length === 0 || roleBusy}
                   onClick={handleRoleMembersAdd}
                 >
-                  加入所選（{roleAddChecked.length}）
+                  加入暫存（{roleAddChecked.length}）
                 </button>
               </div>
             </>
         ))}
+        {renderPendingSave({
+          pending: rolePending,
+          busy: roleBusy,
+          onRemove: handleRolePendingRemove,
+          onClear: handleRolePendingClear,
+          onSave: handleRolePendingSave,
+        })}
         <div className="form-actions">
           <BatchImporter
             sampleBaseName={`角色「${displayRoleName(managingRole.name)}」成員範例`}
@@ -625,11 +808,13 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                   key={child.id}
                   className="button button-outline"
                   onClick={() =>
-                    onOpenMemberPage?.({
-                      kind: "role",
-                      id: child.id,
-                      parent: { kind: "role", id: managingRole.id },
-                    })
+                    guardUnsavedThen(rolePending, handleRolePendingClear, () =>
+                      onOpenMemberPage?.({
+                        kind: "role",
+                        id: child.id,
+                        parent: { kind: "role", id: managingRole.id },
+                      }),
+                    )
                   }
                 >
                   「{displayRoleName(child.name)}」成員管理
@@ -641,7 +826,11 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
         <div className="form-actions">
           <button
             className="button button-outline"
-            onClick={() => onBackToGroups?.()}
+            onClick={() =>
+              guardUnsavedThen(rolePending, handleRolePendingClear, () =>
+                onBackToGroups?.(),
+              )
+            }
           >
             {parentRoleName
               ? `返回「${displayRoleName(parentRoleName)}」成員管理`
@@ -675,6 +864,10 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
       memberPage?.parent?.kind === "title"
         ? (titles.find((t) => t.id === memberPage.parent!.id)?.name ?? "")
         : "";
+    // v1.89.54 C 件：加入區單位篩選（只篩候選人顯示，不影響寫入）。
+    const titleFilteredCandidates = titleAddUnitFilter
+      ? titleCandidates.filter((u) => u.unitCode === titleAddUnitFilter)
+      : titleCandidates;
     // v1.88.16：督導負責單位顯示（titleUnitCodes →「代號 名稱」以「、」連接；無則 —）
     const supervisorUnitsLabel = (codes: string[] | undefined) =>
       (codes ?? []).length > 0
@@ -773,14 +966,16 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             onRowAction={
               isSupervisorTitle
                 ? (staffId: string) =>
-                    onOpenMemberPage?.({
-                      kind: "title-units",
-                      id: staffId,
-                      parent: {
-                        kind: "title",
-                        id: managingTitle.id,
-                      },
-                    })
+                    guardUnsavedThen(titlePending, handleTitlePendingClear, () =>
+                      onOpenMemberPage?.({
+                        kind: "title-units",
+                        id: staffId,
+                        parent: {
+                          kind: "title",
+                          id: managingTitle.id,
+                        },
+                      }),
+                    )
                 : undefined
             }
             items={filteredTitleMembers.map((u) => ({
@@ -821,11 +1016,13 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                     key={child.id}
                     className="button button-outline"
                     onClick={() =>
-                      onOpenMemberPage?.({
-                        kind: "title",
-                        id: child.id,
-                        parent: { kind: "title", id: managingTitle.id },
-                      })
+                      guardUnsavedThen(titlePending, handleTitlePendingClear, () =>
+                        onOpenMemberPage?.({
+                          kind: "title",
+                          id: child.id,
+                          parent: { kind: "title", id: managingTitle.id },
+                        }),
+                      )
                     }
                   >
                     「{child.name}」成員管理
@@ -834,6 +1031,42 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
               </div>
             </div>
           ) : null}
+          {/* v1.89.54 C 件：加入改統一流程——逗號輸入／搜尋＋全選→加入暫存→儲存一次寫入 */}
+          <div className="form-field" style={{ maxWidth: 480 }}>
+            <label className="field-label">加入人員（逗號清單）</label>
+            <input
+              className="text-input"
+              placeholder="輸入職編或姓名，例如：930462,王小明,789012"
+              value={titlePendingInput}
+              onChange={(e) => setTitlePendingInput(e.target.value)}
+            />
+            <p className="settings-note">{UNIFIED_ADD_COMMA_HINT}</p>
+          </div>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button button-outline"
+              disabled={titlePendingInput.trim() === "" || titleBusy}
+              onClick={handleTitlePendingResolve}
+            >
+              解析並加入暫存
+            </button>
+          </div>
+          {renderPendingNotices({
+            notices: titlePendingNotices,
+            ambiguous: titlePendingAmbiguous,
+            onPick: handleTitlePendingPick,
+            onClearNotices: handleTitlePendingClearNotices,
+          })}
+          <FormSelect label="依單位篩選候選人" maxWidth={320} value={titleAddUnitFilter}
+                onChange={(e) => setTitleAddUnitFilter(e.target.value)}>
+                <option value="">全部單位</option>
+                {units.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.name}（{u.code}）
+                  </option>
+                ))}
+              </FormSelect>
           <div className="form-field" style={{ maxWidth: 320 }}>
             <label className="field-label">加入人員（搜尋＋全選）</label>
             <input
@@ -844,7 +1077,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             />
           </div>
           {titleAddSearch.trim() !== "" &&
-            (titleCandidates.length === 0 ? (
+            (titleFilteredCandidates.length === 0 ? (
               <p className="settings-note">無符合的在職人員。</p>
             ) : (
               <>
@@ -856,15 +1089,15 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                           <input
                             type="checkbox"
                             checked={
-                              titleCandidates.length > 0 &&
-                              titleCandidates.every((u) =>
+                              titleFilteredCandidates.length > 0 &&
+                              titleFilteredCandidates.every((u) =>
                                 titleAddChecked.includes(u.staffId),
                               )
                             }
                             onChange={(e) =>
                               setTitleAddChecked(
                                 e.target.checked
-                                  ? titleCandidates.map((u) => u.staffId)
+                                  ? titleFilteredCandidates.map((u) => u.staffId)
                                   : [],
                               )
                             }
@@ -877,7 +1110,7 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                       </tr>
                     </thead>
                     <tbody>
-                      {titleCandidates.map((u) => (
+                      {titleFilteredCandidates.map((u) => (
                         <tr key={u.staffId}>
                           <td>
                             <input
@@ -907,15 +1140,26 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
                     disabled={titleAddChecked.length === 0 || titleBusy}
                     onClick={handleTitleMembersAdd}
                   >
-                    加入所選（{titleAddChecked.length}）
+                    加入暫存（{titleAddChecked.length}）
                   </button>
                 </div>
               </>
             ))}
+          {renderPendingSave({
+            pending: titlePending,
+            busy: titleBusy,
+            onRemove: handleTitlePendingRemove,
+            onClear: handleTitlePendingClear,
+            onSave: handleTitlePendingSave,
+          })}
           <div className="form-actions">
             <button
               className="button button-outline"
-              onClick={() => onBackToGroups?.()}
+              onClick={() =>
+                guardUnsavedThen(titlePending, handleTitlePendingClear, () =>
+                  onBackToGroups?.(),
+                )
+              }
             >
               {parentTitleName
                 ? `返回「${parentTitleName}」成員管理`
@@ -930,11 +1174,51 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
   /** v1.86.1：單位成員管理改跳獨立頁（原內嵌面板已移入 renderUnitMemberPanel）；v1.87.0：加入區移到既有成員清單上方 */
   function renderUnitMemberPanel() {
     if (!managingUnitCode) return null;
+    // v1.89.54 C 件：加入區單位篩選（只篩候選人顯示，不影響寫入）。
+    const unitFilteredCandidates = unitAddUnitFilter
+      ? unitCandidates.filter((u) => u.unitCode === unitAddUnitFilter)
+      : unitCandidates;
     return (
       <section className="panel data-panel">
         <div className="panel-inset divided">
+          {/* v1.89.54 C 件：加入改統一流程——逗號輸入／搜尋＋勾選→加入暫存→儲存一次寫入 */}
+          <div className="form-field" style={{ maxWidth: 480 }}>
+            <label className="field-label">加入人員（逗號清單）</label>
+            <input
+              className="text-input"
+              placeholder="輸入職編或姓名，例如：930462,王小明,789012"
+              value={unitPendingInput}
+              onChange={(e) => setUnitPendingInput(e.target.value)}
+            />
+            <p className="settings-note">{UNIFIED_ADD_COMMA_HINT}</p>
+          </div>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button button-outline"
+              disabled={unitPendingInput.trim() === "" || unitBusy}
+              onClick={handleUnitPendingResolve}
+            >
+              解析並加入暫存
+            </button>
+          </div>
+          {renderPendingNotices({
+            notices: unitPendingNotices,
+            ambiguous: unitPendingAmbiguous,
+            onPick: handleUnitPendingPick,
+            onClearNotices: handleUnitPendingClearNotices,
+          })}
+          <FormSelect label="依單位篩選候選人" maxWidth={320} value={unitAddUnitFilter}
+                onChange={(e) => setUnitAddUnitFilter(e.target.value)}>
+                <option value="">全部單位</option>
+                {units.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.name}（{u.code}）
+                  </option>
+                ))}
+              </FormSelect>
           <div className="form-field" style={{ maxWidth: 320 }}>
-            <label className="field-label">加入人員</label>
+            <label className="field-label">加入人員（搜尋＋勾選）</label>
             <input
               className="text-input"
               placeholder="輸入職編或姓名搜尋"
@@ -943,42 +1227,81 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
             />
           </div>
           {unitAddSearch.trim() !== "" &&
-            (unitCandidates.length === 0 ? (
+            (unitFilteredCandidates.length === 0 ? (
               <p className="settings-note">無符合的在職人員。</p>
             ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>職編</th>
-                      <th>姓名</th>
-                      <th>所屬單位</th>
-                      <th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {unitCandidates.map((u) => (
-                      <tr key={u.staffId}>
-                        <td>{u.staffId}</td>
-                        <td>{maskName(u.name)}</td>
-                        <td>{u.unitCode || "—"}</td>
-                        <td>
-                          <button
-                            className="text-button"
-                            disabled={unitBusy}
-                            onClick={() =>
-                              handleUnitMemberAdd(u.staffId)
+              <>
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 36 }}>
+                          <input
+                            type="checkbox"
+                            checked={
+                              unitFilteredCandidates.length > 0 &&
+                              unitFilteredCandidates.every((u) =>
+                                unitAddChecked.includes(u.staffId),
+                              )
                             }
-                          >
-                            <Plus size={13} /> 加入
-                          </button>
-                        </td>
+                            onChange={(e) =>
+                              setUnitAddChecked(
+                                e.target.checked
+                                  ? unitFilteredCandidates.map((u) => u.staffId)
+                                  : [],
+                              )
+                            }
+                            aria-label="全選"
+                          />
+                        </th>
+                        <th>職編</th>
+                        <th>姓名</th>
+                        <th>所屬單位</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {unitFilteredCandidates.map((u) => (
+                        <tr key={u.staffId}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={unitAddChecked.includes(u.staffId)}
+                              onChange={(e) =>
+                                setUnitAddChecked((prev) =>
+                                  e.target.checked
+                                    ? [...prev, u.staffId]
+                                    : prev.filter((x) => x !== u.staffId),
+                                )
+                              }
+                              aria-label={`選擇 ${u.staffId}`}
+                            />
+                          </td>
+                          <td>{u.staffId}</td>
+                          <td>{maskName(u.name)}</td>
+                          <td>{u.unitCode || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="form-actions">
+                  <button
+                    className="button button-primary"
+                    disabled={unitAddChecked.length === 0 || unitBusy}
+                    onClick={handleUnitMemberAdd}
+                  >
+                    加入暫存（{unitAddChecked.length}）
+                  </button>
+                </div>
+              </>
             ))}
+          {renderPendingSave({
+            pending: unitPending,
+            busy: unitBusy,
+            onRemove: handleUnitPendingRemove,
+            onClear: handleUnitPendingClear,
+            onSave: handleUnitPendingSave,
+          })}
           <MemberChecklist
             title={`單位 ${managingUnitCode} 的成員`}
             note="加入／移除人員（改 person.unitCode）"
@@ -1006,7 +1329,11 @@ export function useGroupsPanels(props: GroupsPageProps, prev: ReturnType<typeof 
           <div className="form-actions">
             <button
               className="button button-outline"
-              onClick={() => onBackToGroups?.()}
+              onClick={() =>
+                guardUnsavedThen(unitPending, handleUnitPendingClear, () =>
+                  onBackToGroups?.(),
+                )
+              }
             >
               返回單位管理
             </button>

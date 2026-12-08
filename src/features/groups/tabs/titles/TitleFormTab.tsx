@@ -7,15 +7,21 @@ export function TitleFormTab({ ctx }: { ctx: GroupsCtx }) {
   return <>{tab === "basics" && titleView.kind !== "list" && (
         <Modal
           title={isTitleEditing ? "編輯職稱" : "新增職稱"}
-          note="職稱以名稱唯一；跨單位設定請到權限管理。"
+          note={isTitleEditing ? "職稱以名稱唯一；跨單位設定請到權限管理。" : "建立新的職稱：職稱以名稱唯一；跨單位設定請到權限管理。"}
           onClose={() => setTitleView({ kind: "list" })}
         >
-          {titleError && <div className="login-error">{titleError}</div>}
+          {titleError && (
+            <div className="login-error form-error-summary" role="alert">
+              <b>請修正以下問題</b>
+              <span>{titleError}</span>
+            </div>
+          )}
           <div className="form-grid">
             <div className="form-field">
               <label className="field-label">職稱名稱 *</label>
               <input
                 className="text-input"
+                aria-required="true"
                 value={titleForm.name}
                 placeholder="例如 護理長"
                 onChange={(e) =>
@@ -63,13 +69,14 @@ export function TitleFormTab({ ctx }: { ctx: GroupsCtx }) {
               </div>
             </div>
           </div>
+          <p className="settings-note">* 為必填欄位。</p>
           <div className="form-actions">
             <button
               className="button button-primary"
               disabled={titleSaving}
               onClick={handleTitleSave}
             >
-              {titleSaving ? "儲存中…" : isTitleEditing ? "儲存修改" : "建立職稱"}
+              {titleSaving ? "儲存中…" : "儲存"}
             </button>
             <button
               className="button button-outline"

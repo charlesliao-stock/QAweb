@@ -344,11 +344,11 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
   assert(review.includes("具名院外專家（有姓名、無職編）不顯示此框"), "具名院外專家關不應顯示手動指定承接人框");
 });
 
-check("版號 v1.89.53", () => {
+check("版號 v1.89.54", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.53"'), "src/version.ts 應為 1.89.53");
+  assert(version.includes('VERSION = "1.89.54"'), "src/version.ts 應為 1.89.54");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.53", "package.json 應為 1.89.53");
+  assert(pkg.version === "1.89.54", "package.json 應為 1.89.54");
 });
 
 console.log(`\n${pass} checks passed`);

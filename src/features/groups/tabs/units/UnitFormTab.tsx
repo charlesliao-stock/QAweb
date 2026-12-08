@@ -21,6 +21,7 @@ export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
         <label className="field-label">單位代號 *</label>
         <input
           className="text-input"
+          aria-required="true"
           value={unitForm.code}
           disabled={isUnitEditing}
           placeholder="例如 9A"
@@ -33,6 +34,7 @@ export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
         <label className="field-label">單位名稱 *</label>
         <input
           className="text-input"
+          aria-required="true"
           value={unitForm.name}
           placeholder="例如 9A病房"
           onChange={(e) =>
@@ -114,23 +116,33 @@ export function UnitBasicFormFields({ ctx }: { ctx: GroupsCtx }) {
 // 2026-12-06：單位管理併入組織架構「所屬單位」，表單不再只限「單位」頁籤，
 // 在組織架構頁按「新增單位」／單位矩陣「編輯」時同樣彈出。
 // v1.89.43：單位「編輯」改跳獨立頁（unit-edit PageId），此 Modal 只剩「新增單位」用。
+// v1.89.54 D 件：建立流程統一——主按鈕一律「儲存」，副標題說明建立哪一項，
+// 「*」為必填欄位，未填時錯誤區明確指出哪一欄未填；按「儲存」才寫入，
+// 成功才關閉、失敗留原地顯示錯誤（寫入邏輯在 handleUnitSave）。
 export function UnitFormTab({ ctx }: { ctx: GroupsCtx }) {
   const { unitView, unitError, setUnitView, unitSaving, handleUnitSave } = ctx;
 
   return <>{unitView.kind === "create" && (
         <Modal
           title="新增單位"
+          note="建立新的單位：單位代號與單位名稱為必填；代號建立後不可變更。"
           onClose={() => setUnitView({ kind: "list" })}
         >
-          {unitError && <div className="login-error">{unitError}</div>}
+          {unitError && (
+            <div className="login-error form-error-summary" role="alert">
+              <b>請修正以下問題</b>
+              <span>{unitError}</span>
+            </div>
+          )}
           <UnitBasicFormFields ctx={ctx} />
+          <p className="settings-note">* 為必填欄位。</p>
           <div className="form-actions">
             <button
               className="button button-primary"
               disabled={unitSaving}
               onClick={handleUnitSave}
             >
-              {unitSaving ? "儲存中…" : "建立單位"}
+              {unitSaving ? "儲存中…" : "儲存"}
             </button>
             <button
               className="button button-outline"

@@ -3,13 +3,17 @@ import { displayRoleName } from "../../../../lib/orgLevels";
 import { ChevronDown, X, Plus, Pencil, Trash2 } from "lucide-react";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 
+// v1.89.54 D 件：建立流程統一——本表單原已有暫存＋儲存模式（上方「加入」只暫存，
+// 按「儲存」才寫入；未填時「請修正以下問題」錯誤區明確指出哪一欄未填；
+// 成功才關閉、失敗留原地），符合統一，僅補主按鈕文字一律「儲存」
+// （原建立／編輯兩種主按鈕文字）與副標題說明建立哪一項。
 export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
   const { tab, userView, isUserEditing, userForm, resetMembershipAddArea, setUserView, userError, userErrorRef, masterLoadError, titlesLoadError, rolesLoadError, levelsLoadError, loadMaster, loadTitles, loadRoles, loadLevels, setUserForm, units, reviewerRoleSelected, userTitleLevelId, setUserTitleLevelId, titleLevels, titles, membershipAddLevelId, setMembershipAddLevelId, setMembershipAddRoleName, roleLevels, setMembershipAddGroupId, membershipAddIsCommittee, membershipAddIsUnit, membershipAddGroupId, setMembershipError, groups, membershipAddRoleName, setMembershipAddRoles, roleOptions, membershipAddRoles, toggleMembershipAddRole, membershipEditingGroupId, groupNameOf, membershipError, handleMembershipAddOrUpdate, cancelMembershipEdit, membershipRowGroupLabel, startMembershipEdit, removeMembershipByGroup, userSaving, handleUserSave } = ctx;
 
   return <>{tab === "users" && userView.kind !== "list" && (
         <Modal
           title={isUserEditing ? `編輯人員 ${userForm.staffId}` : "新增人員"}
-          note={isUserEditing ? "職編不可變更" : "儲存後請再到 Firebase Console → Authentication 建立登入帳號"}
+          note={isUserEditing ? "職編不可變更" : "建立新的人員：儲存後請再到 Firebase Console → Authentication 建立登入帳號"}
           onClose={() => {
             resetMembershipAddArea();
             setUserView({ kind: "list" });
@@ -203,7 +207,7 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
           <section id="user-form-roles" className="user-form-step" tabIndex={-1}>
         <SectionTitle
           title="品管組與角色"
-          note="上方加入、下方列表；每個品管組的角色與權限各自隔離，加入後即顯示於列表，按「儲存修改」才生效。"
+          note="上方加入、下方列表；每個品管組的角色與權限各自隔離，加入後即顯示於列表，按「儲存」才生效。"
         />
         {/* v1.52.0：分工表式——上方加入區＋下方角色列表（每群組一列，可編輯／刪除） */}
         <div className="panel" style={{ padding: 12, marginBottom: 8 }}>
@@ -399,7 +403,7 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
             disabled={userSaving}
             onClick={handleUserSave}
           >
-            {userSaving ? "儲存中…" : isUserEditing ? "儲存修改" : "建立人員"}
+            {userSaving ? "儲存中…" : "儲存"}
           </button>
           <button
             className="button button-outline"

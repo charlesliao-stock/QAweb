@@ -8,7 +8,7 @@
  * 6. 稽核雙身分：開始／結束／自動退出與模擬期間的寫入都帶「管理者以某人身分操作」。
  * 7. 開關關閉時功能不出現（側邊欄入口隱藏、start 拒絕）。
  * 8. 不碰被模擬者的密碼或 token。
- * 9. 版號 v1.89.53。
+ * 9. 版號 v1.89.54。
  */
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -199,9 +199,9 @@ check("8. 不碰被模擬者的密碼或 token", () => {
   has(impersonationTs, "後端 Firestore／Supabase rules 認的是管理者本人的 Auth 身分", "應誠實寫明後端限制");
 });
 
-check("9. 版號 v1.89.53", () => {
-  has(versionTs, 'VERSION = "1.89.53"', "version.ts 應為 1.89.53");
-  assert(pkg.version === "1.89.53", "package.json 應為 1.89.53");
+check("9. 版號 v1.89.54", () => {
+  has(versionTs, 'VERSION = "1.89.54"', "version.ts 應為 1.89.54");
+  assert(pkg.version === "1.89.54", "package.json 應為 1.89.54");
 });
 
 console.log(`\npass: ${pass}`);

@@ -3,13 +3,66 @@ import { getFirebaseDb } from "../../../lib/firebase";
 import { syncReviewerDoc } from "../../../lib/reviewerSync";
 import { deriveStoredRoles, UNGROUPED_GROUP_ID, COMMITTEE_GROUP_ID, mergeMembership } from "../../../lib/roleIdentity";
 import { toErrorMessage } from "../../../lib/errors";
-import type { UserRow, RoleRow, TitleRow, UnitRow } from "../model/types";
+import type { RoleRow, TitleRow, UnitRow } from "../model/types";
 import { type WriteBatch, writeBatch, doc, collection, serverTimestamp, getDoc, updateDoc, setDoc } from "../../../lib/db";
 import { templateDocId } from "../../../lib/permissions";
 import { nextOrderInLevel, nextInLevel, displayRoleName } from "../../../lib/orgLevels";
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { deriveRoleScope } from "../../../lib/roleDerivation";
 import { maskName } from "../../../lib/mask";
+import {
+  registerUnsavedPending,
+  resolveTokens,
+  validatePending,
+  saveThenForceRefetch,
+  type PendingAdd,
+  type AmbiguousToken,
+} from "../model/unifiedAdd";
+
+/** v1.89.54 C 件：暫存加入的對不上清單——resolveTokens 的 UnknownToken
+ * （查無此人／已停用／重複）加上已是成員。 */
+export interface PendingNotice {
+  token: string;
+  reason: string;
+}
+
+/** v1.89.54 C 件：三面板共用的暫存狀態（逗號輸入框、暫存清單、對不上
+ * 清單、同名候選）。暫存只放畫面、未寫入；儲存鈕才一次寫入。 */
+function usePendingAddState() {
+  const [pending, setPending] = useState<PendingAdd[]>([]);
+  const [input, setInput] = useState("");
+  const [notices, setNotices] = useState<PendingNotice[]>([]);
+  const [ambiguous, setAmbiguous] = useState<AmbiguousToken[]>([]);
+  return { pending, setPending, input, setInput, notices, setNotices, ambiguous, setAmbiguous };
+}
+
+type PendingAddState = ReturnType<typeof usePendingAddState>;
+
+/**
+ * v1.89.54 C 件：把解析到的 found 併入暫存——已是目標方塊成員→「已是成員」
+ * 通知、已在暫存→「重複」通知，其餘加入（validatePending 的已是成員／
+ * 重複語意，見 unifiedAdd.ts）。
+ */
+function mergeFoundIntoPending(
+  prev: PendingAdd[],
+  found: PendingAdd[],
+  existingStaffIds: ReadonlySet<string>,
+): { next: PendingAdd[]; notices: PendingNotice[] } {
+  const seen = new Set(prev.map((p) => p.staffId));
+  const next = [...prev];
+  const notices: PendingNotice[] = [];
+  for (const item of found) {
+    if (existingStaffIds.has(item.staffId)) {
+      notices.push({ token: item.token, reason: "已是成員" });
+    } else if (seen.has(item.staffId)) {
+      notices.push({ token: item.token, reason: "重複" });
+    } else {
+      seen.add(item.staffId);
+      next.push(item);
+    }
+  }
+  return { next, notices };
+}
 import type { GroupsPageProps } from "../model/pageProps";
 import type { useGroupsState } from "./useGroupsState";
 import type { useGroupsDerived } from "./useGroupsDerived";
@@ -20,6 +73,150 @@ import type { useGroupsUserActions } from "./useGroupsUserActions";
 export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<typeof useGroupsState> & ReturnType<typeof useGroupsDerived> & ReturnType<typeof useGroupsLoaders> & ReturnType<typeof useGroupsOrgActions> & ReturnType<typeof useGroupsUserActions>) {
   const { onOpenMemberPage, onAction } = props;
   const { roleRows, setEditingRoleId, managingRoleId, roleMemberChecked, setRoleBusy, users, removeRoleFromUser, setRoleMemberChecked, loadUsers, roleMeta, roleAddChecked, roleLevels, units, roleAddUnitCode, roleAddGroupId, addRoleToUser, setRoleAddChecked, setRoleAddSearch, user, setManagingRoleId, loadRoles, newRoleName, setRoleCreateError, setRoleCreateSaving, newRoleLevelId, setNewRoleName, setNewRoleLevelId, setRoleCreateOpen, editingRoleId, managingUnitCode, unitMemberChecked, setUnitBusy, setUnitMemberChecked, loadMaster, titles, setUnitAddSearch, managingTitleId, titleMemberChecked, setTitleBusy, setTitleMemberChecked, loadTitles, titleAddChecked, setTitleAddChecked, setTitleAddSearch, managingTitleUnitStaffId, titleUnitAddSearch, titleUnitAddChecked, setTitleUnitBusy, setTitleUnitAddChecked, setTitleUnitAddSearch, titleUnitChecked, setTitleUnitChecked, groups, setGroupBusy } = prev;
+
+  // ---- v1.89.54 C 件：角色／職稱／單位三面板的統一加入暫存 ----
+  // 暫存 state 放此 hook（比照 roleEdit* 本地 state），面板只負責渲染、
+  // 經此 hook 回傳的 handler 操作；useGroupsState／Derived 不動。
+  const rolePA = usePendingAddState();
+  const titlePA = usePendingAddState();
+  const unitPA = usePendingAddState();
+
+  // v1.89.54 整合（Q2 A 遺留）：三面板未儲存筆數合計，登記到跨頁登記中心，
+  // 供 GroupsPage 成員子頁頂部返回鈕前攔截（面板內返回守衛 guardUnsavedThen
+  // 不動）；beforeunload 比照 B1（本 hook 隨 GroupsPage 常駐，只在有暫存時掛監聽）。
+  const memberPanelsPendingCount =
+    rolePA.pending.length + titlePA.pending.length + unitPA.pending.length;
+  useEffect(() => {
+    return registerUnsavedPending("member-panels", {
+      getCount: () => memberPanelsPendingCount,
+      clear: () => {
+        clearPending(rolePA);
+        clearPending(titlePA);
+        clearPending(unitPA);
+        rolePA.setInput("");
+        titlePA.setInput("");
+        unitPA.setInput("");
+      },
+    });
+  }, [memberPanelsPendingCount]);
+  useEffect(() => {
+    if (memberPanelsPendingCount === 0) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [memberPanelsPendingCount]);
+  /** v1.89.54 C 件：加入區的單位篩選（只篩候選人清單顯示，不影響寫入）。 */
+  const [roleAddUnitFilter, setRoleAddUnitFilter] = useState("");
+  const [titleAddUnitFilter, setTitleAddUnitFilter] = useState("");
+  const [unitAddUnitFilter, setUnitAddUnitFilter] = useState("");
+  /** v1.89.54 C 件：單位成員補勾選（原逐列立刻加入，改勾選＋加入暫存）。 */
+  const [unitAddChecked, setUnitAddChecked] = useState<string[]>([]);
+
+  /** 該角色現有成員職編（validatePending 的 existingStaffIds；同一人可兼
+   * 多角，只算持有本角色者——比照 OrgRoleTable 的 excludeStaffIds 語意）。 */
+  function existingRoleMemberIds(roleName: string): Set<string> {
+    return new Set(
+      users
+        .filter(
+          (u) =>
+            u.roles.includes(roleName) ||
+            u.memberships.some((m) => m.roles.includes(roleName)),
+        )
+        .map((u) => u.staffId),
+    );
+  }
+  /** 該職稱現有成員職編（一人一職稱；titleId 為準、無 titleId 時以名稱認）。 */
+  function existingTitleMemberIds(title: TitleRow): Set<string> {
+    return new Set(
+      users
+        .filter(
+          (u) =>
+            u.titleId === title.id || (!u.titleId && u.title === title.name),
+        )
+        .map((u) => u.staffId),
+    );
+  }
+  /** 該單位現有成員職編。 */
+  function existingUnitMemberIds(): Set<string> {
+    return new Set(
+      users
+        .filter((u) => u.unitCode === managingUnitCode)
+        .map((u) => u.staffId),
+    );
+  }
+
+  /** v1.89.54 C 件：逗號輸入解析進暫存（resolveTokens：對得上進暫存、
+   * 對不上進通知、同名進候選；已是成員／重複由 mergeFoundIntoPending 列出）。 */
+  function resolveIntoPending(
+    pa: PendingAddState,
+    existingStaffIds: ReadonlySet<string>,
+  ) {
+    const { found, unknown, ambiguous } = resolveTokens(pa.input, users);
+    const merged = mergeFoundIntoPending(pa.pending, found, existingStaffIds);
+    pa.setPending(merged.next);
+    pa.setNotices((prev) => [
+      ...prev,
+      ...unknown.map((u) => ({ token: u.token, reason: u.reason })),
+      ...merged.notices,
+    ]);
+    pa.setAmbiguous(ambiguous);
+    pa.setInput("");
+  }
+
+  /** v1.89.54 C 件：同名候選挑一個進暫存（Q13 A；挑中後該 token 不再候選）。 */
+  function pickAmbiguousIntoPending(
+    pa: PendingAddState,
+    token: string,
+    staffId: string,
+    existingStaffIds: ReadonlySet<string>,
+  ) {
+    const amb = pa.ambiguous.find((a) => a.token === token);
+    const cand = amb?.candidates.find((c) => c.staffId === staffId);
+    if (!cand) return;
+    const merged = mergeFoundIntoPending(
+      pa.pending,
+      [{ staffId: cand.staffId, name: cand.name, unitCode: cand.unitCode, token }],
+      existingStaffIds,
+    );
+    pa.setPending(merged.next);
+    pa.setNotices((prev) => [...prev, ...merged.notices]);
+    pa.setAmbiguous((prev) => prev.filter((a) => a.token !== token));
+  }
+
+  /** v1.89.54 C 件：勾選的候選人進暫存（原立刻寫入的加入鈕改為此步；
+   * 候選人已是 在職 過濾，停用者不會出現在候選清單）。 */
+  function stageCheckedIntoPending(
+    pa: PendingAddState,
+    staffIds: string[],
+    existingStaffIds: ReadonlySet<string>,
+  ) {
+    const found: PendingAdd[] = users
+      .filter((u) => staffIds.includes(u.staffId) && u.status === "在職")
+      .map((u) => ({
+        staffId: u.staffId,
+        name: u.name,
+        unitCode: u.unitCode,
+        token: u.staffId,
+      }));
+    const merged = mergeFoundIntoPending(pa.pending, found, existingStaffIds);
+    pa.setPending(merged.next);
+    pa.setNotices((prev) => [...prev, ...merged.notices]);
+  }
+
+  /** v1.89.54 C 件：暫存單筆取消／全部取消（只清畫面暫存，不寫入）。 */
+  function removePending(pa: PendingAddState, staffId: string) {
+    pa.setPending((prev) => prev.filter((p) => p.staffId !== staffId));
+  }
+  function clearPending(pa: PendingAddState) {
+    pa.setPending([]);
+    pa.setNotices([]);
+    pa.setAmbiguous([]);
+  }
+  function clearPendingNotices(pa: PendingAddState) {
+    pa.setNotices([]);
+  }
 
   /** v1.57.0 A4：角色編輯改彈窗（名稱＋層級；成員管理維持內嵌面板） */
   function openRoleEdit(roleId: string) {
@@ -129,21 +326,76 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
-  async function handleRoleMembersAdd() {
+  /** v1.89.54 C 件：角色加入改「勾選→加入暫存」（原立刻寫入；寫入只在
+   * handleRolePendingSave）。角色固定為該頁角色，不選角色（Q4 A 的先選
+   * 角色只適用工作小組）。品管組選擇留到儲存時才要求（非單位級／非委
+   * 員會角色）。 */
+  function handleRoleMembersAdd() {
     const role = roleRows.find((r) => r.id === managingRoleId);
     if (!role || roleAddChecked.length === 0) return;
+    stageCheckedIntoPending(rolePA, roleAddChecked, existingRoleMemberIds(role.name));
+    setRoleAddChecked([]);
+  }
+
+  /** v1.89.54 C 件：角色逗號輸入解析進暫存（職編／姓名可混打，只認半形逗號）。 */
+  function handleRolePendingResolve() {
+    const role = roleRows.find((r) => r.id === managingRoleId);
+    if (!role) return;
+    resolveIntoPending(rolePA, existingRoleMemberIds(role.name));
+  }
+
+  /** v1.89.54 C 件：角色同名候選挑一個進暫存。 */
+  function handleRolePendingPick(token: string, staffId: string) {
+    const role = roleRows.find((r) => r.id === managingRoleId);
+    if (!role) return;
+    pickAmbiguousIntoPending(rolePA, token, staffId, existingRoleMemberIds(role.name));
+  }
+
+  /** v1.89.54 C 件：角色暫存單筆取消／全部取消／清除對不上提示。 */
+  function handleRolePendingRemove(staffId: string) {
+    removePending(rolePA, staffId);
+  }
+  function handleRolePendingClear() {
+    clearPending(rolePA);
+  }
+  function handleRolePendingClearNotices() {
+    clearPendingNotices(rolePA);
+  }
+
+  /** v1.89.54 C 件：角色暫存儲存——validatePending 校驗後一次寫入
+   * （commitInBatches，250 筆一切），再走 saveThenForceRefetch 強制重讀，
+   * 不用手動重新整理；寫入內容與舊的立刻寫入版相同（含委員會／單位級
+   * 分流、未歸組暫存登記、審查員名單連動）。 */
+  async function handleRolePendingSave() {
+    const role = roleRows.find((r) => r.id === managingRoleId);
+    if (!role || rolePA.pending.length === 0) return;
     const unitLevel = role.scope === "unit";
     // v1.87.0：委員會層級（層級 id rl-committee 或層級名「委員會」）不選品管組
     const roleLevel = roleLevels.find((l) => l.id === role.levelId);
     const committeeLevel =
       role.levelId === "rl-committee" || roleLevel?.name === "委員會";
+    if (!committeeLevel && !unitLevel && !roleAddGroupId) {
+      onAction("請先選擇此角色適用的品管組");
+      return;
+    }
+    const issues = validatePending(rolePA.pending, {
+      existingStaffIds: existingRoleMemberIds(role.name),
+      users,
+    });
+    if (issues.length > 0) {
+      onAction(
+        `尚有 ${issues.length} 位無法儲存：${issues.map((i) => i.error).join("、")}`,
+      );
+      return;
+    }
     const unitGroupOf = (unitCode: string) =>
       // v1.88.6：單位尚未歸屬品管組時以 UNGROUPED_GROUP_ID 暫存登記，
       // 不擋加入、不跳過人員（與人員編輯加入區同一作法）
       units.find((u) => u.code === unitCode)?.groupId || UNGROUPED_GROUP_ID;
-    const targets = users.filter((u) => roleAddChecked.includes(u.staffId));
+    const targets = users.filter((u) =>
+      rolePA.pending.some((p) => p.staffId === u.staffId),
+    );
     const ungrouped: string[] = [];
-    const added: UserRow[] = [];
     const ops: Array<(b: WriteBatch) => void> = [];
     for (const u of targets) {
       let gid = "";
@@ -157,18 +409,20 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
       } else {
         // v1.40.3：非單位級角色一律指定群組加入（角色分類建立的角色皆可按群組指派）
         gid = roleAddGroupId;
-        if (!gid) {
-          onAction("請先選擇此角色適用的品管組");
-          return;
-        }
       }
       ops.push(addRoleToUser(u, role.name, gid));
-      added.push(u);
     }
     if (ops.length === 0) return;
     setRoleBusy(true);
     try {
-      await commitInBatches(ops);
+      await saveThenForceRefetch({
+        save: async () => {
+          await commitInBatches(ops);
+        },
+        reloadAll: async () => {
+          await loadUsers();
+        },
+      });
       onAction(`已將 ${ops.length} 位人員加入角色「${displayRoleName(role.name)}」`);
       // v1.88.6：未歸組者已暫存登記，明確告知而非靜默
       if (ungrouped.length > 0) {
@@ -176,14 +430,15 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
           `其中 ${ungrouped.length} 位所屬單位尚未歸屬品管組，已先以「未歸屬品管組」登記；單位歸組後儲存時自動對應`,
         );
       }
+      clearPending(rolePA);
+      rolePA.setInput("");
       setRoleAddChecked([]);
       setRoleAddSearch("");
-      await loadUsers();
       // v1.51.0：加入成員後同步審查員名單
       try {
         const db = getFirebaseDb();
         let linked = 0;
-        for (const u of added) {
+        for (const u of targets) {
           // v1.58.0：roles 一律由加入後的分工表重算
           const gid = unitLevel ? unitGroupOf(u.unitCode) : roleAddGroupId;
           const result = await syncReviewerDoc(
@@ -204,7 +459,7 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
         onAction("審查員名單連動失敗，請聯絡系統管理員手動調整");
       }
     } catch (error) {
-      onAction(`加入失敗：${toErrorMessage(error)}`);
+      onAction(`儲存失敗：${toErrorMessage(error)}`);
     } finally {
       setRoleBusy(false);
     }
@@ -494,42 +749,101 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     }
   }
 
-  async function handleUnitMemberAdd(staffId: string) {
+  /** v1.89.54 C 件：單位成員改勾選批次加入暫存（原逐列「加入」立刻寫入；
+   * 寫入只在 handleUnitPendingSave）。單位成員無角色，不選角色。 */
+  function handleUnitMemberAdd() {
+    if (!managingUnitCode || unitAddChecked.length === 0) return;
+    stageCheckedIntoPending(unitPA, unitAddChecked, existingUnitMemberIds());
+    setUnitAddChecked([]);
+  }
+
+  /** v1.89.54 C 件：單位逗號輸入解析進暫存（職編／姓名可混打，只認半形逗號）。 */
+  function handleUnitPendingResolve() {
     if (!managingUnitCode) return;
-    const target = users.find((item) => item.staffId === staffId);
-    if (!target) return;
-    // v1.39.0：職稱只剩名稱，調單位時職稱一律保留
-    const retainedTitle = target.titleId
-      ? titles.find((title) => title.id === target.titleId)
-      : titles.find((title) => title.name === target.title);
+    resolveIntoPending(unitPA, existingUnitMemberIds());
+  }
+
+  /** v1.89.54 C 件：單位同名候選挑一個進暫存。 */
+  function handleUnitPendingPick(token: string, staffId: string) {
+    if (!managingUnitCode) return;
+    pickAmbiguousIntoPending(unitPA, token, staffId, existingUnitMemberIds());
+  }
+
+  /** v1.89.54 C 件：單位暫存單筆取消／全部取消／清除對不上提示。 */
+  function handleUnitPendingRemove(staffId: string) {
+    removePending(unitPA, staffId);
+  }
+  function handleUnitPendingClear() {
+    clearPending(unitPA);
+  }
+  function handleUnitPendingClearNotices() {
+    clearPendingNotices(unitPA);
+  }
+
+  /** v1.89.54 C 件：單位暫存儲存——validatePending 校驗後一次寫入
+   * （commitInBatches），再走 saveThenForceRefetch 強制重讀（loadUsers＋
+   * loadMaster），不用手動重新整理；寫入內容與舊的逐列加入版相同
+   * （單位異動＋職稱保留＋稽核）。 */
+  async function handleUnitPendingSave() {
+    if (!managingUnitCode || unitPA.pending.length === 0) return;
+    const issues = validatePending(unitPA.pending, {
+      existingStaffIds: existingUnitMemberIds(),
+      users,
+    });
+    if (issues.length > 0) {
+      onAction(
+        `尚有 ${issues.length} 位無法儲存：${issues.map((i) => i.error).join("、")}`,
+      );
+      return;
+    }
+    const targets = users.filter((item) =>
+      unitPA.pending.some((p) => p.staffId === item.staffId),
+    );
     setUnitBusy(true);
     try {
       const db = getFirebaseDb();
-      const batch = writeBatch(db);
-      batch.update(doc(db, "users", staffId), {
-        unitCode: managingUnitCode,
-        title: retainedTitle?.name ?? "",
-        titleId: retainedTitle?.id ?? "",
-        ...auditFields(user?.staffId ?? "", false),
+      await saveThenForceRefetch({
+        save: async () => {
+          await commitInBatches(
+            targets.map(
+              (target) => (b: WriteBatch) => {
+                // v1.39.0：職稱只剩名稱，調單位時職稱一律保留
+                const retainedTitle = target.titleId
+                  ? titles.find((title) => title.id === target.titleId)
+                  : titles.find((title) => title.name === target.title);
+                b.update(doc(db, "users", target.staffId), {
+                  unitCode: managingUnitCode,
+                  title: retainedTitle?.name ?? "",
+                  titleId: retainedTitle?.id ?? "",
+                  ...auditFields(user?.staffId ?? "", false),
+                });
+                b.set(doc(collection(db, "auditLogs")), {
+                  actor: user?.staffId ?? "",
+                  actorName: user?.name ?? "",
+                  action: "人員單位異動",
+                  targetType: "user",
+                  targetId: target.staffId,
+                  detail: `職編 ${target.staffId} 單位 ${target.unitCode} → ${managingUnitCode}`,
+                  before: { unitCode: target.unitCode, titleId: target.titleId, title: target.title },
+                  after: { unitCode: managingUnitCode, titleId: retainedTitle?.id ?? "", title: retainedTitle?.name ?? "" },
+                  createdAt: serverTimestamp(),
+                });
+              },
+            ),
+          );
+        },
+        reloadAll: async () => {
+          await loadUsers();
+          await loadMaster();
+        },
       });
-      batch.set(doc(collection(db, "auditLogs")), {
-        actor: user?.staffId ?? "",
-        actorName: user?.name ?? "",
-        action: "人員單位異動",
-        targetType: "user",
-        targetId: staffId,
-        detail: `職編 ${staffId} 單位 ${target.unitCode} → ${managingUnitCode}`,
-        before: { unitCode: target.unitCode, titleId: target.titleId, title: target.title },
-        after: { unitCode: managingUnitCode, titleId: retainedTitle?.id ?? "", title: retainedTitle?.name ?? "" },
-        createdAt: serverTimestamp(),
-      });
-      await batch.commit();
-      onAction(`已將 ${staffId} 加入單位 ${managingUnitCode}`);
+      onAction(`已將 ${targets.length} 位人員加入單位 ${managingUnitCode}`);
+      clearPending(unitPA);
+      unitPA.setInput("");
+      setUnitAddChecked([]);
       setUnitAddSearch("");
-      await loadUsers();
-      await loadMaster();
     } catch (error) {
-      onAction(`加入失敗：${toErrorMessage(error)}`);
+      onAction(`儲存失敗：${toErrorMessage(error)}`);
     } finally {
       setUnitBusy(false);
     }
@@ -626,42 +940,99 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
   }
 
   /** v1.56.0：職稱加入成員改勾選批次加入，與角色頁同一流程（每人寫入內容與單筆加入相同）。 */
-  async function handleTitleMembersAdd() {
+  /** v1.89.54 C 件：職稱加入改「勾選→加入暫存」（原立刻寫入；寫入只在
+   * handleTitlePendingSave）。職稱固定為該頁職稱，不選職稱。 */
+  function handleTitleMembersAdd() {
     const title = titles.find((item) => item.id === managingTitleId);
     if (!title || titleAddChecked.length === 0) return;
-    const targets = users.filter((item) => titleAddChecked.includes(item.staffId));
+    stageCheckedIntoPending(titlePA, titleAddChecked, existingTitleMemberIds(title));
+    setTitleAddChecked([]);
+  }
+
+  /** v1.89.54 C 件：職稱逗號輸入解析進暫存（職編／姓名可混打，只認半形逗號）。 */
+  function handleTitlePendingResolve() {
+    const title = titles.find((item) => item.id === managingTitleId);
+    if (!title) return;
+    resolveIntoPending(titlePA, existingTitleMemberIds(title));
+  }
+
+  /** v1.89.54 C 件：職稱同名候選挑一個進暫存。 */
+  function handleTitlePendingPick(token: string, staffId: string) {
+    const title = titles.find((item) => item.id === managingTitleId);
+    if (!title) return;
+    pickAmbiguousIntoPending(titlePA, token, staffId, existingTitleMemberIds(title));
+  }
+
+  /** v1.89.54 C 件：職稱暫存單筆取消／全部取消／清除對不上提示。 */
+  function handleTitlePendingRemove(staffId: string) {
+    removePending(titlePA, staffId);
+  }
+  function handleTitlePendingClear() {
+    clearPending(titlePA);
+  }
+  function handleTitlePendingClearNotices() {
+    clearPendingNotices(titlePA);
+  }
+
+  /** v1.89.54 C 件：職稱暫存儲存——validatePending 校驗後一次寫入
+   * （commitInBatches），再走 saveThenForceRefetch 強制重讀（loadUsers＋
+   * loadTitles），不用手動重新整理；寫入內容與舊的立刻寫入版相同。 */
+  async function handleTitlePendingSave() {
+    const title = titles.find((item) => item.id === managingTitleId);
+    if (!title || titlePA.pending.length === 0) return;
+    const issues = validatePending(titlePA.pending, {
+      existingStaffIds: existingTitleMemberIds(title),
+      users,
+    });
+    if (issues.length > 0) {
+      onAction(
+        `尚有 ${issues.length} 位無法儲存：${issues.map((i) => i.error).join("、")}`,
+      );
+      return;
+    }
+    const targets = users.filter((item) =>
+      titlePA.pending.some((p) => p.staffId === item.staffId),
+    );
     setTitleBusy(true);
     try {
       const me = user?.staffId ?? "";
-      await commitInBatches(
-        targets.map(
-          (target) => (b: WriteBatch) => {
-            b.update(doc(getFirebaseDb(), "users", target.staffId), {
-              title: title.name,
-              titleId: title.id,
-              ...auditFields(me, false),
-            });
-            b.set(doc(collection(getFirebaseDb(), "auditLogs")), {
-              actor: me,
-              actorName: user?.name ?? "",
-              action: "人員職稱異動",
-              targetType: "user",
-              targetId: target.staffId,
-              detail: `職編 ${target.staffId} 職稱「${target.title}」→「${title.name}」`,
-              before: { titleId: target.titleId, title: target.title, unitCode: target.unitCode },
-              after: { titleId: title.id, title: title.name, unitCode: target.unitCode },
-              createdAt: serverTimestamp(),
-            });
-          },
-        ),
-      );
+      await saveThenForceRefetch({
+        save: async () => {
+          await commitInBatches(
+            targets.map(
+              (target) => (b: WriteBatch) => {
+                b.update(doc(getFirebaseDb(), "users", target.staffId), {
+                  title: title.name,
+                  titleId: title.id,
+                  ...auditFields(me, false),
+                });
+                b.set(doc(collection(getFirebaseDb(), "auditLogs")), {
+                  actor: me,
+                  actorName: user?.name ?? "",
+                  action: "人員職稱異動",
+                  targetType: "user",
+                  targetId: target.staffId,
+                  detail: `職編 ${target.staffId} 職稱「${target.title}」→「${title.name}」`,
+                  before: { titleId: target.titleId, title: target.title, unitCode: target.unitCode },
+                  after: { titleId: title.id, title: title.name, unitCode: target.unitCode },
+                  createdAt: serverTimestamp(),
+                });
+              },
+            ),
+          );
+        },
+        reloadAll: async () => {
+          await loadUsers();
+          await loadTitles();
+        },
+      });
       onAction(`已將 ${targets.length} 位人員轉任「${title.name}」`);
+      clearPending(titlePA);
+      titlePA.setInput("");
       setTitleAddChecked([]);
       setTitleAddSearch("");
-      await loadUsers();
-      await loadTitles();
     } catch (error) {
-      onAction(`加入失敗：${toErrorMessage(error)}`);
+      onAction(`儲存失敗：${toErrorMessage(error)}`);
     } finally {
       setTitleBusy(false);
     }
@@ -917,6 +1288,50 @@ export function useGroupsMemberActions(props: GroupsPageProps, prev: ReturnType<
     handleRoleDelete,
     childRolesFor,
     handleRoleMembersAdd,
+    rolePending: rolePA.pending,
+    setRolePending: rolePA.setPending,
+    rolePendingInput: rolePA.input,
+    setRolePendingInput: rolePA.setInput,
+    rolePendingNotices: rolePA.notices,
+    rolePendingAmbiguous: rolePA.ambiguous,
+    handleRolePendingResolve,
+    handleRolePendingPick,
+    handleRolePendingRemove,
+    handleRolePendingClear,
+    handleRolePendingClearNotices,
+    handleRolePendingSave,
+    roleAddUnitFilter,
+    setRoleAddUnitFilter,
+    titlePending: titlePA.pending,
+    setTitlePending: titlePA.setPending,
+    titlePendingInput: titlePA.input,
+    setTitlePendingInput: titlePA.setInput,
+    titlePendingNotices: titlePA.notices,
+    titlePendingAmbiguous: titlePA.ambiguous,
+    handleTitlePendingResolve,
+    handleTitlePendingPick,
+    handleTitlePendingRemove,
+    handleTitlePendingClear,
+    handleTitlePendingClearNotices,
+    handleTitlePendingSave,
+    titleAddUnitFilter,
+    setTitleAddUnitFilter,
+    unitPending: unitPA.pending,
+    setUnitPending: unitPA.setPending,
+    unitPendingInput: unitPA.input,
+    setUnitPendingInput: unitPA.setInput,
+    unitPendingNotices: unitPA.notices,
+    unitPendingAmbiguous: unitPA.ambiguous,
+    handleUnitPendingResolve,
+    handleUnitPendingPick,
+    handleUnitPendingRemove,
+    handleUnitPendingClear,
+    handleUnitPendingClearNotices,
+    handleUnitPendingSave,
+    unitAddUnitFilter,
+    setUnitAddUnitFilter,
+    unitAddChecked,
+    setUnitAddChecked,
     handleRoleMembersRemove,
     handleRoleMemberRemoveOne,
     childTitlesFor,

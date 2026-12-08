@@ -3,6 +3,11 @@ import { ChevronLeft, RefreshCw } from "lucide-react";
 import { EmptyState, PageHeading } from "../components/ui";
 import type { PageId } from "../types";
 import { displayRoleName } from "../lib/orgLevels";
+import {
+  clearAllUnsavedPending,
+  hasAnyUnsavedPending,
+  unsavedPendingLeaveMessage,
+} from "./groups/model/unifiedAdd";
 import type { GroupsPageProps, OrgTab } from "./groups/model/pageProps";
 import { useGroupsCtx } from "./groups/hooks/useGroupsCtx";
 import type { GroupsCtx } from "./groups/hooks/useGroupsCtx";
@@ -90,7 +95,15 @@ export function GroupsPage(props: GroupsPageProps) {
   // 經 onTabChange 回寫 App；由成員子頁／單位編輯頁返回時 App 以 initialTab
   // 指定回到哪個頁籤，殼因 key 變化重新掛載而套用）。
   const [orgTab, setOrgTabState] = useState<OrgTab>(props.initialTab ?? "groups");
+  // v1.89.54 整合（Q2 A 遺留）：切頁籤前檢查跨頁未儲存登記（OrgStructureTab
+  // 只守得住品管組內切換，切頁籤會卸載整頁、暫存靜默丟失）；有未儲存就
+  // confirm，放棄才清掉暫存並切換（儲存／放棄二選一，不靜默儲存）。
   const setOrgTab = (tab: OrgTab) => {
+    if (tab !== orgTab && hasAnyUnsavedPending()) {
+      const msg = unsavedPendingLeaveMessage();
+      if (msg && !window.confirm(msg)) return;
+      clearAllUnsavedPending();
+    }
     setOrgTabState(tab);
     props.onTabChange?.(tab);
   };
@@ -161,11 +174,18 @@ export function GroupsPage(props: GroupsPageProps) {
         <button
           type="button"
           className="button button-ghost button-sm"
-          onClick={() =>
-            memberPage.parent
-              ? onOpenMemberPage?.(memberPage.parent)
-              : onBackToGroups?.()
-          }
+          onClick={() => {
+            // v1.89.54 整合（Q2 A 遺留）：成員子頁頂部返回鈕前檢查跨頁未儲存
+            // 登記（C 面板只守住面板內返回，此鈕在 GroupsPage 層級、原本直接
+            // 返回）；有未儲存就 confirm，放棄才清掉暫存並返回。
+            if (hasAnyUnsavedPending()) {
+              const msg = unsavedPendingLeaveMessage();
+              if (msg && !window.confirm(msg)) return;
+              clearAllUnsavedPending();
+            }
+            if (memberPage.parent) onOpenMemberPage?.(memberPage.parent);
+            else onBackToGroups?.();
+          }}
         >
           <ChevronLeft size={15} />
           {memberPage.parent && parentLabel

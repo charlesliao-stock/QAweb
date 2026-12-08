@@ -11,6 +11,11 @@ import { useEffect, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { EmptyState, PageHeading } from "../../../../components/ui";
 import { unitHeadNurseNames } from "../../../../lib/orgStructure";
+import {
+  clearAllUnsavedPending,
+  hasAnyUnsavedPending,
+  unsavedPendingLeaveMessage,
+} from "../../model/unifiedAdd";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 import { UnitBasicFormFields } from "./UnitFormTab";
 import { UnitEditBlocks } from "./UnitEditBlocks";
@@ -70,7 +75,15 @@ export function UnitEditPage({
   }
 
   // 離開編輯頁時清掉 edit view 狀態（下次進編輯由 openUnitEdit 重新帶入）。
+  // v1.89.54 整合（Q2 A 遺留）：返回前檢查跨頁未儲存登記（B2 三方塊只在
+  // 方塊頂顯示提醒，返回會讓暫存靜默丟失）；有未儲存就 confirm，放棄才
+  // 清掉暫存並返回（基本資料表單草稿不在此登記範圍，維持原行為）。
   function handleBack() {
+    if (hasAnyUnsavedPending()) {
+      const msg = unsavedPendingLeaveMessage();
+      if (msg && !window.confirm(msg)) return;
+      clearAllUnsavedPending();
+    }
     setUnitView({ kind: "list" });
     onBack();
   }
