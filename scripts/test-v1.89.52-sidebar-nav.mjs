@@ -147,11 +147,11 @@ check("5. 設定頁左右兩方塊各 50%，專屬 class、不動共用 .org-lay
   assert(mediaBlock.includes("grid-template-columns: 1fr;"), "≤1080px 時專屬版式應為單欄堆疊");
 });
 
-check("6. 版號 v1.89.52（src/version.ts 與 package.json 同步）", () => {
+check("6. 版號 v1.89.53（src/version.ts 與 package.json 同步）", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.52"'), "src/version.ts 應為 1.89.52");
+  assert(version.includes('VERSION = "1.89.53"'), "src/version.ts 應為 1.89.53");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.52", "package.json 應為 1.89.52");
+  assert(pkg.version === "1.89.53", "package.json 應為 1.89.53");
 });
 
 console.log(`\n${pass} checks passed`);

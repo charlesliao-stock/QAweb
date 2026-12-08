@@ -436,6 +436,10 @@
     "scripts/test-v1.89.52-sidebar-nav.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.53-impersonation.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

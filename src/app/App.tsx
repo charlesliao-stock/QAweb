@@ -36,6 +36,8 @@ import { MAINTENANCE_EVENT } from "../lib/maintenance";
 import { dualHealth, watchDualHealth } from "../lib/dual/bootstrap";
 import { describeHealth } from "../lib/dual/status";
 import { DashboardPage } from "../features/DashboardPage";
+// v1.89.53 切換身分入口在側邊欄底部（DEV-ONLY）：常駐元件，不懶載入。
+import { ImpersonationSidebarEntry } from "../features/ImpersonationSwitcher";
 // v1.28 階段 6（A1）：儀表板是登入後首頁，留在首屏 chunk；其餘 7 頁懶載入，
 // 切頁時才載入對應 chunk（首次切頁多一次請求，以 Suspense 顯示載入中、不空白卡住）。
 // 各頁皆為 named export，lazy 需轉為 default export。
@@ -530,6 +532,7 @@ function Sidebar({
   reviewTab,
   onReviewTab,
   onExit,
+  onAction,
   mobileOpen,
   onClose,
 }: {
@@ -539,6 +542,7 @@ function Sidebar({
   reviewTab: ReviewWorkbenchTab;
   onReviewTab: (tab: ReviewWorkbenchTab) => void;
   onExit: () => void;
+  onAction: (message: string) => void;
   mobileOpen: boolean;
   onClose: () => void;
 }) {
@@ -736,6 +740,9 @@ function Sidebar({
               <LogOut size={16} />
             </button>
           </div>
+          {/* v1.89.53 切換身分入口（DEV-ONLY）：管理者名字下方，只有實際登入的
+              系統管理員看得到；模擬中顯示正在模擬誰、一鍵回到管理者身分。 */}
+          <ImpersonationSidebarEntry onAction={onAction} />
           <div className="sidebar-version" title="系統版本">
             {VERSION_LABEL}
           </div>
@@ -746,7 +753,16 @@ function Sidebar({
 }
 
 function Shell() {
-  const { user, loading, needsPasswordChange, logout } = useAuth();
+  const {
+    user,
+    loading,
+    needsPasswordChange,
+    logout,
+    impersonation,
+    impersonationNotice,
+    clearImpersonationNotice,
+    stopImpersonation,
+  } = useAuth();
   const { can, ready: permissionsReady } = usePermissions();
   const [page, setPage] = useState<PageId>("dashboard");
   // v1.89.43（2026-12-07 返回規則）：成員／單位管理子頁返回一律回上一層
@@ -1085,6 +1101,7 @@ function Shell() {
         reviewTab={reviewTab?.tab ?? "review"}
         onReviewTab={goToReviewTab}
         onExit={() => void logout()}
+        onAction={notify}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
       />
@@ -1147,6 +1164,31 @@ function Shell() {
               type="button"
               onClick={dismissSmallScreenHint}
               aria-label="關閉小螢幕提示"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {/* v1.89.53 模擬身分（DEV-ONLY）：頂端常駐橫幅，一鍵回到管理者身分。 */}
+        {impersonation && (
+          <div className="impersonation-banner" role="alert">
+            <span>
+              <b>正在模擬：{impersonation.targetName}（{impersonation.targetStaffId}）</b>
+              ，原管理者：{impersonation.adminName}（{impersonation.adminStaffId}）
+              ；閒置 30 分鐘自動回到管理者身分。
+            </span>
+            <button type="button" onClick={() => stopImpersonation("manual")}>
+              回到管理者身分
+            </button>
+          </div>
+        )}
+        {impersonationNotice && (
+          <div className="maintenance-banner" role="status">
+            <span>{impersonationNotice}</span>
+            <button
+              type="button"
+              onClick={clearImpersonationNotice}
+              aria-label="關閉提示"
             >
               <X size={14} />
             </button>

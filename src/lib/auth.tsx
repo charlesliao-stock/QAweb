@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -34,6 +35,17 @@ import {
   logLoginFailureAttempt,
   writeAuditLog,
 } from "./audit";
+import {
+  buildImpersonationSession,
+  canStartImpersonation,
+  IMPERSONATION_ACTION_CODES,
+  IMPERSONATION_ENABLED_TEST_MODE,
+  IMPERSONATION_IDLE_TIMEOUT_MINUTES,
+  impersonationAuditDetail,
+  setActiveImpersonationSession,
+  shouldAutoExit,
+  type ImpersonationSession,
+} from "./impersonation";
 
 /** 登入時載入的角色詮釋資料快取（效期計時器共用，避免每 30 秒重讀）。 */
 let cachedRoleMeta: RoleMetaMap | undefined;
@@ -139,13 +151,28 @@ export interface StaffProfile {
 }
 
 interface AuthContextValue {
+  /**
+   * 目前前端身分：未模擬時＝實際登入者；模擬期間＝被模擬者
+   * （權限、側邊欄、待辦、審核指派都以這個人為準）。
+   */
   user: StaffProfile | null;
+  /** 實際登入者（Auth 身分；模擬期間與 user 不同，後端 rules 認的仍是這個人）。 */
+  realUser: StaffProfile | null;
   firebaseUser: FirebaseUser | null;
   loading: boolean;
   needsPasswordChange: boolean;
   login: (staffId: string, password: string) => Promise<void>;
   changePassword: (newPassword: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** 進行中的模擬 session（null＝未模擬）。DEV-ONLY，見 src/lib/impersonation.ts。 */
+  impersonation: ImpersonationSession | null;
+  /** 閒置自動退出後的提示（顯示過後由 clearImpersonationNotice 清除）。 */
+  impersonationNotice: string;
+  clearImpersonationNotice: () => void;
+  /** 開始模擬（只限系統管理員；失敗時 throw 中文訊息）。 */
+  startImpersonation: (staffId: string) => Promise<StaffProfile>;
+  /** 結束模擬、回到管理者身分（manual＝手動，auto＝閒置逾時）。 */
+  stopImpersonation: (reason?: "manual" | "auto") => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -239,49 +266,16 @@ export async function requestActivationMail(staffId: string): Promise<void> {
   }
 }
 
-async function loadProfile(
+/** 人員檔 raw → StaffProfile（登入與模擬身分共用；不做 signOut 等副作用）。 */
+function profileFromRaw(
   staffId: string,
-  onSecondStageFailure?: (failureCode: string, reason: string) => void,
-): Promise<StaffProfile> {
-  const db = getFirebaseDb();
-  const snapshot = await getDoc(doc(db, "users", staffId));
-  if (!snapshot.exists()) {
-    // v1.89.11：第二階段失敗（Auth 成功、人員檔不存在）在 signOut 之前記一筆
-    // 登入失敗（寫 authLoginAttempts，未登入／登出後仍可寫），再登出、再報錯。
-    onSecondStageFailure?.("profile-not-found", "找不到人員資料");
-    await signOut(getFirebaseAuth());
-    throw new Error("找不到人員資料，請聯絡系統管理員");
-  }
-  const raw = snapshot.data();
-  if (raw.status === "停用") {
-    // v1.89.11：同上，帳號停用亦在 signOut 之前記一筆登入失敗。
-    onSecondStageFailure?.("account-disabled", "帳號已停用");
-    await signOut(getFirebaseAuth());
-    throw new Error("此帳號已停用，請聯絡系統管理員");
-  }
+  raw: Record<string, unknown>,
+  roleMeta: RoleMetaMap | undefined,
+): StaffProfile {
   const storedRoles = Array.isArray(raw.roles) ? raw.roles.map(String) : [];
   const memberships = parseMemberships(raw.memberships);
-  const reviewerAccessExpiresAt = typeof raw.reviewerAccessExpiresAt === "string"
-    ? raw.reviewerAccessExpiresAt
-    : "";
-  // v1.40.5：效期清理改以角色類別判斷（載入 roles 集合建詮釋資料；
-  // 讀取失敗時退回舊名稱推導，不阻擋登入）
-  let roleMeta;
-  try {
-    const roleSnap = await loadRefCollection("roles");
-    roleMeta = buildRoleMetaMap(
-      roleSnap.docs.map((d) => {
-        const v = d.data() as Record<string, unknown>;
-        return {
-          name: typeof v.name === "string" ? v.name : d.id,
-          levelId: v.levelId,
-        };
-      }),
-    );
-  } catch {
-    roleMeta = undefined;
-  }
-  cachedRoleMeta = roleMeta;
+  const reviewerAccessExpiresAt =
+    typeof raw.reviewerAccessExpiresAt === "string" ? raw.reviewerAccessExpiresAt : "";
   const roles = activeRolesForReviewerExpiry(storedRoles, reviewerAccessExpiresAt, new Date(), roleMeta);
   const titleUnitCodes = Array.isArray(raw.titleUnitCodes)
     ? raw.titleUnitCodes.map(String)
@@ -302,11 +296,94 @@ async function loadProfile(
   };
 }
 
+/**
+ * 模擬身分載入被模擬者 profile（v1.89.53 DEV-ONLY）：
+ * 讀 users 文件；不存在或停用回傳 null（不登出、不報錯，由呼叫端決定訊息）；
+ * 不碰對方密碼或 token。
+ */
+export async function loadStaffProfileForImpersonation(
+  staffId: string,
+): Promise<StaffProfile | null> {
+  const snapshot = await getDoc(doc(getFirebaseDb(), "users", staffId));
+  if (!snapshot.exists()) return null;
+  const raw = snapshot.data() as Record<string, unknown>;
+  if (raw.status === "停用") return null;
+  let roleMeta = cachedRoleMeta;
+  if (!roleMeta) {
+    try {
+      const roleSnap = await loadRefCollection("roles");
+      roleMeta = buildRoleMetaMap(
+        roleSnap.docs.map((d) => {
+          const v = d.data() as Record<string, unknown>;
+          return {
+            name: typeof v.name === "string" ? v.name : d.id,
+            levelId: v.levelId,
+          };
+        }),
+      );
+    } catch {
+      roleMeta = undefined;
+    }
+    cachedRoleMeta = roleMeta;
+  }
+  return profileFromRaw(staffId, raw, roleMeta);
+}
+
+async function loadProfile(
+  staffId: string,
+  onSecondStageFailure?: (failureCode: string, reason: string) => void,
+): Promise<StaffProfile> {
+  const db = getFirebaseDb();
+  const snapshot = await getDoc(doc(db, "users", staffId));
+  if (!snapshot.exists()) {
+    // v1.89.11：第二階段失敗（Auth 成功、人員檔不存在）在 signOut 之前記一筆
+    // 登入失敗（寫 authLoginAttempts，未登入／登出後仍可寫），再登出、再報錯。
+    onSecondStageFailure?.("profile-not-found", "找不到人員資料");
+    await signOut(getFirebaseAuth());
+    throw new Error("找不到人員資料，請聯絡系統管理員");
+  }
+  const raw = snapshot.data();
+  if (raw.status === "停用") {
+    // v1.89.11：同上，帳號停用亦在 signOut 之前記一筆登入失敗。
+    onSecondStageFailure?.("account-disabled", "帳號已停用");
+    await signOut(getFirebaseAuth());
+    throw new Error("此帳號已停用，請聯絡系統管理員");
+  }
+  // v1.40.5：效期清理改以角色類別判斷（載入 roles 集合建詮釋資料；
+  // 讀取失敗時退回舊名稱推導，不阻擋登入）
+  let roleMeta;
+  try {
+    const roleSnap = await loadRefCollection("roles");
+    roleMeta = buildRoleMetaMap(
+      roleSnap.docs.map((d) => {
+        const v = d.data() as Record<string, unknown>;
+        return {
+          name: typeof v.name === "string" ? v.name : d.id,
+          levelId: v.levelId,
+        };
+      }),
+    );
+  } catch {
+    roleMeta = undefined;
+  }
+  cachedRoleMeta = roleMeta;
+  return profileFromRaw(staffId, raw, roleMeta);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<StaffProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsPasswordChange, setNeedsPasswordChange] = useState(false);
+  // v1.89.53 模擬身分（DEV-ONLY）：user 仍是實際登入的管理者；
+  // effectiveUser 才是前端各處看到的身分（模擬期間＝被模擬者）。
+  const [impersonation, setImpersonation] = useState<{
+    session: ImpersonationSession;
+    target: StaffProfile;
+  } | null>(null);
+  const [impersonationNotice, setImpersonationNotice] = useState("");
+  const lastImpersonationActivityRef = useRef(0);
+  const effectiveUser = impersonation ? impersonation.target : user;
 
   useEffect(() => {
     // 展示模式：直接恢復 demo session，不訂閱 Firebase Auth
@@ -321,6 +398,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (current) => {
       setFirebaseUser(current);
       if (!current?.email) {
+        // 登出／Auth 失效時模擬一併結束（後端身分已不在，模擬無意義）。
+        setImpersonation(null);
+        setActiveImpersonationSession(null);
         setUser(null);
         setNeedsPasswordChange(false);
         setLoading(false);
@@ -358,6 +438,106 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [user?.reviewerAccessExpiresAt]);
+
+  /* ---------------------------------------------------------------- */
+  /* v1.89.53 模擬身分（DEV-ONLY，見 src/lib/impersonation.ts）        */
+  /* ---------------------------------------------------------------- */
+  const stopImpersonation = useCallback((reason: "manual" | "auto" = "manual") => {
+    if (!impersonation) return;
+    const { session } = impersonation;
+    setActiveImpersonationSession(null);
+    setImpersonation(null);
+    // 換回管理者：清空參考快取（換身分不沿用上一人的記憶體快取，見 v1.28 登出做法）。
+    clearRefCache();
+    if (reason === "auto") {
+      setImpersonationNotice(
+        `已因閒置 ${IMPERSONATION_IDLE_TIMEOUT_MINUTES} 分鐘，自動回到管理者身分。`,
+      );
+    }
+    logAudit(getFirebaseDb(), {
+      actor: session.adminStaffId,
+      actorName: session.adminName,
+      action: reason === "auto" ? "模擬身分自動退出" : "結束模擬身分",
+      actionCode:
+        reason === "auto"
+          ? IMPERSONATION_ACTION_CODES.autoExit
+          : IMPERSONATION_ACTION_CODES.exit,
+      targetType: "impersonation",
+      targetId: session.targetStaffId,
+      detail: impersonationAuditDetail(
+        session,
+        reason === "auto" ? "閒置逾時自動退出" : "回到管理者身分",
+      ),
+    });
+  }, [impersonation]);
+
+  const startImpersonation = useCallback(
+    async (staffId: string): Promise<StaffProfile> => {
+      if (!IMPERSONATION_ENABLED_TEST_MODE) {
+        throw new Error("切換身分功能已關閉（開發測試開關）");
+      }
+      if (isDemoMode()) throw new Error("展示模式不可切換身分");
+      if (!user || !user.roles.includes("系統管理員")) {
+        throw new Error("只有系統管理員可以使用切換身分");
+      }
+      const trimmed = normalizeStaffId(staffId);
+      const preCheck = canStartImpersonation(user, { staffId: trimmed }, true);
+      if (!preCheck.ok) throw new Error(preCheck.reason);
+      // 不需對方密碼：只讀人員檔載入被模擬者的 roles／單位／memberships。
+      const target = await loadStaffProfileForImpersonation(trimmed);
+      if (!target) throw new Error("找不到人員資料或帳號已停用");
+      const finalCheck = canStartImpersonation(user, { staffId: target.staffId }, true);
+      if (!finalCheck.ok) throw new Error(finalCheck.reason);
+      clearRefCache();
+      const session = buildImpersonationSession(user, target);
+      setActiveImpersonationSession(session);
+      setImpersonation({ session, target });
+      lastImpersonationActivityRef.current = Date.now();
+      setImpersonationNotice("");
+      logAudit(getFirebaseDb(), {
+        actor: user.staffId,
+        actorName: user.name,
+        action: "開始模擬身分",
+        actionCode: IMPERSONATION_ACTION_CODES.start,
+        targetType: "impersonation",
+        targetId: target.staffId,
+        detail: impersonationAuditDetail(session, "開始模擬"),
+      });
+      return target;
+    },
+    [user],
+  );
+
+  const clearImpersonationNotice = useCallback(() => {
+    setImpersonationNotice("");
+  }, []);
+
+  // 閒置自動退出：操作（點擊／按鍵）即刷新最後活動時間；每 30 秒檢查一次。
+  useEffect(() => {
+    if (!impersonation) return;
+    const bump = () => {
+      lastImpersonationActivityRef.current = Date.now();
+    };
+    window.addEventListener("pointerdown", bump);
+    window.addEventListener("keydown", bump);
+    const timer = window.setInterval(() => {
+      const session = {
+        ...impersonation.session,
+        lastActivityAt: new Date(lastImpersonationActivityRef.current).toISOString(),
+      };
+      if (shouldAutoExit(session)) stopImpersonation("auto");
+    }, 30_000);
+    return () => {
+      window.removeEventListener("pointerdown", bump);
+      window.removeEventListener("keydown", bump);
+      window.clearInterval(timer);
+    };
+  }, [impersonation, stopImpersonation]);
+
+  // 維護期間豁免改看前端身分：管理者模擬非管理者時不再豁免攔截。
+  useEffect(() => {
+    setMaintenanceAdmin(effectiveUser?.roles.includes("系統管理員") ?? false);
+  }, [effectiveUser]);
 
   const login = useCallback(async (staffId: string, password: string) => {
     const trimmed = normalizeStaffId(staffId);
@@ -472,6 +652,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    // v1.89.53：登出前先結束模擬（寫結束稽核），再走原本的登出流程。
+    if (impersonation) stopImpersonation("manual");
+    setActiveImpersonationSession(null);
     // v1.28 階段 4：登出清空參考快取（換帳號不沿用上一人的記憶體快取）
     clearRefCache();
     // v1.41.0 流量控管：登出即取消管理員豁免
@@ -512,10 +695,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setFirebaseUser(null);
     setNeedsPasswordChange(false);
-  }, [user]);
+  }, [user, impersonation, stopImpersonation]);
 
   const value = useMemo(
     () => ({
+      // 前端身分：模擬期間是被模擬者；realUser 才是實際登入的管理者。
+      user: effectiveUser,
+      realUser: user,
+      firebaseUser,
+      loading,
+      needsPasswordChange,
+      login,
+      changePassword,
+      logout,
+      impersonation: impersonation?.session ?? null,
+      impersonationNotice,
+      clearImpersonationNotice,
+      startImpersonation,
+      stopImpersonation,
+    }),
+    [
+      effectiveUser,
       user,
       firebaseUser,
       loading,
@@ -523,8 +723,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       changePassword,
       logout,
-    }),
-    [user, firebaseUser, loading, needsPasswordChange, login, changePassword, logout],
+      impersonation,
+      impersonationNotice,
+      clearImpersonationNotice,
+      startImpersonation,
+      stopImpersonation,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

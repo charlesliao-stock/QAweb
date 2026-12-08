@@ -13,6 +13,11 @@
  *   attemptedStaffId 為輸入職編原文、未驗證，不可與已驗證 actor 混用。
  */
 import { collection, doc, serverTimestamp, setDoc } from "./db";
+import {
+  getActiveImpersonationSession,
+  impersonationAuditDetail,
+  IMPERSONATION_ACTION_CODES,
+} from "./impersonation";
 // 失敗登入在未登入時寫入，不能走雙寫層（Supabase 需登入身分），直接寫 Firestore
 import {
   addDoc,
@@ -57,13 +62,25 @@ export interface AuditEntry {
 }
 
 export async function writeAuditLog(db: any, entry: AuditEntry): Promise<void> {
+  // v1.89.53 模擬身分（DEV-ONLY）：模擬期間經 logAudit 寫入的稽核，detail 自動帶上
+  // 雙身分標記（管理者以某人身分操作）；開始／結束／自動退出三筆本身已寫明雙身分，
+  // 不重複標記。actor 欄位本身仍是實際登入的管理者。
+  const session = getActiveImpersonationSession();
+  const isImpersonationEvent =
+    entry.actionCode === IMPERSONATION_ACTION_CODES.start ||
+    entry.actionCode === IMPERSONATION_ACTION_CODES.exit ||
+    entry.actionCode === IMPERSONATION_ACTION_CODES.autoExit;
+  const detail =
+    session && !isImpersonationEvent
+      ? impersonationAuditDetail(session, entry.detail)
+      : (entry.detail ?? "");
   const data: Record<string, any> = {
     actor: entry.actor,
     actorName: entry.actorName ?? "",
     action: entry.action,
     targetType: entry.targetType,
     targetId: entry.targetId,
-    detail: entry.detail ?? "",
+    detail,
     createdAt: serverTimestamp(),
   };
   if (entry.ip !== undefined) data.ip = entry.ip.slice(0, 45);

@@ -189,9 +189,9 @@ check("15 A／9 A 守衛：人員篩選維持草稿＋按「搜尋」才套用�
 });
 
 /* ---------- 版號 v1.89.52 ---------- */
-check("版號 v1.89.52 且兩處同步", () => {
-  has(versionTs, 'export const VERSION = "1.89.52"', "src/version.ts 應為 1.89.52");
-  assert(pkg.version === "1.89.52", "package.json 應為 1.89.52");
+check("版號 v1.89.53 且兩處同步", () => {
+  has(versionTs, 'export const VERSION = "1.89.53"', "src/version.ts 應為 1.89.53");
+  assert(pkg.version === "1.89.53", "package.json 應為 1.89.53");
   has(versionTs, 'export const BUILD_DATE = "2026-12-08"', "BUILD_DATE 應為當日 2026-12-08");
 });
 
