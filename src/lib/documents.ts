@@ -237,6 +237,93 @@ export const REVIEW_CONFIRM_ITEMS = [
   "圖／照片／影片／音樂來源",
 ] as const;
 
+/** 確認項目群組（與 REVIEW_CONFIRM_ITEMS 同名；審核表設定與 wizard 共用）。 */
+export type ReviewCheckItemGroup = (typeof REVIEW_CONFIRM_ITEMS)[number];
+
+/**
+ * 確認項目必要項目（v1.89.55 定案，v1.89.56 由 documents.ts 統一來源，
+ * reviewFormWizard.REQUIRED_CHECK_ITEM_IDS 為同一份的別名）：
+ * 「內容正確、簡潔、流暢」與「衛教表面效度」不可勾不適用。
+ */
+export const REQUIRED_REVIEW_CHECK_ITEM_IDS: readonly string[] = ["content", "public-validity"];
+
+/**
+ * 可編的確認項目設定（v1.89.56，Q4 B）：審核表設定頁每模板 key 一份，
+ * 存 settings.reviewFormItems[key]；建案時快照進案件（見 reviewCases
+ * ReviewCase.checkItems），管理員改寫文字後舊案仍照快照走完。
+ */
+export interface ReviewCheckItemSetting {
+  id: string;
+  group: ReviewCheckItemGroup;
+  /** specific＝類別專屬（大綱／編排／日期），common＝共通項目。 */
+  kind: "specific" | "common";
+  /** 可編文字（預設見 reviewFormWizard.WORD_REVIEW_FORM_TEMPLATES）。 */
+  text: string;
+  /** 僅適用於列出的子類（例：專科大綱只適用子類「專科」）；未列即全部適用。 */
+  appliesToSubCategories?: string[];
+  /** 是否可勾不適用（必要項目一律 false，正規化時強制鎖定）。 */
+  canBeNotApplicable: boolean;
+}
+
+/** 正規化單一確認項目設定（缺欄位／空文字者捨棄，必要項目鎖定不可不適用）。 */
+export function normalizeReviewCheckItemSetting(raw: unknown): ReviewCheckItemSetting | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const id = typeof data.id === "string" ? data.id.trim() : "";
+  const text = typeof data.text === "string" ? data.text.trim() : "";
+  if (!id || !text) return null;
+  const group = typeof data.group === "string" ? data.group : "";
+  if (!(REVIEW_CONFIRM_ITEMS as readonly string[]).includes(group)) return null;
+  const kind = data.kind === "common" ? "common" : "specific";
+  const applies = Array.isArray(data.appliesToSubCategories)
+    ? (data.appliesToSubCategories as unknown[])
+        .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+        .map((item) => item.trim())
+    : [];
+  const locked = (REQUIRED_REVIEW_CHECK_ITEM_IDS as readonly string[]).includes(id);
+  return {
+    id,
+    group: group as ReviewCheckItemGroup,
+    kind,
+    text,
+    ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
+    canBeNotApplicable: locked ? false : data.canBeNotApplicable !== false,
+  };
+}
+
+/** 正規化確認項目設定對照（key 為模板 key；空清單視為未設定）。 */
+export function normalizeReviewFormItems(
+  raw: unknown,
+): Record<string, ReviewCheckItemSetting[]> {
+  const out: Record<string, ReviewCheckItemSetting[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key.trim() || !Array.isArray(value)) continue;
+    const items = value
+      .map((entry) => normalizeReviewCheckItemSetting(entry))
+      .filter((entry): entry is ReviewCheckItemSetting => entry !== null);
+    if (items.length > 0) out[key] = items;
+  }
+  return out;
+}
+
+/**
+ * 依文件種類取已存的確認項目設定（子類→類別→預設，缺值回 null，
+ * 呼叫端改用 Word 預設清單；見 reviewFormWizard.resolveEffectiveReviewCheckItems）。
+ */
+export function resolveReviewFormItems(
+  settings: { reviewFormItems?: Record<string, ReviewCheckItemSetting[]> } | null | undefined,
+  category: string,
+  subCategory: string,
+): ReviewCheckItemSetting[] | null {
+  const stored = settings?.reviewFormItems ?? {};
+  const key = templateKeyFor(category, subCategory);
+  if (stored[key]?.length) return stored[key];
+  if (subCategory.trim() && stored[category.trim()]?.length) return stored[category.trim()];
+  if (stored["預設"]?.length) return stored["預設"];
+  return null;
+}
+
 /**
  * 品管審核表欄位佔位（規劃書 §3.2）：
  * 編號／主題由系統自動抓取（表單帶入，不另填）；
@@ -414,6 +501,54 @@ export const V4_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] =
   V4_REVISION_TEMPLATE_STEPS;
 
 /**
+ * 審核流程公版（v1.89.56，Q1 A）：制定／修訂／廢止三種關鏈改為管理員可編的
+ * 存檔資料（settings.publicTemplates），不再只是程式常數；未設定時沿用上方
+ * V4_* 常數值（常數值本身不動）。已挑用但未自訂的類別跟著公版變，
+ * 已自訂的類別不變，已送審案件不受影響（案內快照）。
+ */
+export interface PublicApprovalTemplates {
+  /** 制定（新增）公版，預設 7 關（專家 1 位＋督導＋行政鏈）。 */
+  create: DocumentApprovalTemplateStep[];
+  /** 修訂／審閱公版，預設 8 關。 */
+  revise: DocumentApprovalTemplateStep[];
+  /** 廢止公版，預設 4 關（行政鏈 only）。 */
+  abolish: DocumentApprovalTemplateStep[];
+}
+
+export const DEFAULT_PUBLIC_APPROVAL_TEMPLATES: PublicApprovalTemplates = {
+  create: [...V4_CREATE_TEMPLATE_STEPS],
+  revise: [...V4_REVISION_TEMPLATE_STEPS],
+  abolish: [...V4_ABOLISH_TEMPLATE_STEPS],
+};
+
+/** 正規化公版（三種缺一不可，缺值／空值沿用對應常數）。 */
+export function normalizePublicApprovalTemplates(raw: unknown): PublicApprovalTemplates {
+  const base: PublicApprovalTemplates = {
+    create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS),
+    revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
+    abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
+  };
+  if (!raw || typeof raw !== "object") return base;
+  const data = raw as Record<string, unknown>;
+  for (const kind of ["create", "revise", "abolish"] as const) {
+    const steps = normalizeTemplateSteps(data[kind]);
+    if (steps) base[kind] = steps;
+  }
+  return base;
+}
+
+/** 依案由取公版關鏈（未設定沿用常數；回傳複本，呼叫端可再調整）。 */
+export function resolvePublicTemplateSteps(
+  publicTemplates: PublicApprovalTemplates | null | undefined,
+  kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
+): DocumentApprovalTemplateStep[] {
+  const normalized = normalizePublicApprovalTemplates(publicTemplates ?? undefined);
+  if (kind === "制定") return cloneTemplateSteps(normalized.create);
+  if (kind === "廢止") return cloneTemplateSteps(normalized.abolish);
+  return cloneTemplateSteps(normalized.revise);
+}
+
+/**
  * 舊流程 v1 預設六關（審查員→督導→組長→執行幹事→召集人→副主任）：
  * 只供已建舊案的相容路徑與測試建 v1 案件使用；新案一律走 v3，
  * normalizeTemplateSteps／resolveApprovalTemplateSteps（預設 v3）會把組長關濾掉，
@@ -528,7 +663,8 @@ export function resolveApprovalTemplateSteps(
 /**
  * v4 公版解析（Q8 B：公版挑完後，各類別還可以再調整關卡）：
  * 類別自訂模板（settings.templates，子類→類別→預設）優先於公版；
- * 未自訂時依案由取公版（修訂／審閱→修訂鏈 8 關；制定→7 關；廢止→4 關）。
+ * 未自訂時依案由取公版（修訂／審閱→修訂鏈 8 關；制定→7 關；廢止→4 關），
+ * 公版取自 settings.publicTemplates（v1.89.56 可編存檔資料，未設定沿用常數）。
  * 自訂模板以 v4 白名單過濾（副召集人可留、副主任可留）；只有過濾／裁切後
  * 為空時才退回公版。核心關（專家 2 位／組員審核／副召集人）由編輯器儲存時
  * 檢核（validateSubCategoryFlowSteps），解析時不以缺核心關為由丟棄已存設定——
@@ -539,6 +675,7 @@ export function resolveV4TemplateSteps(
   category: string,
   subCategory: string,
   kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
+  publicTemplates?: PublicApprovalTemplates | null,
 ): DocumentApprovalTemplateStep[] {
   const custom = resolveApprovalTemplateSteps(templates, category, subCategory, "v4");
   const isDefault = (steps: DocumentApprovalTemplateStep[]): boolean =>
@@ -549,7 +686,7 @@ export function resolveV4TemplateSteps(
     const cut = v4TemplateStepsForKind(custom, kind);
     if (cut.length > 0) return cut;
   }
-  return v4TemplateStepsForKind(cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS), kind);
+  return resolvePublicTemplateSteps(publicTemplates, kind);
 }
 
 /** 依案由裁切 v4 關卡：廢止只留行政鏈；制定只留第 1 位專家；其餘全留。 */
@@ -576,8 +713,9 @@ export function v4TemplateStepsForKind(
 /** 自訂類別模板的起點：複製一份公版再調整（Q8 B，設定頁「套用公版」用）。 */
 export function deriveCategoryTemplateFromPublic(
   kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
+  publicTemplates?: PublicApprovalTemplates | null,
 ): DocumentApprovalTemplateStep[] {
-  return v4TemplateStepsForKind(cloneTemplateSteps(V4_APPROVAL_TEMPLATE_STEPS), kind);
+  return resolvePublicTemplateSteps(publicTemplates, kind);
 }
 
 /** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。
@@ -1074,7 +1212,7 @@ export function resolveIndicatorApprovalTemplateSteps(
 ): DocumentApprovalTemplateStep[] {
   const kind = args.kind ?? "修訂";
   // v4 公版＋類別調整（Q8 B）：共用設定走 resolveV4TemplateSteps（類別模板優先於公版）。
-  const shared = resolveV4TemplateSteps(settings?.templates ?? {}, "護理指標", "", kind);
+  const shared = resolveV4TemplateSteps(settings?.templates ?? {}, "護理指標", "", kind, settings?.publicTemplates);
   const indicator = settings?.indicator;
   if (!indicator || indicator.mode !== "分開設定") return shared;
   const key = indicator.splitBy === "依子類" ? (args.subCategory ?? "").trim() : (args.groupId ?? "").trim();
@@ -1095,26 +1233,16 @@ export function resolveIndicatorApprovalTemplateSteps(
   return cut.length > 0 ? cut : shared;
 }
 
-/** 指標生效的修審提醒設定（v1.89.51：全體一致的單一設定；unitKey 參數保留僅為相容，不再分單位讀取）。 */
+/**
+ * 指標生效的修審提醒設定（v1.89.56，Q2 A 合併後：文件與指標只有單一設定，
+ * 一律讀全域 review；indicator.reviewReminder 舊存值保留、不再讀取。
+ * unitKey 參數保留僅為相容）。
+ */
 export function resolveIndicatorReviewSettings(
-  settings: { indicator?: IndicatorApprovalSettings } | null | undefined,
+  settings: { review?: DocumentReviewSettings; indicator?: IndicatorApprovalSettings } | null | undefined,
   _unitKey?: string,
 ): DocumentReviewSettings {
-  const indicator = settings?.indicator;
-  const single = indicator?.reviewReminder
-    ? normalizePerCategoryReviewReminder(indicator.reviewReminder)
-    : indicator?.reviewReminders?.["共用設定"]
-      ? normalizePerCategoryReviewReminder(indicator.reviewReminders["共用設定"])
-      : DEFAULT_PER_CATEGORY_REVIEW_REMINDER;
-  const global = DEFAULT_DOCUMENT_REVIEW_SETTINGS;
-  return {
-    remindDaysBefore: single.remindDaysBefore,
-    remindTimes: single.remindDaysBefore.length,
-    overdueEscalateRole: global.overdueEscalateRole,
-    manualRemindEnabled: global.manualRemindEnabled,
-    annualReviewMonths: single.annualReviewMonths,
-    revisionIntervalMonths: single.revisionIntervalMonths,
-  };
+  return resolveReviewSettingsForCategory(settings, "");
 }
 
 /** 子類負責組別（2026-12-06 審查流程改版 v2，Q4）：
@@ -1162,8 +1290,21 @@ export interface DocumentApprovalSettings {
    * 分開設定、指標子類、單一修審提醒、分開關卡；未設定時沿用
    * DEFAULT_INDICATOR_APPROVAL_SETTINGS。
    * 可選，舊設定檔無此欄時正規化補預設值。
+   * v1.89.56：reviewReminder 舊存值保留、不再讀取（見 resolveIndicatorReviewSettings，
+   * 修審提醒以全域 review 單一設定為準）。
    */
   indicator?: IndicatorApprovalSettings;
+  /**
+   * 審核流程公版（v1.89.56，Q1 A）：制定／修訂／廢止三種關鏈，管理員可編的
+   * 存檔資料；未設定時沿用 V4_* 常數。可選，舊設定檔無此欄時正規化補常數。
+   */
+  publicTemplates?: PublicApprovalTemplates;
+  /**
+   * 審核表確認項目設定（v1.89.56，Q4 B）：模板 key → 可編確認項目清單
+   * （文字可改寫、逐項可勾不適用開關）；缺 key 者沿用 Word 2024 預設清單
+   * （見 reviewFormWizard.WORD_REVIEW_FORM_TEMPLATES）。可選，舊設定檔無此欄時為 {}。
+   */
+  reviewFormItems?: Record<string, ReviewCheckItemSetting[]>;
 }
 
 export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
@@ -1177,6 +1318,12 @@ export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
   categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS],
   reviewReminders: {},
   indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS },
+  publicTemplates: {
+    create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS),
+    revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
+    abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
+  },
+  reviewFormItems: {},
 };
 
 /**
@@ -1276,9 +1423,21 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
     categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS],
     reviewReminders: {},
     indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS },
+    publicTemplates: {
+      create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS),
+      revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
+      abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
+    },
+    reviewFormItems: {},
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
+  if (data.publicTemplates !== undefined) {
+    base.publicTemplates = normalizePublicApprovalTemplates(data.publicTemplates);
+  }
+  if (data.reviewFormItems !== undefined) {
+    base.reviewFormItems = normalizeReviewFormItems(data.reviewFormItems);
+  }
   if (data.categories !== undefined) {
     const categories = normalizeDocumentCategories(data.categories);
     if (categories.length > 0) base.categories = categories;
@@ -1335,7 +1494,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS } };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: {} };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -1345,7 +1504,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS } },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: settings.publicTemplates ?? { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: settings.reviewFormItems ?? {} },
     { merge: true },
   );
   logAudit(db(), {
@@ -1356,6 +1515,42 @@ export async function saveApprovalSettings(
     targetId: DOCUMENT_APPROVAL_SETTINGS_DOC,
     detail: "簽核模板（關卡開關／順序）、子類審核流程與審核表欄位設定、子類負責組別設定、子類設定與定期審閱設定（提醒天數／次數、年度審閱與修訂間隔月數）",
   });
+}
+
+/**
+ * 欄位級合併（純函式，v1.89.56 §4.2）：以 current 為底，只覆寫 patch 有給的
+ * 頂層欄位；indicator 為淺層合併（只改 patch.indicator 有給的欄位，
+ * 其餘沿用 current.indicator），其餘欄位原值保留。供 updateApprovalSettings
+ * 與測試共用。
+ */
+export function mergeApprovalSettingsPatch(
+  current: DocumentApprovalSettings,
+  patch: Omit<Partial<DocumentApprovalSettings>, "indicator"> & { indicator?: Partial<IndicatorApprovalSettings> },
+): DocumentApprovalSettings {
+  const { indicator, ...rest } = patch;
+  const next: DocumentApprovalSettings = { ...current, ...rest };
+  if (indicator) {
+    next.indicator = normalizeIndicatorApprovalSettings({
+      ...(current.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }),
+      ...indicator,
+    });
+  }
+  return next;
+}
+
+/**
+ * 欄位級合併寫入（v1.89.56 §4.2）：先 load 最新值再合併 patch 寫入，
+ * 不得以頁面 state 的舊快照覆寫他人欄位。各設定頁儲存一律走此函式，
+ * 不得直接以整份物件覆寫 saveApprovalSettings。
+ */
+export async function updateApprovalSettings(
+  patch: Omit<Partial<DocumentApprovalSettings>, "indicator"> & { indicator?: Partial<IndicatorApprovalSettings> },
+  actor: { id: string; name: string },
+): Promise<DocumentApprovalSettings> {
+  const current = await loadApprovalSettings();
+  const next = mergeApprovalSettingsPatch(current, patch);
+  await saveApprovalSettings(next, actor);
+  return next;
 }
 
 /** 審核軌跡（隨文件主檔存；另寫 auditLogs，見 saveGuidelineDoc）。 */

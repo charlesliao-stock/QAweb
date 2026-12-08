@@ -395,14 +395,15 @@ check("Key 對照：lib 文件 5 卡（作業標準已刪）、指標 3 卡的�
 
 check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入快照", () => {
   // v1.89.50：送審設定改在文件管理設定獨立頁（不再是文件管理頁的設定視窗）。
-  const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
+  // v1.89.56：送審設定已搬至審核設定獨立頁（文件／指標設定頁只留非審核設定）。
+  const docsPage = readFileSync(resolve(ROOT, "src/features/ReviewSettingsPage.tsx"), "utf8");
   assert(
     docsPage.includes("<SubCategoryFlowSettings"),
-    "文件管理設定獨立頁應掛載送審設定",
+    "審核設定獨立頁應掛載送審設定",
   );
   assert(
     docsPage.includes("送審設定"),
-    "文件管理設定獨立頁應以每類別方塊為送審設定入口",
+    "審核設定獨立頁應以每類別方塊為送審設定入口",
   );
   const docsListPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(
@@ -432,15 +433,16 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     indPage.includes("onGoToIndicatorSettings"),
     "總覽頁設定鈕應導向指標管理設定獨立頁",
   );
+  // v1.89.56：送審設定已搬至審核設定獨立頁（不再掛在指標管理設定獨立頁）。
   const indSettingsPage = readFileSync(
-    resolve(ROOT, "src/features/IndicatorSettingsPage.tsx"),
+    resolve(ROOT, "src/features/ReviewSettingsPage.tsx"),
     "utf8",
   );
   assert(
     indSettingsPage.includes("<SubCategoryFlowSettings"),
-    "指標管理設定獨立頁應掛載送審設定",
+    "審核設定獨立頁應掛載送審設定",
   );
-  assert(indSettingsPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
+  assert(indSettingsPage.includes("送審設定已儲存"), "審核設定儲存後應顯示送審設定已儲存");
   assert(
     indPage.includes("reviewFormFields: fieldsForIndicator,") &&
       indPage.includes("stepAssigneeDefaults: expertDefaults,") &&

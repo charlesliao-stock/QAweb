@@ -459,21 +459,25 @@ check("UI：審核作業 wizard 走 v4 五關＋副召集人回覆對象＋申�
   has(page, "由申請人代寫", "院外專家代寫說明應改為申請人代寫");
 });
 
-check("UI：關卡編輯器 v4 白名單含副召集人；設定頁套用 v4 公版", () => {
+check("UI：關卡編輯器 v4 白名單含副召集人；設定頁套用 v4 公版（v1.89.56：關卡編輯器已搬至審核設定頁）", () => {
   const editor = read("src/features/ApprovalStepsEditor.tsx");
   has(editor, "品管組副召集人", "關卡編輯器應可新增副召集人關");
   has(editor, "V4_APPROVAL_TEMPLATE_STEPS", "關卡編輯器預設應走 v4 公版");
+  const reviewSettings = read("src/features/ReviewSettingsPage.tsx");
+  // v1.89.56：審核設定頁改走 resolveV4TemplateSteps 解析公版（常數 V4_APPROVAL_TEMPLATE_STEPS 留在 documents.ts 內部）。
+  has(reviewSettings, "resolveV4TemplateSteps", "審核設定頁應以 v4 公版為預設");
+  has(reviewSettings, "審核流程公版", "審核設定頁應有審核流程公版區");
   const docSettings = read("src/features/DocumentSettingsPage.tsx");
-  has(docSettings, "V4_APPROVAL_TEMPLATE_STEPS", "文件設定頁應以 v4 公版為預設");
+  lacks(docSettings, "V4_APPROVAL_TEMPLATE_STEPS", "v1.89.56：文件設定頁不應再有審核關卡編輯（已搬至審核設定）");
   const indSettings = read("src/features/IndicatorSettingsPage.tsx");
-  has(indSettings, "V4_APPROVAL_TEMPLATE_STEPS", "指標設定頁應以 v4 公版為預設");
+  lacks(indSettings, "V4_APPROVAL_TEMPLATE_STEPS", "v1.89.56：指標設定頁不應再有審核關卡編輯（已搬至審核設定）");
 });
 
-check("版號：v1.89.55", () => {
+check("版號：v1.89.56", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.55"', "src/version.ts 應為 1.89.55");
+  has(version, '"1.89.56"', "src/version.ts 應為 1.89.56");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.55", "package.json 應為 1.89.55");
+  assert(pkg.version === "1.89.56", "package.json 應為 1.89.56");
 });
 
 console.log(`\nPASS ${pass} checks`);

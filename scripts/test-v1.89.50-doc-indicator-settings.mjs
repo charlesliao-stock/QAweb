@@ -268,9 +268,12 @@ check("7. 文件管理頁：定期修審展開區塊已移除；設定鈕導向�
   has(documentsPage, "批次審閱", "文件管理頁應保留批次審閱（清單修審排程欄位不動）");
   lacks(documentsPage, "批次定期審閱", "文件管理頁按鈕文字應統一為「批次審閱」，不再稱「批次定期審閱」");
   has(docSettingsPage, "文件類別", "文件管理設定頁應有文件類別方塊");
-  has(docSettingsPage, "修審提醒設定", "文件管理設定頁應有修審提醒設定方塊");
-  has(docSettingsPage, "提醒次數（自動等於到期提醒個數）", "修審提醒應顯示自動計算的提醒次數，不另設次數輸入欄");
-  has(docSettingsPage, "送審設定", "文件管理設定頁應有送審設定方塊");
+  // v1.89.56（設定搬移）：修審提醒與送審設定已搬至審核作業「審核設定」頁，
+  // 文件管理設定頁只留類別／子類，不留提示、不留連結（Q3 B）。
+  lacks(docSettingsPage, "修審提醒設定", "v1.89.56：文件管理設定頁不應再有修審提醒設定方塊（已搬至審核設定）");
+  lacks(docSettingsPage, "提醒次數（自動等於到期提醒個數）", "v1.89.56：文件管理設定頁不應再有修審提醒欄位");
+  lacks(docSettingsPage, "<h2>送審設定</h2>", "v1.89.56：文件管理設定頁不應再有送審設定方塊（已搬至審核設定）");
+  lacks(docSettingsPage, "設定負責小組及審核關卡", "v1.89.56：文件管理設定頁不應再有送審設定彈窗按鈕");
   lacks(docSettingsPage, "提醒次數（可設定", "修審提醒不應再有獨立次數輸入欄");
 });
 
@@ -283,13 +286,14 @@ check("7b. 指標管理頁：頁首 [+新增][+批次新增][設定]；有批次
   has(indSettingsPage, "品管組別", "指標管理設定頁應有品管組別說明");
   has(indSettingsPage, "改用「組織與人員管理」裡的品管組", "指標管理設定頁品管組別應說明共用組織與人員管理的品管組");
   lacks(indSettingsPage, "新增品管組", "指標管理設定頁不應再有品管組別編輯區");
-  has(indSettingsPage, "共用設定", "指標管理設定頁應可選共用設定");
-  has(indSettingsPage, "分開設定", "指標管理設定頁應可選分開設定");
-  has(indSettingsPage, "依品管組", "分開設定時應可選依品管組");
-  has(indSettingsPage, "依子類", "分開設定時應可選依子類");
+  // v1.89.56（設定搬移）：送審方式與修審提醒已搬至審核作業「審核設定」頁，
+  // 指標管理設定頁只留品管組別對照與指標子類，不留提示、不留連結（Q3 B）。
+  lacks(indSettingsPage, "送審設定方式", "v1.89.56：指標管理設定頁不應再有送審設定方式（已搬至審核設定）");
+  lacks(indSettingsPage, "分開設定的維度", "v1.89.56：指標管理設定頁不應再有分開設定維度（已搬至審核設定）");
+  lacks(indSettingsPage, "修審提醒設定", "v1.89.56：指標管理設定頁不應再有修審提醒設定方塊（已搬至審核設定）");
 });
 
-check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.55", () => {
+check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.56", () => {
   has(app, '"document-settings"', "App 應有文件管理設定路由");
   has(app, '"indicator-settings"', "App 應有指標管理設定路由");
   has(app, "DocumentSettingsPage", "App 應載入文件管理設定頁");
@@ -297,8 +301,8 @@ check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩
   has(ui, '"document-settings"', "頁首文案應有文件管理設定");
   has(ui, '"indicator-settings"', "頁首文案應有指標管理設定");
   lacks(css, "margin-right: 34px", "文件清單方塊不應再右收 34px（應與篩選器同寬）");
-  assert(versionTs.includes('VERSION = "1.89.55"'), "src/version.ts 應為 1.89.55");
-  assert(pkg.version === "1.89.55", "package.json 應為 1.89.55");
+  assert(versionTs.includes('VERSION = "1.89.56"'), "src/version.ts 應為 1.89.56");
+  assert(pkg.version === "1.89.56", "package.json 應為 1.89.56");
 });
 
 console.log(`\nPASS ${pass} checks`);

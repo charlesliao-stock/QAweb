@@ -67,6 +67,10 @@ import {
   type ApprovalScope,
   type OrgUserInput,
 } from "./orgStructure";
+import {
+  normalizeReviewCheckItems,
+  type ReviewFormCheckItem,
+} from "./reviewFormWizard";
 
 export const REVIEW_CASES_COLLECTION = "reviewCases";
 
@@ -292,6 +296,13 @@ export interface ReviewCase {
    * normalize 補全部顯示。
    */
   reviewFormFields: ReviewFormFieldSettings;
+  /**
+   * 建案時快照的確認項目文字（v1.89.56，Q4 B）：生效的確認項目清單
+   * （設定值或 Word 2024 預設，含文字＋逐項不適用開關）；管理員改寫
+   * 設定文字後，舊案仍照此快照走完。無快照的舊案為空陣列，wizard
+   * 改讀程式常數（建案當時的文字）。
+   */
+  checkItems: ReviewFormCheckItem[];
   /** 組長指派的審查員（Q10 A，一位；指派完成才進審核中）。 */
   assignedReviewerId: string;
   assignedReviewerName: string;
@@ -434,6 +445,8 @@ export function expertPicksValid(picks: ExpertPick[]): boolean {
  * 專家格數＝流程模板專家關數（修訂／審閱 2 格、制定 1 格），
  * 系統內候選或手填院外寫入專家關的預設承接人。
  * - 系統內：須在候選名單內（資格不符或已停用擋下），寫入職編＋姓名。
+ *   candidatesByPick 有給時逐格核對（v1.89.56：第 1 位含主治醫師、
+ *   第 2 位只列部定教職或 N4，兩格資格不同）；未給時全格共用同一份名單。
  * - 院外：姓名必填，寫入姓名＋資格／所屬單位、assigneeExternal 為 true，
  *   assigneeId 留空（不編造職編）；審查時走既有簽名／代寫機制
  *   （reviewAuthMode 為 sign，幹事／管理員代寫）。
@@ -444,6 +457,7 @@ export function resolveExpertAssigneeDefaults(
   expertIndexes: number[],
   baseDefaults: StepAssigneeDefault[],
   candidates: OrgUserInput[],
+  candidatesByPick?: OrgUserInput[][],
 ): { ok: boolean; reason: string; defaults?: StepAssigneeDefault[] } {
   if (expertIndexes.length < 1) {
     return { ok: false, reason: "本案流程模板無專家關，請檢查子類流程設定。" };
@@ -456,9 +470,11 @@ export function resolveExpertAssigneeDefaults(
     return { ok: false, reason: `請選定 ${expected} 位專家（系統內自選或手填院外專家），再送出。` };
   }
   const resolved: StepAssigneeDefault[] = [];
-  for (const pick of picks) {
+  for (let pickIndex = 0; pickIndex < picks.length; pickIndex++) {
+    const pick = picks[pickIndex]!;
     if (pick.source === "internal") {
-      const user = candidates.find((candidate) => candidate.staffId === pick.staffId.trim());
+      const pool = candidatesByPick?.[pickIndex] ?? candidates;
+      const user = pool.find((candidate) => candidate.staffId === pick.staffId.trim());
       if (!user) {
         return { ok: false, reason: "所選專家不在候選名單（資格不符或已停用），請重新選擇。" };
       }
@@ -521,6 +537,8 @@ export function buildReviewCase(args: {
   templateSteps: DocumentApprovalTemplateStep[];
   /** 建案時快照的審核表欄位設定（未傳＝全部顯示）；流程 key 未傳時由呼叫端補。 */
   reviewFormFields?: ReviewFormFieldSettings;
+  /** 建案時快照的確認項目文字（v1.89.56：設定值或 Word 預設；未傳＝空陣列，舊案相容）。 */
+  checkItems?: ReviewFormCheckItem[];
   flowKey?: string;
   /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"；舊案相容時傳 "v2"／"v1"）。 */
   flowVersion?: ReviewFlowVersion;
@@ -626,6 +644,7 @@ export function buildReviewCase(args: {
     approvalSteps,
     flowKey: args.flowKey ?? "",
     reviewFormFields: args.reviewFormFields ? normalizeReviewFormFields(args.reviewFormFields) : defaultReviewFormFields(),
+    checkItems: normalizeReviewCheckItems(args.checkItems ?? []),
     assignedReviewerId: "",
     assignedReviewerName: "",
     assignedBy: "",
@@ -686,6 +705,8 @@ export function buildReviewCaseForDoc(
   openCases: ReviewCase[] = [],
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
+    /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
+    checkItems?: ReviewFormCheckItem[];
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
@@ -759,6 +780,7 @@ export function buildReviewCaseForDoc(
     docStatusBefore: item.status,
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
+    checkItems: options?.checkItems,
     flowKey: templateKeyFor(item.category, item.subCategory),
     flowVersion,
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
@@ -1826,6 +1848,8 @@ export function buildReviewCaseForIndicator(
   openCases: ReviewCase[] = [],
   options?: {
     reviewFormFields?: ReviewFormFieldSettings;
+    /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
+    checkItems?: ReviewFormCheckItem[];
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
@@ -1877,6 +1901,7 @@ export function buildReviewCaseForIndicator(
     docStatusBefore: item.status,
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
+    checkItems: options?.checkItems,
     flowKey: templateKeyFor("護理指標", item.subCategory),
     flowVersion: options?.flowVersion ?? "v3",
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
@@ -2120,6 +2145,7 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     approvalSteps: normalizeApprovalSteps(data.approvalSteps),
     flowKey: asString(data.flowKey),
     reviewFormFields: normalizeReviewFormFields(data.reviewFormFields),
+    checkItems: normalizeReviewCheckItems(data.checkItems),
     assignedReviewerId: asString(data.assignedReviewerId),
     assignedReviewerName: asString(data.assignedReviewerName),
     assignedBy: asString(data.assignedBy),

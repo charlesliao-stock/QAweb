@@ -22,7 +22,7 @@ import { useEffect, useState } from "react";
 import {
   normalizeResponsibleGroups,
   resolveResponsibleGroup,
-  saveApprovalSettings,
+  updateApprovalSettings,
   templateKeyFor,
   type DocumentApprovalSettings,
   type SubCategoryFlowTarget,
@@ -241,6 +241,8 @@ export default function SubCategoryFlowSettings({
   /**
    * 新規六類方塊儲存：只寫入該類的負責組別（settings.responsibleGroups[key]），
    * 不動 templates／reviewFormFields；皆空＝刪除該類設定（退回依文件自動帶入）。
+   * v1.89.56：走 updateApprovalSettings 欄位級合併寫入（先讀最新值再合併），
+   * 不以頁面舊快照覆寫他人欄位。
    */
   const saveGroupSetting = async () => {
     if (!settings || !groupTarget) {
@@ -259,8 +261,10 @@ export default function SubCategoryFlowSettings({
       } else {
         delete nextResponsibleGroups[groupKey];
       }
-      const next = { ...settings, responsibleGroups: nextResponsibleGroups };
-      await saveApprovalSettings(next, actor);
+      const next = await updateApprovalSettings(
+        { responsibleGroups: nextResponsibleGroups },
+        actor,
+      );
       onSaved(next);
       setGroupTarget(null);
       setGroupKey("");

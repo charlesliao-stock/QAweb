@@ -377,17 +377,33 @@ export const EXPERT_QUALIFICATION_KEYWORDS = [
   "N4",
 ] as const;
 
-export function isExpertQualified(user: OrgUserInput): boolean {
+/**
+ * 第 2 位專家資格（v1.89.56，Word 2024 審查表：只列教育部部定教職或
+ * 護理層級 N4，不含醫療科主治醫師；第 1 位含主治醫師，兩位不得擅自改成同一套）。
+ */
+export const EXPERT_SECOND_QUALIFICATION_KEYWORDS = [
+  "教授",
+  "副教授",
+  "助理教授",
+  "講師",
+  "N4",
+] as const;
+
+export function isExpertQualified(user: OrgUserInput, slot: "first" | "second" = "first"): boolean {
   const title = user.title ?? "";
   const roles = user.memberships.flatMap((m) => m.roles);
-  return EXPERT_QUALIFICATION_KEYWORDS.some(
+  const keywords = slot === "second" ? EXPERT_SECOND_QUALIFICATION_KEYWORDS : EXPERT_QUALIFICATION_KEYWORDS;
+  return keywords.some(
     (keyword) => title.includes(keyword) || roles.some((role) => role.includes(keyword)),
   );
 }
 
 /** 專家候選名單（v3，Q1 A）：符合資格者全列，停用者排除（v1.89.43 Q6）。 */
-export function findExpertCandidates(users: OrgUserInput[]): OrgUserInput[] {
-  return users.filter((u) => u.status !== "停用" && isExpertQualified(u));
+export function findExpertCandidates(
+  users: OrgUserInput[],
+  slot: "first" | "second" = "first",
+): OrgUserInput[] {
+  return users.filter((u) => u.status !== "停用" && isExpertQualified(u, slot));
 }
 
 /** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */

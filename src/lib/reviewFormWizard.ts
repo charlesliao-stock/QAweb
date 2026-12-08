@@ -32,7 +32,15 @@
  * 大綱變體以 appliesToSubCategories 對照子類（子類為空或無法對應時
  * 全部顯示，不擅自排除）。
  */
-import type { DocumentApprovalStep, ReviewFormFieldSettings } from "./documents";
+import {
+  REQUIRED_REVIEW_CHECK_ITEM_IDS,
+  REVIEW_CONFIRM_ITEMS,
+  resolveReviewFormItems,
+  type DocumentApprovalSettings,
+  type DocumentApprovalStep,
+  type ReviewCheckItemGroup,
+  type ReviewFormFieldSettings,
+} from "./documents";
 import type { ReviewCase } from "./reviewCases";
 
 /** 六關 id（示意圖順序；v4 以 professional1／professional2 取代 public／professional）。 */
@@ -65,18 +73,10 @@ export const V4_WIZARD_STEP_LABELS: { id: WizardStepId; label: string }[] = [
 ];
 
 /** 確認事項必要項目（v4：不可勾不適用；其餘項目可勾不適用，見 confirmStepProgress）。 */
-export const REQUIRED_CHECK_ITEM_IDS: readonly string[] = ["content", "public-validity"];
+export const REQUIRED_CHECK_ITEM_IDS: readonly string[] = REQUIRED_REVIEW_CHECK_ITEM_IDS;
 
 /** 確認項目群組（與 documents.ts REVIEW_CONFIRM_ITEMS 對應）。 */
-export type ReviewFormCheckGroup =
-  | "大綱"
-  | "編排"
-  | "日期"
-  | "字型"
-  | "參考資料"
-  | "內容"
-  | "衛教表面效度"
-  | "圖／照片／影片／音樂來源";
+export type ReviewFormCheckGroup = ReviewCheckItemGroup;
 
 export interface ReviewFormCheckItem {
   id: string;
@@ -89,6 +89,11 @@ export interface ReviewFormCheckItem {
    * 未列時一律適用；子類為空或無法對應時亦視為適用（不擅自排除，改由人工標不適用）。
    */
   appliesToSubCategories?: string[];
+  /**
+   * 是否可勾不適用（v1.89.56，Q4 B：逐項開關，存於設定／案件快照）；
+   * 未填＝可勾（必要項目除外，見 confirmStepProgress 與正規化）。
+   */
+  canBeNotApplicable?: boolean;
 }
 
 export interface ReviewFormTemplate {
@@ -401,6 +406,136 @@ export function resolveReviewFormTemplate(category: string): ReviewFormTemplate 
 }
 
 /**
+ * Word 2024 版確認項目預設清單（v1.89.56，§7.3 定稿來源：
+ * workspace/user/files/202401_____-.docx「護理標準文件審查表」，
+ * 表單版本 2024/01）。程式版 REVIEW_FORM_TEMPLATES 只作對照，不得當成定稿。
+ * 與程式版的文字差異（§7.4）：
+ * - media-copyright：補上攝影／錄音（Word：有繪圖／拍照／攝影／錄音者）。
+ * - media-portrait：採 Word 寫法（含聲音、其他個人資料與註1）。
+ * - date-rule：加 Word 前綴「制定／修訂／審閱日期正確：」。
+ * - font：去程式前綴「字型正確：」，採 Word 原文（衛教版字型文字不同，不覆蓋）。
+ * - outline-specialty：採 Word 原文（「治療整體性護理目標」無頓號，照原文貼上）。
+ * 程式多出的兩項（§7.5 第 2 點，待使用者確認是否保留）：衛教
+ * media-source「圖／照片／影片／音樂來源已註明」與衛教版 content
+ * 「用語適合民眾閱讀」，本版先保留原樣、不得靜默刪除。
+ * 範例填寫值（護理-腫瘤-3-0029、非黑色素瘤皮膚癌照護標準、9B、廖O凱、
+ * 114/10/31）不得出現在預設清單。
+ */
+const WORD_TEXT_OVERRIDES: { id: string; from: string; to: string }[] = [
+  {
+    id: "media-copyright",
+    from: "有繪圖／拍照者，須附著作權轉讓同意書。",
+    to: "有繪圖／拍照／攝影／錄音者，須附著作權轉讓同意書。",
+  },
+  {
+    id: "media-portrait",
+    from: "拍照內有拍攝模特，須附肖像授權同意書（照片、影片中可直接或間接識別特定人物時）。",
+    to: "拍照／攝影內有拍攝模特註1，須附肖像授權同意書（註1：照片、影片中有聲音、其他個人資料，可以被直接或間接識別是特定人物時）。",
+  },
+  {
+    id: "date-rule",
+    from: "修訂時，修訂與審閱日期相同；審閱時，審閱日期更新。",
+    to: "制定／修訂／審閱日期正確：修訂時，修訂與審閱日期相同；審閱時，審閱日期更新。",
+  },
+  {
+    id: "font",
+    from: "字型正確：中文字型一律為「標楷體」，英文及數字字型一律為「Times New Roman」。",
+    to: "中文字型一律為「標楷體」，英文及數字字型一律為「Times New Roman」。",
+  },
+  {
+    id: "outline-specialty",
+    from: "專科照護標準：定義、病因、臨床表徵／併發症、診斷／檢查、治療、整體性護理目標、護理評估、護理照護原則（護理健康問題、護理原則）、參考資料。",
+    to: "專科照護標準：定義、病因、臨床表徵／併發症、診斷／檢查、治療整體性護理目標、護理評估、護理照護原則（護理健康問題、護理原則）、參考資料。",
+  },
+];
+
+function withWordText(template: ReviewFormTemplate): ReviewFormTemplate {
+  return {
+    ...template,
+    items: template.items.map((item) => {
+      const override = WORD_TEXT_OVERRIDES.find(
+        (entry) => entry.id === item.id && entry.from === item.text,
+      );
+      return {
+        ...item,
+        ...(override ? { text: override.to } : {}),
+        canBeNotApplicable: !REQUIRED_CHECK_ITEM_IDS.includes(item.id),
+      };
+    }),
+  };
+}
+
+/** Word 2024 版各類別審核表模板（預設清單；公告管道維持程式現行區分，見 §7.4 第 8 點）。 */
+export const WORD_REVIEW_FORM_TEMPLATES: Record<string, ReviewFormTemplate> = Object.fromEntries(
+  Object.entries(REVIEW_FORM_TEMPLATES).map(([key, template]) => [key, withWordText(template)]),
+);
+
+/** 依類別取 Word 2024 版模板；未知類別用通用模板（Word 文字版）。 */
+export function resolveWordReviewFormTemplate(category: string): ReviewFormTemplate {
+  return (
+    WORD_REVIEW_FORM_TEMPLATES[category.trim()] ?? withWordText(GENERIC_REVIEW_FORM_TEMPLATE)
+  );
+}
+
+/**
+ * 生效的確認項目（v1.89.56）：已存的審核表設定優先（子類→類別→預設），
+ * 未設定者沿用 Word 2024 預設清單。回傳複本，呼叫端可再調整。
+ */
+export function resolveEffectiveReviewCheckItems(
+  settings: DocumentApprovalSettings | null | undefined,
+  category: string,
+  subCategory: string,
+): ReviewFormCheckItem[] {
+  const stored = resolveReviewFormItems(settings, category, subCategory);
+  if (stored) return stored.map((item) => ({ ...item }));
+  return resolveWordReviewFormTemplate(category).items.map((item) => ({ ...item }));
+}
+
+/**
+ * 依案件快照取審核表模板（v1.89.56，Q4 B）：建案時已快照確認項目文字者
+ * 用快照文字（管理員改寫後舊案不跟著變）；無快照的舊案沿用程式常數
+ * （建案當時的文字）。公告管道／民眾簽名關沿用程式模板。
+ */
+export function resolveCaseReviewFormTemplate(
+  checkItems: ReviewFormCheckItem[] | null | undefined,
+  category: string,
+): ReviewFormTemplate {
+  const base = resolveReviewFormTemplate(category);
+  if (!checkItems || checkItems.length === 0) return base;
+  return { ...base, items: checkItems.map((item) => ({ ...item })) };
+}
+
+/** 正規化案件快照的確認項目（缺 id／空文字／未知群組者捨棄，必要項目鎖定不可不適用）。 */
+export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReviewFormCheckItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (!id || !text) continue;
+    const group = typeof row.group === "string" ? row.group : "";
+    if (!(REVIEW_CONFIRM_ITEMS as readonly string[]).includes(group)) continue;
+    const applies = Array.isArray(row.appliesToSubCategories)
+      ? (row.appliesToSubCategories as unknown[])
+          .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+          .map((item) => item.trim())
+      : [];
+    const locked = REQUIRED_CHECK_ITEM_IDS.includes(id);
+    out.push({
+      id,
+      group: group as ReviewFormCheckGroup,
+      kind: row.kind === "common" ? "common" : "specific",
+      text,
+      ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
+      canBeNotApplicable: locked ? false : row.canBeNotApplicable !== false,
+    });
+  }
+  return out;
+}
+
+/**
  * 案內快照轉接為 wizard 確認項目（唯一欄位設定模型見 documents.ts）：
  * - 設定為 null／undefined（舊案無快照）→ 全部項目顯示。
  * - confirmItems 以群組為 key（與 REVIEW_CONFIRM_ITEMS 同名）；群組值為 false 即濾掉該群組
@@ -539,7 +674,14 @@ function confirmStepProgress(
     const isDone = (item: ReviewFormCheckItem): boolean => {
       const row = stateById.get(item.id);
       if (row?.checked === true) return true;
-      if (row?.notApplicable === true && !REQUIRED_CHECK_ITEM_IDS.includes(item.id)) return true;
+      // v1.89.56：逐項不適用開關（設定／快照的 canBeNotApplicable）與必要項目
+      // 雙重把關——設定關掉不適用或為必要項目者，勾不適用也不算完成。
+      if (
+        row?.notApplicable === true &&
+        !REQUIRED_CHECK_ITEM_IDS.includes(item.id) &&
+        item.canBeNotApplicable !== false
+      )
+        return true;
       return false;
     };
     const signatureNeeded = opts.template?.publicSignature === true;

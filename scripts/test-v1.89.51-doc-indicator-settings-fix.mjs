@@ -67,6 +67,8 @@ const documentsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx
 const indicatorsPage = readFileSync(resolve(ROOT, "src/features/IndicatorsPage.tsx"), "utf8");
 const docSettingsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
 const indSettingsPage = readFileSync(resolve(ROOT, "src/features/IndicatorSettingsPage.tsx"), "utf8");
+// v1.89.56：修審提醒與送審設定已搬至審核設定頁。
+const reviewSettingsPage = readFileSync(resolve(ROOT, "src/features/ReviewSettingsPage.tsx"), "utf8");
 const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
 const versionTs = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
 const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
@@ -152,22 +154,26 @@ check("5b. 指標設定頁：左品管組供對照不可編輯、右子類可編
 });
 
 /* ---------- 5c. 修審提醒：單一設定 ---------- */
-check("5c. 兩設定頁修審提醒皆為單一設定（全類別／全體一致一項）", () => {
-  for (const [name, text, phrase] of [["文件設定頁", docSettingsPage, "全類別一致"], ["指標設定頁", indSettingsPage, "全體一致"]]) {
+// v1.89.56：修審提醒已搬至審核設定頁（文件與指標共用同一套）；文件／指標設定頁不再有提醒欄位。
+check("5c. 修審提醒為單一設定（審核設定頁一項，文件／指標設定頁皆無）", () => {
+  assert(
+    countOccurrences(reviewSettingsPage, "到期提醒（天，到期前幾天，以頓號分隔）") === 1,
+    `審核設定頁：修審提醒到期提醒欄位應只有一項，實際 ${countOccurrences(reviewSettingsPage, "到期提醒（天，到期前幾天，以頓號分隔）")} 項`,
+  );
+  has(reviewSettingsPage, "文件與指標共用同一套設定", "審核設定頁：修審提醒應明示文件與指標共用同一套");
+  has(reviewSettingsPage, "提醒次數（自動等於到期提醒個數）", "審核設定頁：修審提醒應顯示自動計算的提醒次數");
+  for (const [name, text] of [["文件設定頁", docSettingsPage], ["指標設定頁", indSettingsPage]]) {
     assert(
-      countOccurrences(text, "到期提醒（天，到期前幾天，以頓號分隔）") === 1,
-      `${name}：修審提醒到期提醒欄位應只有一項，實際 ${countOccurrences(text, "到期提醒（天，到期前幾天，以頓號分隔）")} 項`,
+      countOccurrences(text, "到期提醒（天，到期前幾天，以頓號分隔）") === 0,
+      `${name}：修審提醒已搬走，不應再有到期提醒欄位`,
     );
-    has(text, phrase, `${name}：修審提醒應明示${phrase}`);
-    has(text, "提醒次數（自動等於到期提醒個數）", `${name}：修審提醒應顯示自動計算的提醒次數`);
+    lacks(text, "每個文件類別各一套", `${name}不應再有每類別各一套的修審提醒`);
+    lacks(text, "reminders[label]", `${name}不應再有每類別提醒草稿`);
+    lacks(text, "reviewReminders: nextReviewReminders", `${name}儲存時不應再寫入每類別提醒`);
   }
-  lacks(docSettingsPage, "每個文件類別各一套", "文件設定頁不應再有每類別各一套的修審提醒");
-  lacks(docSettingsPage, "reminders[label]", "文件設定頁不應再有每類別提醒草稿");
-  lacks(docSettingsPage, "reviewReminders: nextReviewReminders", "文件設定頁儲存時不應再寫入每類別提醒");
-  has(docSettingsPage, "reviewReminders: {}", "文件設定頁儲存時應清空舊的每類別提醒存值");
+  lacks(reviewSettingsPage, "reviewReminders: {}", "審核設定頁儲存時不清空舊的每類別提醒存值（舊值原地保留、不再讀取）");
   lacks(indSettingsPage, "每個分開單位各一套", "指標設定頁不應再有每分開單位各一套");
   lacks(indSettingsPage, "reminders[unit.key]", "指標設定頁不應再有每單位提醒草稿");
-  has(indSettingsPage, "reviewReminders: {}", "指標設定頁儲存時應清空舊的每單位提醒存值");
 });
 
 check("5d. 修審提醒解析：單一設定為準，舊的每類別／每單位存值不再讀取", () => {
@@ -193,27 +199,28 @@ check("5d. 修審提醒解析：單一設定為準，舊的每類別／每單位
     reviewReminder: { remindDaysBefore: [14, 7], annualReviewMonths: 6, revisionIntervalMonths: 24 },
   });
   const resolvedCustom = lib.resolveIndicatorReviewSettings({ indicator: custom }, "g1");
-  assert(eq(resolvedCustom.remindDaysBefore, [14, 7]), "指標單一修審提醒設定有值時應以該值為準");
-  assert(resolvedCustom.annualReviewMonths === 6 && resolvedCustom.revisionIntervalMonths === 24, "指標單一修審提醒間隔應以設定值為準");
+  // v1.89.56：指標舊的 reviewReminder 存值不再讀取，改以文件單一設定（此處未給 → 預設 [30]／12／36）為準。
+  assert(eq(resolvedCustom.remindDaysBefore, [30]), "指標舊的單一修審提醒存值不再讀取，應改讀文件單一設定預設值");
+  assert(resolvedCustom.annualReviewMonths === 12 && resolvedCustom.revisionIntervalMonths === 36, "指標舊的單一修審提醒間隔不再讀取，應為預設 12／36 個月");
 });
 
 /* ---------- 5e. 送審設定彈窗 ---------- */
-check("5e. 兩設定頁送審設定：每類別／每單位一個方塊＋[設定負責小組及審核關卡] 彈窗按鈕", () => {
-  for (const [name, text] of [["文件設定頁", docSettingsPage], ["指標設定頁", indSettingsPage]]) {
-    has(text, "設定負責小組及審核關卡", `${name}：送審設定方塊內應有 [設定負責小組及審核關卡] 按鈕`);
-    has(text, "subcat-flow-grid", `${name}：送審設定應為每類別／每單位一個方塊`);
-    has(text, "SubCategoryFlowSettings", `${name}：彈窗內應沿用 SubCategoryFlowSettings 設定負責小組`);
-    has(text, "ApprovalStepsEditor", `${name}：彈窗內應沿用 ApprovalStepsEditor 設定審核關卡`);
-    has(text, "<Modal", `${name}：送審設定應開彈窗`);
-  }
-  has(docSettingsPage, "預設全部關卡都有", "文件設定頁彈窗說明應載明預設全部關卡都有");
-  has(indSettingsPage, "預設全部關卡都有", "指標設定頁彈窗說明應載明預設全部關卡都有");
+// v1.89.56：送審設定已搬至審核設定頁；每類別／每單位一個方塊＋[設定審核關卡] 彈窗按鈕（負責小組另在同頁 (1) 區設定）。
+check("5e. 審核設定頁送審設定：每類別／每單位一個方塊＋[設定審核關卡] 彈窗按鈕", () => {
+  has(reviewSettingsPage, "設定審核關卡", "審核設定頁：送審設定方塊內應有 [設定審核關卡] 按鈕");
+  has(reviewSettingsPage, "subcat-flow-grid", "審核設定頁：送審設定應為每類別／每單位一個方塊");
+  has(reviewSettingsPage, "SubCategoryFlowSettings", "審核設定頁：應沿用 SubCategoryFlowSettings 設定負責小組");
+  has(reviewSettingsPage, "ApprovalStepsEditor", "審核設定頁：彈窗內應沿用 ApprovalStepsEditor 設定審核關卡");
+  has(reviewSettingsPage, "<Modal", "審核設定頁：送審設定應開彈窗");
+  has(reviewSettingsPage, "預設全部關卡都有", "審核設定頁彈窗說明應載明預設全部關卡都有");
+  lacks(docSettingsPage, "設定審核關卡", "文件設定頁不應再有送審設定彈窗按鈕（已搬至審核設定）");
+  lacks(indSettingsPage, "設定審核關卡", "指標設定頁不應再有送審設定彈窗按鈕（已搬至審核設定）");
 });
 
 /* ---------- 6. 版號 ---------- */
-check("6. 版號 v1.89.55（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.55"'), "src/version.ts 應為 1.89.55");
-  assert(pkg.version === "1.89.55", "package.json 應為 1.89.55");
+check("6. 版號 v1.89.56（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.56"'), "src/version.ts 應為 1.89.56");
+  assert(pkg.version === "1.89.56", "package.json 應為 1.89.56");
   assert(versionTs.includes('BUILD_DATE = "2026-12-09"'), "BUILD_DATE 應為 2026-12-09");
 });
 

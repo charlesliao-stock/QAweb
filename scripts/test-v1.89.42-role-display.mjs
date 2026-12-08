@@ -200,9 +200,9 @@ check("6b. 成員列以 groupQiLabels 推導兩欄、以 displayRoleName 顯示�
 check("6c. 角色清單表用顯示名", () => {
   assert(panels.includes("{displayRoleName(row.name)}"), "角色清單表須用顯示名");
 });
-check("6d. 版號 v1.89.55", () => {
+check("6d. 版號 v1.89.56", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.55"'), "版號 v1.89.55");
+  assert(version.includes('VERSION = "1.89.56"'), "版號 v1.89.56");
 });
 
 console.log(`\nPASS (${pass} checks)`);

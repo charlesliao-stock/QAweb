@@ -89,7 +89,7 @@ import {
 import {
   computeWizardProgress,
   isReviewFormReadyForLeader,
-  resolveReviewFormTemplate,
+  resolveCaseReviewFormTemplate,
   resolveWizardCheckItems,
   reviewAuthMode,
   REQUIRED_CHECK_ITEM_IDS,
@@ -422,7 +422,8 @@ export function MyReviewPage({
       item.targetKind === "指標"
         ? (targetIndicator?.subCategory ?? "")
         : (targetDoc?.subCategory ?? "");
-    const template = resolveReviewFormTemplate(category);
+    // v1.89.56：有建案快照者用快照文字（管理員改寫後舊案不跟著變），無快照的舊案沿用程式常數。
+    const template = resolveCaseReviewFormTemplate(item.checkItems, category);
     const formFields = normalizeReviewFormFields(item.reviewFormFields);
     // v1.89.47（新需求 1）：確認項目只顯示與該子類相關者（子類篩選在轉接時完成）。
     const fields = resolveWizardCheckItems(template, formFields, subCategory);
@@ -2072,19 +2073,6 @@ export function MyReviewPage({
                   placeholder="廢止案填寫廢止理由"
                 />
               </label>
-              {!isV4 && (
-                <label className="form-field">
-                  影響範圍
-                  <input
-                    className="text-input"
-                    value={submissionDraft.impactScope}
-                    onChange={(event) =>
-                      setSubmissionDraft((current) => ({ ...current, impactScope: event.target.value }))
-                    }
-                    placeholder="影響範圍"
-                  />
-                </label>
-              )}
               <label className="form-field">
                 替代文件（僅廢止用）
                 <input
@@ -2125,12 +2113,6 @@ export function MyReviewPage({
                 <p>
                   <b>廢止理由：</b>
                   {item.abolishReason}
-                </p>
-              )}
-              {item.impactScope && !isV4 && (
-                <p>
-                  <b>影響範圍：</b>
-                  {item.impactScope}
                 </p>
               )}
               {isV4 && item.needsLinkedIndicatorRevision !== undefined && (
@@ -2239,7 +2221,7 @@ export function MyReviewPage({
                         {notApplicable ? "（不適用）" : ""}
                       </span>
                     </button>
-                    {isV4 && !required && (
+                    {isV4 && !required && field.canBeNotApplicable !== false && (
                       <button
                         type="button"
                         className="button button-outline"

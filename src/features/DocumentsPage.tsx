@@ -176,6 +176,7 @@ import {
   type ReviewCaseKind,
 } from "../lib/reviewCases";
 import { uploadReviewAttachment } from "../lib/reviewAttachments";
+import { resolveEffectiveReviewCheckItems } from "../lib/reviewFormWizard";
 
 type SortKey = "code" | "name" | "category" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
@@ -303,7 +304,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
             aria-label={label}
           >
             <option value="">（請選專家）</option>
-            {findExpertCandidates(reviewFormUsers)
+            {findExpertCandidates(reviewFormUsers, index === 0 ? "first" : "second")
               .filter((user) => user.staffId !== otherStaffId)
               .map((user) => (
                 <option key={user.staffId} value={user.staffId}>
@@ -822,9 +823,11 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       (id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id,
     );
     // v4：公版＋類別調整解析（Q8 B；依案由取公版：修訂 8 關／制定 7 關／廢止 4 關）。
-    const stepsForDoc = resolveV4TemplateSteps(settings?.templates ?? {}, item.category, item.subCategory, kind);
+    const stepsForDoc = resolveV4TemplateSteps(settings?.templates ?? {}, item.category, item.subCategory, kind, settings?.publicTemplates);
     // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
     const fieldsForDoc = resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory);
+    // v1.89.56：建案時快照確認項目文字（設定值或 Word 2024 預設；管理員改寫後舊案不跟著變）。
+    const checkItemsForDoc = resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory);
     // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForDoc 內，
     // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
     // v4 Q11 A：督導由系統自動配對申請人所屬督導（同單位＞同品管組＞全院）。
@@ -841,7 +844,12 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     // 其餘 2 位。未選齊／重複／不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
     let expertDefaults = stepAssigneeDefaults;
     if (kind !== "廢止") {
-      const expertCandidates = findExpertCandidates(reviewFormUsers);
+      // v1.89.56：專家第 1 位含主治醫師，第 2 位只列部定教職或 N4（Word 2024），兩格逐格核對。
+      const expertCandidatesByPick = [
+        findExpertCandidates(reviewFormUsers, "first"),
+        findExpertCandidates(reviewFormUsers, "second"),
+      ];
+      const expertCandidates = expertCandidatesByPick[0];
       const expertIndexes = stepsForDoc
         .map((step, index) => ({ step, index }))
         .filter(({ step }) => step.role === "專家")
@@ -851,6 +859,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
         expertIndexes,
         stepAssigneeDefaults,
         expertCandidates,
+        expertCandidatesByPick,
       );
       if (!resolved.ok || !resolved.defaults) {
         setError(resolved.reason);
@@ -875,6 +884,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       approvalCases,
       {
         reviewFormFields: fieldsForDoc,
+        checkItems: checkItemsForDoc,
         stepAssigneeDefaults: expertDefaults,
         responsibleGroup,
         flowVersion: "v4",

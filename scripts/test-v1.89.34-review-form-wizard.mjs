@@ -516,7 +516,8 @@ check("接線：待我審核頁含 wizard（進度條／關卡導覽／上一關
   const myReview = readFileSync(join(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
   for (const needle of [
     "computeWizardProgress",
-    "resolveReviewFormTemplate",
+    // v1.89.56：待我審核頁改走案件快照解析（resolveCaseReviewFormTemplate），不再直接呼叫 resolveReviewFormTemplate。
+    "resolveCaseReviewFormTemplate",
     "reviewAuthMode",
     "review-wizard",
     "整體進度",
