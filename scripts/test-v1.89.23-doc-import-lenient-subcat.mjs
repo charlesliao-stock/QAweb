@@ -83,7 +83,7 @@ check("錯誤列不擋整批：混合檔只有編號未填擋列，其餘列皆�
   assert(valid.length === 5, `應通過 5 列，實為 ${valid.length} 列`);
   assert(errors.length === 1 && errors[0].includes("編號未填"), `應只擋編號未填 1 列，實為 ${errors.join("｜")}`);
   assert(skipped.length === 0, "無重複編號，不應有跳過");
-  assert(warnings.some((w) => w.includes("L-002") && w.includes("不在五類")), "類別錯誤列應列警告");
+  assert(warnings.some((w) => w.includes("L-002") && w.includes("不在文件類別清單")), "類別錯誤列應列警告");
   assert(valid.find((item) => item.code === "L-002")?.category === "照護標準", "類別錯誤列應預設照護標準");
   assert(warnings.some((w) => w.includes("L-003") && w.includes("版次")), "版次錯誤列應列警告");
   assert(warnings.some((w) => w.includes("L-004") && w.includes("狀態")), "狀態錯誤列應列警告");
@@ -230,24 +230,30 @@ check("未傳 subCategories 時匯入驗證用預設值（舊行為不斷）", (
 
 /* ---------------- 靜態接線：設定頁、表單、匯入、寫入 ---------------- */
 
-check("設定頁：管理員設定區有「子類設定」小節、與模板同一顆儲存按鈕", () => {
-  assert(page.includes("子類設定"), "設定區應有「子類設定」小節");
-  assert(page.includes("簽核模板與定期審閱設定（管理員）"), "子類設定應在「設定」視窗的簽核模板與定期審閱設定區內（v1.89.30 移入設定視窗）");
+// v1.89.50：子類設定改在文件管理設定獨立頁（與送審關卡共用同一顆「儲存設定」按鈕）。
+check("設定頁：管理員設定區有「子類」小節、與送審關卡同一顆儲存按鈕", () => {
+  const settingsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
+  assert(settingsPage.includes("子類"), "設定頁應有「子類」小節");
+  assert(settingsPage.includes("僅限系統管理員設定"), "子類設定應在僅管理員可見的設定獨立頁內");
   assert(!page.includes("展開簽核模板與定期審閱設定"), "清單頁不再有展開設定區的按鈕");
-  assert(page.includes("subCategoryText"), "子類設定應有草稿 state");
-  assert(page.includes("subCategories: subCategoriesFromText(subCategoryText)"), "儲存時應一併寫入子類設定");
-  assert(page.includes("儲存模板與設定"), "子類設定與模板共用同一顆儲存按鈕");
-  assert(page.includes("每類別的子類以頓號分隔"), "子類設定應說明輸入格式");
+  assert(settingsPage.includes("subCategoryText"), "子類設定應有草稿 state");
+  assert(settingsPage.includes("nextSubCategories"), "儲存時應一併寫入子類設定");
+  assert(settingsPage.includes("儲存設定"), "子類設定與送審關卡共用同一顆儲存按鈕");
+  assert(settingsPage.includes("以頓號分隔"), "子類設定應說明輸入格式");
 });
 
-check("設定頁：模板對象下拉含「類別／子類」，新子類可設專屬模板", () => {
-  assert(page.includes("`${category}／${sub}`"), "模板對象下拉應由生效子類對照產出「類別／子類」選項");
-  assert(page.includes("未設專屬模板者送審時退回類別模板"), "應說明未設專屬模板時退回類別模板");
+// v1.89.50：模板對象下拉已由每類別送審關卡編輯器取代（每類別各自一組關卡，
+// key 仍為 templateKeyFor 的「類別／子類」；未設專屬模板者送審時退回類別模板）。
+check("設定頁：每類別送審關卡編輯器，新子類可設專屬模板", () => {
+  const settingsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
+  assert(settingsPage.includes("ApprovalStepsEditor"), "每類別應有送審關卡編輯器");
+  assert(settingsPage.includes("templateKeyFor(target.category, target.subCategory)"), "關卡應以 templateKeyFor 的「類別／子類」為 key");
 });
 
 check("表單子類下拉與匯入皆讀生效對照（管理後的值）", () => {
   assert(page.includes("effectiveSubCategories"), "頁面應有生效子類對照");
-  assert(page.includes("resolveSubCategories(settings?.subCategories ?? null)"), "生效對照應由設定＋預設 fallback 解析");
+  // v1.89.50：生效對照改為依文件類別標籤解析（resolveDocumentSubCategories）。
+  assert(page.includes("resolveDocumentSubCategories(settings?.subCategories ?? null, documentCategories)"), "生效對照應由設定＋預設 fallback 解析");
   assert(page.includes("effectiveSubCategories[draft.category]"), "表單子類下拉應讀生效對照");
   assert(page.includes("subCategories: effectiveSubCategories"), "Excel／Word 匯入皆應傳入生效對照");
 });

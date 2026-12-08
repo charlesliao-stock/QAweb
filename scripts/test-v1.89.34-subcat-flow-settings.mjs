@@ -394,21 +394,23 @@ check("Key 對照：lib 文件 5 卡（作業標準已刪）、指標 3 卡的�
 });
 
 check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口、兩處建案傳入快照", () => {
-  const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
+  // v1.89.50：送審設定改在文件管理設定獨立頁（不再是文件管理頁的設定視窗）。
+  const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
   assert(
     docsPage.includes("<SubCategoryFlowSettings"),
-    "文件管理設定視窗應掛載送審設定",
+    "文件管理設定獨立頁應掛載送審設定",
   );
   assert(
-    docsPage.includes("送審設定（點方塊設定該類負責的工作小組）"),
-    "文件設定視窗應以六類方塊為送審設定入口",
+    docsPage.includes("送審設定"),
+    "文件管理設定獨立頁應以每類別方塊為送審設定入口",
   );
+  const docsListPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(
-    docsPage.includes("resolveReviewFormFields(settings?.reviewFormFields"),
+    docsListPage.includes("resolveReviewFormFields(settings?.reviewFormFields"),
     "文件建案應解析審核表欄位設定",
   );
   assert(
-    docsPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults: expertDefaults, responsibleGroup }"),
+    docsListPage.includes("{ reviewFormFields: fieldsForDoc, stepAssigneeDefaults: expertDefaults, responsibleGroup }"),
     "文件建案應快照審核表欄位設定與預設承接人（v2 另帶 responsibleGroup；v1.89.45 包 C 專家自選覆寫為 expertDefaults）",
   );
   const indPage = readFileSync(

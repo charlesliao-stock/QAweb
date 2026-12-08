@@ -130,7 +130,9 @@ check("類別欄：清單第 1 欄（編號之前），可排序，空值顯示 
 
 check("子類來源沿用現有 resolveSubCategories／DOCUMENT_SUBCATEGORIES", () => {
   const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
-  assert(page.includes("resolveSubCategories"), "清單子類來源應沿用 resolveSubCategories");
+  // v1.89.50：子類對照改為依文件類別標籤解析（resolveDocumentSubCategories，
+  // 底層仍沿用 resolveSubCategories／DOCUMENT_SUBCATEGORIES 預設值）。
+  assert(page.includes("resolveDocumentSubCategories"), "清單子類來源應依文件類別標籤解析");
   assert(JSON.stringify(lib.DOCUMENT_SUBCATEGORIES["照護標準"]) === JSON.stringify(["專科", "技術", "管路"]), "照護標準預設子類應為 專科／技術／管路");
   assert(JSON.stringify(lib.resolveSubCategories(null)["護理技術"]) === JSON.stringify([]), "護理技術預設無子類");
   assert(lib.resolveSubCategories({ "照護標準": ["專科"] })["照護標準"].join("、") === "專科", "管理值有該類別 key 時應以管理值為準");

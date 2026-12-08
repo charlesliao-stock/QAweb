@@ -52,6 +52,79 @@ export const DOCUMENT_CATEGORIES = [
 ] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
+/**
+ * 文件類別（v1.89.50，2026-12-08 定案）：畫面上的「文件類別」以送審設定
+ * 的六類為準（非底層五值）：護理指標、專科照護標準、作業指導書、衛教教材、
+ * 照護標準(管路)、護理技術。底層 GuidelineDoc.category 仍存五值之一，
+ * 六類標籤經 DOCUMENT_CATEGORY_TARGETS 對應到底層（類別，子類）。
+ * 此陣列只是「未設定時的初始值」；管理員在文件管理設定頁編輯增減後，
+ * 以設定檔 settings.categories 為準（見 resolveDocumentCategories），
+ * 程式碼內不再把此陣列當作唯一來源。
+ */
+export const DEFAULT_DOCUMENT_CATEGORY_LABELS: readonly string[] = [
+  "護理指標",
+  "專科照護標準",
+  "作業指導書",
+  "衛教教材",
+  "照護標準(管路)",
+  "護理技術",
+];
+
+/** 六類標籤 → 底層（類別，子類）。自訂類別無對應時回 null（類別即標籤本身、無子類）。 */
+export const DOCUMENT_CATEGORY_TARGETS: Record<string, { category: string; subCategory: string }> = {
+  護理指標: { category: "護理指標", subCategory: "" },
+  專科照護標準: { category: "照護標準", subCategory: "專科" },
+  作業指導書: { category: "作業指導書", subCategory: "" },
+  衛教教材: { category: "衛教教材", subCategory: "" },
+  "照護標準(管路)": { category: "照護標準", subCategory: "管路" },
+  護理技術: { category: "護理技術", subCategory: "" },
+};
+
+/** 六類標籤的（類別，子類）對應；自訂類別回 { category: 標籤, subCategory: "" }。 */
+export function documentCategoryTarget(label: string): { category: string; subCategory: string } {
+  return DOCUMENT_CATEGORY_TARGETS[label.trim()] ?? { category: label.trim(), subCategory: "" };
+}
+
+/** 底層（類別，子類）→ 畫面標籤；無對應時回「類別／子類」或類別本身（舊值保留顯示用）。 */
+export function labelForDocumentCategory(category: string, subCategory: string): string {
+  const found = Object.entries(DOCUMENT_CATEGORY_TARGETS).find(
+    ([, target]) => target.category === category && target.subCategory === (subCategory ?? ""),
+  );
+  if (found) return found[0];
+  return subCategory ? `${category}／${subCategory}` : category;
+}
+
+/** 正規化管理端文件類別清單：去空白、去空字串、去重；空值回空陣列（呼叫端退回初始值）。 */
+export function normalizeDocumentCategories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const text = item.trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+/** 生效的文件類別清單：設定有值用設定值，未設定用六類初始值。 */
+export function resolveDocumentCategories(
+  settings: { categories?: string[] } | null | undefined,
+): string[] {
+  const managed = normalizeDocumentCategories(settings?.categories);
+  return managed.length > 0 ? managed : [...DEFAULT_DOCUMENT_CATEGORY_LABELS];
+}
+
+/** 匯入／表單接受的類別值：底層五值、六類標籤、或管理員自訂類別皆接受；其餘為未知值。 */
+export function isAcceptedDocumentCategory(
+  value: string,
+  settings: { categories?: string[] } | null | undefined = null,
+): boolean {
+  const text = (value ?? "").trim();
+  if (!text) return false;
+  if ((DOCUMENT_CATEGORIES as readonly string[]).includes(text)) return true;
+  return resolveDocumentCategories(settings).includes(text);
+}
+
 /** 子類：照護標準（專科／技術／管路）、護理指標（結構／過程／結果）、衛教教材（書面／影音／電子書）。
  * 護理技術／作業指導書無子類（表單下拉停用、值留空）。
  * 此為預設值；管理員在文件管理頁「子類設定」改過後，以設定檔為準（見 resolveSubCategories）。 */
@@ -63,16 +136,35 @@ export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
   衛教教材: ["書面", "影音", "電子書"],
 };
 
+
+/** 匯入／舊資料的類別值轉底層儲存值：六類標籤對應到底層類別，底層五值不變，
+ * 其餘未知值退回「照護標準」（與既有寬鬆匯入行為一致）。 */
+export function storedDocumentCategory(category: string): DocumentCategory {
+  const target = DOCUMENT_CATEGORY_TARGETS[(category ?? "").trim()];
+  if (target) return target.category as DocumentCategory;
+  return (DOCUMENT_CATEGORIES as readonly string[]).includes(category)
+    ? (category as DocumentCategory)
+    : "照護標準";
+}
+
+/** 匯入／舊資料的類別值轉底層子類：原值有填沿用原值，未填時六類標籤自帶子類。 */
+export function storedDocumentSubCategory(category: string, subCategory: string): string {
+  if ((subCategory ?? "").trim()) return subCategory;
+  const target = DOCUMENT_CATEGORY_TARGETS[(category ?? "").trim()];
+  if (target && target.subCategory) return target.subCategory;
+  return subCategory ?? "";
+}
+
 /**
- * 正規化管理端子類設定（寫入設定與讀取時皆用）：只認五類 key，
- * 每類去空白、去空字串、去重；未知類別 key 與非陣列值忽略。
+ * 正規化管理端子類設定（寫入設定與讀取時皆用）：key 為類別標籤或底層類別，
+ * 每類去空白、去空字串、去重；非陣列值忽略。
  * 注意：空陣列是有意義值（該類別無子類），不可與「未設定」混淆。
  */
 export function normalizeSubCategories(raw: unknown): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!raw || typeof raw !== "object") return out;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(key)) continue;
+    if (!key.trim()) continue;
     if (!Array.isArray(value)) continue;
     const items: string[] = [];
     for (const item of value) {
@@ -104,7 +196,32 @@ export function resolveSubCategories(
   return out;
 }
 
-/** 第 1 期狀態（規劃書 §3.3 的完整狀態機見第 2 期；廢止先只做狀態與前檢查佔位）。 */
+/**
+ * 解析生效的子類對照（依文件類別標籤，v1.89.50）：每類標籤取其底層類別的
+ * 管理端設定（key 可以是底層類別或標籤本身），缺 key 時用預設子類。
+ * 自訂類別無預設子類，缺 key 時為空陣列。
+ */
+export function resolveDocumentSubCategories(
+  managed: Record<string, string[]> | null | undefined,
+  categories: readonly string[] = DEFAULT_DOCUMENT_CATEGORY_LABELS,
+): Record<string, string[]> {
+  const normalized = normalizeSubCategories(managed ?? {});
+  const out: Record<string, string[]> = {};
+  for (const label of categories) {
+    const target = documentCategoryTarget(label);
+    const fromTarget =
+      Object.prototype.hasOwnProperty.call(normalized, target.category)
+        ? normalized[target.category]
+        : Object.prototype.hasOwnProperty.call(normalized, label)
+          ? normalized[label]
+          : null;
+    out[label] =
+      fromTarget !== null
+        ? [...fromTarget]
+        : [...(DOCUMENT_SUBCATEGORIES[target.category as DocumentCategory] ?? [])];
+  }
+  return out;
+}
 export const DOCUMENT_STATUSES = ["草稿", "送審中", "正式", "廢止"] as const;
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
@@ -611,6 +728,265 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
   revisionIntervalMonths: 36,
 };
 
+/**
+ * 每類別修審提醒設定（v1.89.50）：每個文件類別各一套，不是全域一套。
+ * - 到期提醒：到期前幾天（以頓號分隔，例如「30、14、7」就是提醒 3 次），
+ *   提醒次數自動等於個數，不另設獨立次數輸入欄。
+ * - 修訂間隔（月，預設 36）、審閱間隔（月，預設 12）。
+ * 未設定該類別時沿用全域 review 設定，再退回上述預設值。
+ */
+export interface PerCategoryReviewReminder {
+  remindDaysBefore: number[];
+  annualReviewMonths: number;
+  revisionIntervalMonths: number;
+}
+
+export const DEFAULT_PER_CATEGORY_REVIEW_REMINDER: PerCategoryReviewReminder = {
+  remindDaysBefore: [30],
+  annualReviewMonths: 12,
+  revisionIntervalMonths: 36,
+};
+
+/** 解析到期提醒天數文字（頓號／逗號／換行／空白分隔，正整數、去重、由大到小）。 */
+export function parseRemindDaysBefore(text: string): number[] {
+  const days: number[] = [];
+  for (const part of (text ?? "").split(/[、，,;\s]+/)) {
+    const n = Math.floor(Number(part.trim()));
+    if (Number.isFinite(n) && n > 0 && !days.includes(n)) days.push(n);
+  }
+  return days.sort((a, b) => b - a);
+}
+
+/** 到期提醒天數轉頓號文字（設定頁輸入框顯示用）。 */
+export function formatRemindDaysBefore(days: readonly number[]): string {
+  return [...days].sort((a, b) => b - a).join("、");
+}
+
+/** 提醒次數＝到期提醒天數個數（自動計算，不另設輸入欄）。 */
+export function reviewReminderCount(reminder: PerCategoryReviewReminder): number {
+  return reminder.remindDaysBefore.length;
+}
+
+function positiveMonths(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+/** 正規化單一類別修審提醒設定（缺欄位退回預設值；天數為空退回 [30]）。 */
+export function normalizePerCategoryReviewReminder(raw: unknown): PerCategoryReviewReminder {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_PER_CATEGORY_REVIEW_REMINDER };
+  const data = raw as Record<string, unknown>;
+  const days = Array.isArray(data.remindDaysBefore)
+    ? (data.remindDaysBefore as unknown[])
+        .map((item) => Math.floor(Number(item)))
+        .filter((item) => Number.isFinite(item) && item > 0)
+    : [];
+  const unique = [...new Set(days)].sort((a, b) => b - a);
+  return {
+    remindDaysBefore: unique.length > 0 ? unique : [30],
+    annualReviewMonths: positiveMonths(data.annualReviewMonths, 12),
+    revisionIntervalMonths: positiveMonths(data.revisionIntervalMonths, 36),
+  };
+}
+
+/** 正規化每類別修審提醒對照（key 為類別標籤）。 */
+export function normalizeReviewReminders(raw: unknown): Record<string, PerCategoryReviewReminder> {
+  const out: Record<string, PerCategoryReviewReminder> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key.trim()) continue;
+    out[key] = normalizePerCategoryReviewReminder(value);
+  }
+  return out;
+}
+
+/**
+ * 解析某類別生效的修審提醒設定（DocumentReviewSettings 形狀，供
+ * reviewDueDates／reviewDueStatus／autoAssign 等既有函式直接使用）：
+ * 該類別設定 ＞ 全域 review 設定 ＞ 預設值；提醒次數＝天數個數。
+ */
+export function resolveReviewSettingsForCategory(
+  settings: {
+    review?: DocumentReviewSettings;
+    reviewReminders?: Record<string, PerCategoryReviewReminder>;
+  } | null | undefined,
+  categoryKey: string,
+): DocumentReviewSettings {
+  const global = settings?.review ?? DEFAULT_DOCUMENT_REVIEW_SETTINGS;
+  const perCategory = settings?.reviewReminders?.[categoryKey];
+  if (!perCategory) {
+    return {
+      ...global,
+      remindTimes: global.remindDaysBefore.length > 0 ? global.remindDaysBefore.length : 1,
+    };
+  }
+  return {
+    remindDaysBefore: perCategory.remindDaysBefore,
+    remindTimes: perCategory.remindDaysBefore.length,
+    overdueEscalateRole: global.overdueEscalateRole ?? "",
+    manualRemindEnabled: global.manualRemindEnabled !== false,
+    annualReviewMonths: perCategory.annualReviewMonths,
+    revisionIntervalMonths: perCategory.revisionIntervalMonths,
+  };
+}
+
+/** 某份文件生效的修審提醒設定（key 取畫面類別標籤）。 */
+export function reviewSettingsForDoc(
+  settings: {
+    review?: DocumentReviewSettings;
+    reviewReminders?: Record<string, PerCategoryReviewReminder>;
+  } | null | undefined,
+  doc: { category: string; subCategory?: string },
+): DocumentReviewSettings {
+  return resolveReviewSettingsForCategory(
+    settings,
+    labelForDocumentCategory(doc.category, doc.subCategory ?? ""),
+  );
+}
+
+/**
+ * 指標審核設定（v1.89.50，存同一份 systemParams/documentApprovalSettings
+ * 的 indicator 欄位，不另開集合）：
+ * - 品管組別不另設：共用「組織與人員管理」的品管組（兩邊同一份清單）。
+ * - 子類可編輯增減，初始值為指標 3 子類（結構類／過程類／結果類），不混文件子類。
+ * - 修審提醒：每個「分開單位」各一套（分開維度見 splitBy）；共用設定時只有一套。
+ * - 送審設定：共用設定＝沿用文件同一套 v3 邏輯；分開設定時依品管組或依子類
+ *   各自一套關卡（templatesByGroup／templatesBySubCategory），未設定者沿用共用。
+ */
+export type IndicatorApprovalMode = "共用設定" | "分開設定";
+export type IndicatorApprovalSplitBy = "依品管組" | "依子類";
+
+export interface IndicatorApprovalSettings {
+  mode: IndicatorApprovalMode;
+  splitBy: IndicatorApprovalSplitBy;
+  subCategories: string[];
+  reviewReminders: Record<string, PerCategoryReviewReminder>;
+  templatesByGroup: Record<string, DocumentApprovalTemplateStep[]>;
+  templatesBySubCategory: Record<string, DocumentApprovalTemplateStep[]>;
+}
+
+export const DEFAULT_INDICATOR_SUBCATEGORIES: readonly string[] = ["結構類", "過程類", "結果類"];
+
+export const DEFAULT_INDICATOR_APPROVAL_SETTINGS: IndicatorApprovalSettings = {
+  mode: "共用設定",
+  splitBy: "依品管組",
+  subCategories: [...DEFAULT_INDICATOR_SUBCATEGORIES],
+  reviewReminders: {},
+  templatesByGroup: {},
+  templatesBySubCategory: {},
+};
+
+/** 正規化指標子類清單：去空白、去空字串、去重；空值回預設 3 子類。 */
+export function normalizeIndicatorSubCategories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_INDICATOR_SUBCATEGORIES];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const text = item.trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out.length > 0 ? out : [...DEFAULT_INDICATOR_SUBCATEGORIES];
+}
+
+/** 生效的指標子類清單（設定有值用設定值，未設定用 3 子類初始值）。 */
+export function resolveIndicatorSubCategories(
+  settings: { indicator?: IndicatorApprovalSettings } | null | undefined,
+): string[] {
+  return normalizeIndicatorSubCategories(settings?.indicator?.subCategories);
+}
+
+function normalizeIndicatorTemplates(raw: unknown): Record<string, DocumentApprovalTemplateStep[]> {
+  const out: Record<string, DocumentApprovalTemplateStep[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key.trim()) continue;
+    const steps = normalizeTemplateSteps(value);
+    if (steps) out[key] = steps;
+  }
+  return out;
+}
+
+/** 正規化指標審核設定（舊資料缺欄位時補預設值）。 */
+export function normalizeIndicatorApprovalSettings(raw: unknown): IndicatorApprovalSettings {
+  const base: IndicatorApprovalSettings = {
+    mode: "共用設定",
+    splitBy: "依品管組",
+    subCategories: [...DEFAULT_INDICATOR_SUBCATEGORIES],
+    reviewReminders: {},
+    templatesByGroup: {},
+    templatesBySubCategory: {},
+  };
+  if (!raw || typeof raw !== "object") return base;
+  const data = raw as Record<string, unknown>;
+  if (data.mode === "分開設定") base.mode = "分開設定";
+  if (data.splitBy === "依子類") base.splitBy = "依子類";
+  base.subCategories = normalizeIndicatorSubCategories(data.subCategories);
+  base.reviewReminders = normalizeReviewReminders(data.reviewReminders);
+  base.templatesByGroup = normalizeIndicatorTemplates(data.templatesByGroup);
+  base.templatesBySubCategory = normalizeIndicatorTemplates(data.templatesBySubCategory);
+  return base;
+}
+
+/**
+ * 指標送審關卡解析（執行面真的讀取分開設定）：
+ * 共用設定 → 文件同一套 v3（護理指標類別模板，未設沿用 v3 預設八關）；
+ * 分開設定＋依品管組 → templatesByGroup[品管組 id]，未設沿用共用；
+ * 分開設定＋依子類 → templatesBySubCategory[子類]，未設沿用共用。
+ */
+export function resolveIndicatorApprovalTemplateSteps(
+  settings: DocumentApprovalSettings | null | undefined,
+  args: { groupId: string; subCategory: string },
+): DocumentApprovalTemplateStep[] {
+  const shared = resolveApprovalTemplateSteps(settings?.templates ?? {}, "護理指標", "");
+  const indicator = settings?.indicator;
+  if (!indicator || indicator.mode !== "分開設定") return shared;
+  const key = indicator.splitBy === "依子類" ? (args.subCategory ?? "").trim() : (args.groupId ?? "").trim();
+  if (!key) return shared;
+  const custom =
+    indicator.splitBy === "依子類"
+      ? indicator.templatesBySubCategory[key]
+      : indicator.templatesByGroup[key];
+  if (!custom || custom.length === 0) return shared;
+  const kept = cloneTemplateSteps(custom).filter((step) =>
+    new Set(approvalTemplateStepKeysFor("v3")).has(`${step.phase}／${step.role}`),
+  );
+  return kept.length > 0 ? kept : shared;
+}
+
+/** 指標某分開單位生效的修審提醒設定（共用時 key 為「共用設定」）。 */
+export function resolveIndicatorReviewSettings(
+  settings: { indicator?: IndicatorApprovalSettings } | null | undefined,
+  unitKey: string,
+): DocumentReviewSettings {
+  const indicator = settings?.indicator;
+  const global = DEFAULT_DOCUMENT_REVIEW_SETTINGS;
+  if (!indicator || indicator.mode !== "共用設定") {
+    const perUnit = indicator?.reviewReminders?.[unitKey];
+    if (perUnit) {
+      return {
+        remindDaysBefore: perUnit.remindDaysBefore,
+        remindTimes: perUnit.remindDaysBefore.length,
+        overdueEscalateRole: "",
+        manualRemindEnabled: true,
+        annualReviewMonths: perUnit.annualReviewMonths,
+        revisionIntervalMonths: perUnit.revisionIntervalMonths,
+      };
+    }
+  }
+  const shared = indicator?.reviewReminders?.["共用設定"];
+  if (shared) {
+    return {
+      remindDaysBefore: shared.remindDaysBefore,
+      remindTimes: shared.remindDaysBefore.length,
+      overdueEscalateRole: "",
+      manualRemindEnabled: true,
+      annualReviewMonths: shared.annualReviewMonths,
+      revisionIntervalMonths: shared.revisionIntervalMonths,
+    };
+  }
+  return { ...global, remindTimes: global.remindDaysBefore.length };
+}
+
 /** 子類負責組別（2026-12-06 審查流程改版 v2，Q4）：
  * 每個模板 key（類別或類別／子類）可指定負責品管組／工作小組；
  * reviewWorkGroupId 可空；有值時其 parentGroupId 須等於 reviewGroupId
@@ -640,6 +1016,24 @@ export interface DocumentApprovalSettings {
    * 可選（舊呼叫端建 settings literal 時可不帶；正規化一律補為 {}）。
    */
   responsibleGroups?: Record<string, SubCategoryResponsibleGroup>;
+  /**
+   * 文件類別（v1.89.50）：管理員在文件管理設定頁編輯增減的畫面類別清單
+   * （六類標籤為初始值）；未設定時以 DEFAULT_DOCUMENT_CATEGORY_LABELS 為準。
+   * 可選（舊設定檔無此欄時正規化補為初始值）。
+   */
+  categories?: string[];
+  /**
+   * 每類別修審提醒設定（v1.89.50）：key 為類別標籤 → 該類別的提醒天數／
+   * 審閱／修訂間隔；未設定該類別時沿用全域 review 設定（見
+   * resolveReviewSettingsForCategory）。可選，舊設定檔無此欄時為 {}。
+   */
+  reviewReminders?: Record<string, PerCategoryReviewReminder>;
+  /**
+   * 指標審核設定（v1.89.50）：共用／分開設定、指標子類、每分開單位修審提醒、
+   * 分開關卡；未設定時沿用 DEFAULT_INDICATOR_APPROVAL_SETTINGS。
+   * 可選，舊設定檔無此欄時正規化補預設值。
+   */
+  indicator?: IndicatorApprovalSettings;
 }
 
 export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
@@ -650,6 +1044,9 @@ export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
   review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
   subCategories: {},
   responsibleGroups: {},
+  categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS],
+  reviewReminders: {},
+  indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS },
 };
 
 /**
@@ -746,9 +1143,22 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
     review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS },
     subCategories: {},
     responsibleGroups: {},
+    categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS],
+    reviewReminders: {},
+    indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS },
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
+  if (data.categories !== undefined) {
+    const categories = normalizeDocumentCategories(data.categories);
+    if (categories.length > 0) base.categories = categories;
+  }
+  if (data.reviewReminders && typeof data.reviewReminders === "object") {
+    base.reviewReminders = normalizeReviewReminders(data.reviewReminders);
+  }
+  if (data.indicator !== undefined) {
+    base.indicator = normalizeIndicatorApprovalSettings(data.indicator);
+  }
   if (data.subCategories && typeof data.subCategories === "object") {
     base.subCategories = normalizeSubCategories(data.subCategories);
   }
@@ -795,7 +1205,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {} };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS } };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -805,7 +1215,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {} },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS } },
     { merge: true },
   );
   logAudit(db(), {
@@ -1622,10 +2032,11 @@ export function documentReviewStatusText(item: GuidelineDoc, caseSteps?: Documen
 export function isDocRevisionOverdue(
   item: GuidelineDoc,
   todayISO: string,
-  settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
+  settings: DocumentReviewSettings | DocumentApprovalSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
 ): boolean {
   if (item.status !== "正式") return false;
-  const { revisionDue } = reviewDueDates(item, settings);
+  const effective = isApprovalSettings(settings) ? reviewSettingsForDoc(settings, item) : settings;
+  const { revisionDue } = reviewDueDates(item, effective);
   return !!revisionDue && revisionDue < todayISO;
 }
 
@@ -1636,7 +2047,7 @@ export function isDocRevisionOverdue(
 export function countDocStats(
   rows: GuidelineDoc[],
   todayISO: string,
-  settings: DocumentReviewSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
+  settings: DocumentReviewSettings | DocumentApprovalSettings = DEFAULT_DOCUMENT_REVIEW_SETTINGS,
 ): { total: number; draft: number; inReview: number; overdue: number } {
   return {
     total: rows.length,
@@ -1764,21 +2175,36 @@ export function buildReviewCase(
   };
 }
 
-/** 是否須自動派案：正式文件、到期（即將到期／逾期）、且同種修審無進行中案件。 */
+/** 是否須自動派案：正式文件、到期（即將到期／逾期）、且同種修審無進行中案件。
+ * settings 可傳全域 DocumentReviewSettings（舊呼叫）或整份
+ * DocumentApprovalSettings（v1.89.50：每類別修審提醒驅動，到期日依該文件
+ * 類別的修訂／審閱間隔算）。 */
 export function shouldAutoAssign(
   doc: GuidelineDoc,
   kind: ReviewCaseKind,
   openCases: DocumentReviewCase[],
   todayISO: string,
-  settings: DocumentReviewSettings,
+  settings: DocumentReviewSettings | DocumentApprovalSettings,
 ): boolean {
   if (doc.status !== "正式") return false;
-  const { annualDue, revisionDue } = reviewDueDates(doc, settings);
+  const effective = isApprovalSettings(settings) ? reviewSettingsForDoc(settings, doc) : settings;
+  const { annualDue, revisionDue } = reviewDueDates(doc, effective);
   const due = kind === "每年審閱" ? annualDue : revisionDue;
-  const state = reviewDueState(due, todayISO, settings.remindDaysBefore);
+  const state = reviewDueState(due, todayISO, effective.remindDaysBefore);
   if (state !== "即將到期" && state !== "逾期") return false;
   return !openCases.some(
     (item) => item.docId === doc.id && item.kind === kind && item.status !== "已完成",
+  );
+}
+
+/** 傳入值是否為整份 DocumentApprovalSettings（有 reviewReminders／templates 欄位）。 */
+function isApprovalSettings(
+  value: DocumentReviewSettings | DocumentApprovalSettings,
+): value is DocumentApprovalSettings {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    ("reviewReminders" in value || "templates" in value)
   );
 }
 
@@ -1788,12 +2214,13 @@ export function autoAssignReviewCases(
   openCases: DocumentReviewCase[],
   actor: { id: string; name: string },
   todayISO: string,
-  settings: DocumentReviewSettings,
+  settings: DocumentReviewSettings | DocumentApprovalSettings,
 ): DocumentReviewCase[] {
   const created: DocumentReviewCase[] = [];
   const pool = [...openCases];
   for (const doc of docs) {
-    const { annualDue, revisionDue } = reviewDueDates(doc, settings);
+    const effective = isApprovalSettings(settings) ? reviewSettingsForDoc(settings, doc) : settings;
+    const { annualDue, revisionDue } = reviewDueDates(doc, effective);
     const kinds: { kind: ReviewCaseKind; due: string }[] = [
       { kind: "每年審閱", due: annualDue },
       { kind: "3年修訂", due: revisionDue },
@@ -2129,15 +2556,22 @@ export function parseGuidelineDocImportRows(
     const categoryRaw = cell(row, col("類別"));
     let category = categoryRaw || "照護標準";
     if (!categoryRaw) rowWarnings.push("類別未填，已預設為「照護標準」");
-    if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(category)) {
+    // v1.89.50：匯入類別接受畫面六類標籤（對應到底層類別／子類）與底層五值；
+    // 自訂類別（設定清單內）亦接受、存為該標籤本身。
+    const labelTarget = DOCUMENT_CATEGORY_TARGETS[category];
+    if (labelTarget) {
+      category = labelTarget.category;
+    }
+    if (!(DOCUMENT_CATEGORIES as readonly string[]).includes(category) && !isAcceptedDocumentCategory(categoryRaw)) {
       if (lenient) {
-        rowWarnings.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材），已預設為「照護標準」`);
+        rowWarnings.push(`類別「${categoryRaw}」不在文件類別清單，已預設為「照護標準」`);
         category = "照護標準";
       } else {
-        rowErrors.push(`類別「${category}」不在五類（照護標準、護理技術、作業指導書、護理指標、衛教教材）`);
+        rowErrors.push(`類別「${categoryRaw}」不在文件類別清單`);
       }
     }
-    let subCategory = cell(row, col("子類"));
+    // 六類標籤自帶子類（例如專科照護標準→專科）：子類欄未填時以標籤子類為準。
+    let subCategory = cell(row, col("子類")) || (labelTarget?.subCategory ?? "");
     const allowedSubs = (subCategoryMap as Record<string, string[]>)[category] ?? [];
     if (subCategory && allowedSubs.length > 0 && !allowedSubs.includes(subCategory)) {
       if (lenient) {
@@ -2429,10 +2863,8 @@ export function buildImportedGuidelineDoc(
     id: newGuidelineDocId(),
     code: row.code,
     name: row.name,
-    category: (DOCUMENT_CATEGORIES as readonly string[]).includes(row.category)
-      ? (row.category as DocumentCategory)
-      : "照護標準",
-    subCategory: row.subCategory,
+    category: storedDocumentCategory(row.category),
+    subCategory: storedDocumentSubCategory(row.category, row.subCategory),
     ownerUnit: row.ownerUnit,
     ownerId: "",
     ownerName: row.ownerName,
@@ -2540,10 +2972,8 @@ export function buildOverwriteGuidelineDoc(
     ...oldDoc,
     code: row.code,
     name: row.name,
-    category: (DOCUMENT_CATEGORIES as readonly string[]).includes(row.category)
-      ? (row.category as DocumentCategory)
-      : "照護標準",
-    subCategory: row.subCategory,
+    category: storedDocumentCategory(row.category),
+    subCategory: storedDocumentSubCategory(row.category, row.subCategory),
     ownerUnit: row.ownerUnit,
     ownerName: row.ownerName,
     version: row.version,
@@ -3113,9 +3543,7 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     id,
     code: asString(data.code),
     name: asString(data.name),
-    category: (DOCUMENT_CATEGORIES as readonly string[]).includes(category)
-      ? (category as DocumentCategory)
-      : "照護標準",
+    category: storedDocumentCategory(category),
     subCategory: asString(data.subCategory),
     ownerUnit: asString(data.ownerUnit),
     ownerId: asString(data.ownerId),
@@ -3221,7 +3649,7 @@ export function filterGuidelineDocs(
     rawStatus?: string;
     overdueOnly?: boolean;
     todayISO?: string;
-    reviewSettings?: DocumentReviewSettings;
+    reviewSettings?: DocumentReviewSettings | DocumentApprovalSettings;
   },
 ): GuidelineDoc[] {
   const word = filters.keyword.trim().toLowerCase();

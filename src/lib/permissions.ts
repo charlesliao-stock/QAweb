@@ -11,6 +11,11 @@ export const PAGE_PERMISSION_KEYS = {
   // 原本只在文件／指標管理「設定」按鈕後，兩處按鈕皆只對管理員顯示
   // （isAdmin 條件），獨立成頁後可見範圍維持管理員不變。
   "review-settings": "page.admin",
+  // v1.89.50：文件／指標管理設定獨立頁沿用「系統管理」權限（不新增權限鍵）：
+  // 兩頁原本只在管理頁「設定」按鈕後，按鈕皆只對管理員顯示（isAdmin 條件），
+  // 獨立成頁後可見範圍維持管理員不變。
+  "document-settings": "page.admin",
+  "indicator-settings": "page.admin",
   indicators: "page.indicators",
   schedule: "page.schedule",
   audit: "page.audit",

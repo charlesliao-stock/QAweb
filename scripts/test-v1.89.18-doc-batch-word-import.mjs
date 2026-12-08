@@ -348,7 +348,7 @@ check("類別錯誤改警告並預設照護標準匯入（與 Excel 同一套寬
   );
   assert(row && row.category === "照護標準", `類別錯誤應預設照護標準匯入，實際：${row?.category}`);
   assert(!error, `應無錯誤，實際：${error}`);
-  assert(warnings.some((w) => w.includes("不在五類")), `警告應提及不在五類，實際：${warnings.join("｜")}`);
+  assert(warnings.some((w) => w.includes("不在文件類別清單")), `警告應提及不在文件類別清單，實際：${warnings.join("｜")}`);
 });
 
 check("子類錯誤改警告並清空匯入：子類不屬於該類別，該檔仍匯入（子類留空）", () => {

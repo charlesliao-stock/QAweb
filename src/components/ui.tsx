@@ -45,6 +45,15 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "送審設定",
       description: "設定六類送審案由哪個工作小組負責；改設定只影響新案，已送審案件照原流程與原欄位走完",
     },
+    // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
+    "document-settings": {
+      title: "文件管理設定",
+      description: "文件類別、子類、每類別修審提醒設定與每類別送審設定；改設定只影響新增／編輯／匯入時的可選值與新案",
+    },
+    "indicator-settings": {
+      title: "指標管理設定",
+      description: "指標子類、每分開單位修審提醒設定與送審設定（共用設定或分開設定）；品管組別共用組織與人員管理的品管組",
+    },
     indicators: {
       title: "指標管理",
       description: "管理指標版本、閾值與審核狀態",

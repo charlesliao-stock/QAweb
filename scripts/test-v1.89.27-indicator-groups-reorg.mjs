@@ -470,8 +470,9 @@ check("操作選單分組：RowActionMenu 支援 group 標題", () => {
 
 check("指標基本資料表單：子類下拉＋三日期欄，儲存／批次／匯出皆帶新欄位", () => {
   const page = readFileSync(resolve(ROOT, "src/features/IndicatorsPage.tsx"), "utf8");
-  assert(page.includes('label="子類（沿用文件「護理指標」子類）"'), "基本資料表單應有子類下拉");
-  assert(page.includes("INDICATOR_SUBCATEGORIES"), "子類下拉選項應為 INDICATOR_SUBCATEGORIES");
+  // v1.89.50：指標子類改讀指標管理設定（不再沿用文件「護理指標」子類）。
+  assert(page.includes('label="子類（指標管理設定）"'), "基本資料表單應有子類下拉");
+  assert(page.includes("indicatorSubCategories"), "子類下拉選項應為指標管理設定值");
   assert(page.includes('label className="field-label">制定日期<'), "基本資料表單應有制定日期欄");
   assert(page.includes('label className="field-label">修訂日期<'), "基本資料表單應有修訂日期欄");
   assert(page.includes('label className="field-label">審閱日期<'), "基本資料表單應有審閱日期欄");

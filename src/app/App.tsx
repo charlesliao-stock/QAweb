@@ -87,6 +87,17 @@ const ReviewSettingsPage = lazy(() =>
     default: m.ReviewSettingsPage,
   })),
 );
+// v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
+const DocumentSettingsPage = lazy(() =>
+  import("../features/DocumentSettingsPage").then((m) => ({
+    default: m.DocumentSettingsPage,
+  })),
+);
+const IndicatorSettingsPage = lazy(() =>
+  import("../features/IndicatorSettingsPage").then((m) => ({
+    default: m.IndicatorSettingsPage,
+  })),
+);
 const ResultsPage = lazy(() =>
   import("../features/ResultsPage").then((m) => ({
     default: m.ResultsPage,
@@ -1186,9 +1197,12 @@ function Shell() {
                     initialBatch={Boolean(indicatorBatch)}
                     fromOverview={Boolean(indicatorEdit || indicatorCreate || indicatorBatch)}
                     onBackToOverview={backToOverview}
+                    onGoToIndicatorSettings={() => goPage("indicator-settings")}
                   />
                 )}
-                {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={goToReview} />}
+                {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={goToReview} onGoToDocumentSettings={() => goPage("document-settings")} />}
+                {page === "document-settings" && <DocumentSettingsPage onAction={notify} />}
+                {page === "indicator-settings" && <IndicatorSettingsPage onAction={notify} />}
                 {page === "my-review" && (
                   <MyReviewPage
                     key={`my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}`}

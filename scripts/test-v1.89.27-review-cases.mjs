@@ -418,7 +418,10 @@ check("文件清單接線：操作選單三分流、送審中追蹤提示、到�
   assert(page.includes('openReviewForm(item, "廢止")'), "廢止應開審查表");
   assert(page.includes("先到「審核作業」追蹤"), "送審中列的操作選單應顯示先到審核作業追蹤");
   assert(!page.includes("void abolish()") && !page.includes("setAbolishOpen"), "直接廢止路徑應移除（廢止須走審查表）");
-  assert(page.includes("提出審閱") && page.includes("提出修訂"), "到期清單每列應有提出審閱／提出修訂按鈕");
+  // v1.89.50：定期修審展開區塊已移除（改由每類別修審提醒設定接手）；
+  // 提出審閱／提出修訂仍可由操作選單／內頁發起。
+  assert(!page.includes("展開定期修審（每年審閱"), "定期修審展開區塊應已移除");
+  assert(page.includes('label: "提出審閱"') && page.includes('openReviewForm(selected, "修訂")'), "提出審閱／提出修訂應仍可由操作選單／內頁發起");
   assert(page.includes("docNoteSummary(item)"), "清單備註格應顯示最後一筆備註");
   assert(page.includes("新增備註") && page.includes("歷史備註"), "備註 Modal 應有新增備註輸入框＋歷史備註列表");
   assert(page.includes("formatWorkNotes(selected.workNotes)"), "內頁仍應顯示上傳摘要（舊 workNotes 四欄保留）");

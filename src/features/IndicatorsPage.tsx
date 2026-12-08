@@ -16,6 +16,7 @@ import {
   Download,
   Pencil,
   Plus,
+  Settings,
   Trash2,
   Upload,
   X,
@@ -37,6 +38,12 @@ import {
 } from "../components/ui";
 import { getFirebaseDb } from "../lib/firebase";
 import { useAuth } from "../lib/auth";
+import { usePermissions } from "../lib/usePermissions";
+import {
+  DEFAULT_INDICATOR_SUBCATEGORIES,
+  loadApprovalSettings,
+  resolveIndicatorSubCategories,
+} from "../lib/documents";
 import { staffLabel } from "../lib/mask";
 import { logAudit } from "../lib/audit";
 import {
@@ -79,7 +86,6 @@ import {
   removeQuestionGroupFromList,
   renameQuestionGroupInList,
   validateBasicThreshold,
-  INDICATOR_SUBCATEGORIES,
   OPTION_SET_LABELS,
   type AuditFormValue,
   type AuditQuestion,
@@ -1097,6 +1103,7 @@ export function IndicatorsPage({
   initialBatch,
   fromOverview,
   onBackToOverview,
+  onGoToIndicatorSettings,
 }: {
   onAction: (message: string) => void;
   /**
@@ -1117,8 +1124,28 @@ export function IndicatorsPage({
    */
   fromOverview?: boolean;
   onBackToOverview?: () => void;
+  onGoToIndicatorSettings?: () => void;
 }) {
   const { user } = useAuth();
+  const { isAdmin } = usePermissions();
+  // 指標子類（v1.89.50）：讀指標管理設定頁的設定值，未載入時用 3 子類初始值。
+  const [indicatorSubCategories, setIndicatorSubCategories] = useState<string[]>([
+    ...DEFAULT_INDICATOR_SUBCATEGORIES,
+  ]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const loaded = await loadApprovalSettings();
+        if (alive) setIndicatorSubCategories(resolveIndicatorSubCategories(loaded));
+      } catch {
+        /* 設定讀不到時用 3 子類初始值，不擋表單 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
   // 帶 initialEditId 掛載時直接以編輯 view 起始，不先顯示清單頁
   // （舊行為：先掛 list view、等 openEdit 讀完才切編輯，中間會閃過
   // 清單頁的「請先查詢」空狀態，看起來像先跳清單再跳轉）。
@@ -1156,6 +1183,10 @@ export function IndicatorsPage({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteText, setBatchDeleteText] = useState("");
+  // v1.89.50：批次審閱——一次把選取的多筆標記為已審閱、更新審閱日期
+  //（不是一次送出多筆審閱申請）。
+  const [batchReviewOpen, setBatchReviewOpen] = useState(false);
+  const [batchReviewDate, setBatchReviewDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchBusy, setBatchBusy] = useState(false);
   // 批次刪除中途失敗的持久錯誤（Modal 內顯示，不只靠 2.6 秒 toast；開 Modal／成功時清空）。
   const [batchDeleteError, setBatchDeleteError] = useState<string | null>(null);
@@ -2320,6 +2351,35 @@ export function IndicatorsPage({
     }
   };
 
+  // v1.89.50：批次審閱——所選指標的審閱日期一次寫入指定日期（標記為已審閱）。
+  const confirmBatchReview = async () => {
+    if (!user || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const db = getFirebaseDb();
+      for (const item of selectedIndicators) {
+        await updateDoc(doc(db, "indicators", item.id), { lastReviewDate: batchReviewDate });
+      }
+      logAudit(db, {
+        actor: user.staffId,
+        actorName: user.name,
+        action: "批次審閱指標",
+        targetType: "indicator",
+        targetId: selectedIndicators.map((item) => item.id).join("、"),
+        detail: `審閱日期寫入 ${batchReviewDate}（${selectedIndicators.length} 筆）`,
+      });
+      const count = selectedIndicators.length;
+      setSelectedIds(new Set());
+      setBatchReviewOpen(false);
+      onAction(`批次審閱完成：${count} 筆審閱日期已更新為 ${batchReviewDate}`);
+      await loadList();
+    } catch (error) {
+      onAction(`批次審閱失敗：${toErrorMessage(error)}`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const isEditing = view.kind === "edit";
 
   return (
@@ -2335,16 +2395,37 @@ export function IndicatorsPage({
               <X size={15} />
               {fromOverview ? "返回指標管理" : "返回清單"}
             </button>
-          ) : fromOverview ? (
-            // 從總覽批次新增進清單頁：側邊欄無指標管理入口，補返回總覽鈕。
-            <button
-              className="button button-outline"
-              onClick={exitEdit}
-            >
-              <X size={15} />
-              返回指標管理
-            </button>
-          ) : undefined
+          ) : (
+            // v1.89.50：與文件管理同一版式——右上 [+新增][+批次新增][設定]。
+            <span className="heading-actions">
+              {fromOverview && (
+                <button
+                  className="button button-outline"
+                  onClick={exitEdit}
+                >
+                  <X size={15} />
+                  返回指標管理
+                </button>
+              )}
+              <button className="button button-primary" onClick={openCreate}>
+                <Plus size={16} />
+                新增指標
+              </button>
+              <button
+                className="button button-outline"
+                onClick={() => setBatchOpen(true)}
+              >
+                <Plus size={16} />
+                批次新增
+              </button>
+              {isAdmin && (
+                <button className="button button-outline" onClick={() => onGoToIndicatorSettings?.()}>
+                  <Settings size={16} />
+                  設定
+                </button>
+              )}
+            </span>
+          )
         }
       />
 
@@ -2388,19 +2469,6 @@ export function IndicatorsPage({
             onSearch={() => void loadList()}
             disabled={loading}
           />
-          <div className="filter-panel-end">
-            <button className="button button-primary" onClick={openCreate}>
-              <Plus size={16} />
-              新增指標
-            </button>
-            <button
-              className="button button-outline"
-              onClick={() => setBatchOpen(true)}
-            >
-              <Plus size={16} />
-              批次新增
-            </button>
-          </div>
         </FilterPanel>
       )}
 
@@ -2408,6 +2476,7 @@ export function IndicatorsPage({
       {view.kind === "list" && queried && (
         <div className="doc-batch-bar">
           <span>已選取 {selectedIds.size} 筆</span>
+          <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => setBatchReviewOpen(true)}>批次審閱</button>
           <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
           {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
         </div>
@@ -2429,6 +2498,10 @@ export function IndicatorsPage({
             description="使用上方篩選區的「新增指標」建立第一支指標，分類組別、編號、名稱、負責人與閾值為必填。"
           />
         ) : (
+          <>
+            <p className="doc-counter-line" role="status">
+              顯示 {visibleRows.length} 筆 · 已選取 {selectedIds.size} 筆
+            </p>
           <ListPanel
             title="指標清單"
             count={visibleRows.length}
@@ -2572,6 +2645,7 @@ export function IndicatorsPage({
                 </tbody>
               </table>
           </ListPanel>
+          </>
         )
       ) : editLoading ? (
         <section className="panel">
@@ -2664,12 +2738,12 @@ export function IndicatorsPage({
                     onChange={(e) => setField("name", e.target.value)}
                   />
                 </div>
-                <FormSelect label="子類（沿用文件「護理指標」子類）" value={form.subCategory}
+                <FormSelect label="子類（指標管理設定）" value={form.subCategory}
                       onChange={(e) => setField("subCategory", e.target.value)}>
                       <option value="">（未設定）</option>
-                      {([...INDICATOR_SUBCATEGORIES, ...(!form.subCategory || (INDICATOR_SUBCATEGORIES as readonly string[]).includes(form.subCategory) ? [] : [form.subCategory])] as string[]).map((item) => (
+                      {([...indicatorSubCategories, ...(!form.subCategory || (indicatorSubCategories as readonly string[]).includes(form.subCategory) ? [] : [form.subCategory])] as string[]).map((item) => (
                         <option key={item} value={item}>
-                          {item}{form.subCategory === item && !(INDICATOR_SUBCATEGORIES as readonly string[]).includes(item) ? "（舊值，不在現行清單）" : ""}
+                          {item}{form.subCategory === item && !(indicatorSubCategories as readonly string[]).includes(item) ? "（舊值，不在現行清單）" : ""}
                         </option>
                       ))}
                     </FormSelect>
@@ -3128,6 +3202,21 @@ export function IndicatorsPage({
             loadList();
           }}
         />
+      )}
+
+      {/* v1.89.50：批次審閱（確認後，所選指標的審閱日期一次寫入指定日期；不是一次送出多筆審閱申請）。 */}
+      {batchReviewOpen && (
+        <Modal title="批次審閱" note="確認後，所選指標的審閱日期一次寫入指定日期（標記為已審閱）。" onClose={() => setBatchReviewOpen(false)}>
+          <label className="form-field">本次審閱日期
+            <input type="date" className="text-input" value={batchReviewDate} onChange={(event) => setBatchReviewDate(event.target.value)} />
+          </label>
+          <p>將更新 {selectedIndicators.length} 筆。</p>
+          {selectedIndicators.length > 0 && <p><small>{selectedIndicators.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
+          <div className="capa-action-bar">
+            <button type="button" className="button button-secondary" onClick={() => setBatchReviewOpen(false)}>取消</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
+          </div>
+        </Modal>
       )}
 
       {/* v1.89.38：批次刪除（輸入「刪除」確認；刪除後無法復原，稽核寫入 auditLogs；仿文件管理 v1.89.30）。 */}

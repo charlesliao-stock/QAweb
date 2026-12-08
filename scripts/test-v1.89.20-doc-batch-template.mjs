@@ -184,7 +184,7 @@ check("寬鬆匯入：編號未填唯一擋列；重複編號改為覆蓋不擋�
   assert(valid.find((item) => item.code === "C-013")?.version === "v1.0", "版次格式錯應警告並預設 v1.0 匯入");
   assert(valid.find((item) => item.code === "C-014")?.status === "正式", "狀態不在四項應警告並預設正式匯入");
   assert(errors.length === 1 && errors[0].includes("編號未填"), `應只擋編號未填 1 列，實為 ${errors.join("｜")}`);
-  assert(warnings.some((w) => w.includes("C-011") && w.includes("不在五類")), "類別錯誤應列警告");
+  assert(warnings.some((w) => w.includes("C-011") && w.includes("不在文件類別清單")), "類別錯誤應列警告");
   assert(warnings.some((w) => w.includes("C-013") && w.includes("版次")), "版次錯誤應列警告");
   assert(warnings.some((w) => w.includes("C-014") && w.includes("狀態")), "狀態錯誤應列警告");
 });

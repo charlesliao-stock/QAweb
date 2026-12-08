@@ -296,11 +296,14 @@ check("批次定期審閱建案：審閱案為每年審閱、審閱日期寫入�
 
 /* ---------------- 4. 設定入口權限 ---------------- */
 
-check("設定入口權限：設定按鈕與設定視窗只給管理員，清單頁不再展開設定區", () => {
+// v1.89.50：設定改為獨立設定頁（右上「設定」導向文件管理設定頁，不再開 Modal）。
+check("設定入口權限：設定按鈕只給管理員，點按導向文件管理設定獨立頁", () => {
   assert(page.includes("<Settings size={16} />設定"), "標題列應有設定按鈕");
-  assert(page.includes("{settingsOpen && isAdmin && ("), "設定視窗應只在管理員開啟時渲染");
-  assert(page.includes('title="設定"'), "設定視窗標題應為「設定」");
-  assert(page.includes("簽核模板與定期審閱設定（管理員）"), "設定視窗應含簽核模板與定期審閱設定");
+  assert(page.includes("onGoToDocumentSettings"), "設定按鈕應導向文件管理設定獨立頁");
+  assert(!page.includes("{settingsOpen && isAdmin && ("), "清單頁不應再有設定 Modal");
+  const settingsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
+  assert(settingsPage.includes("僅限系統管理員設定"), "文件管理設定獨立頁應只給管理員");
+  assert(settingsPage.includes("文件類別"), "文件管理設定獨立頁應有文件類別方塊");
   assert(!page.includes("展開簽核模板與定期審閱設定"), "清單頁不再有展開設定區的按鈕");
   assert(!page.includes("收合簽核模板與定期審閱設定"), "清單頁不再有收合設定區的按鈕");
 });

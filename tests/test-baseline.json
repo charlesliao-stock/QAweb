@@ -424,6 +424,10 @@
     "scripts/test-v1.89.49-org-tabs.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.50-doc-indicator-settings.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

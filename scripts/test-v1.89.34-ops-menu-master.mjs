@@ -87,10 +87,11 @@ check("3. 操作選單純白底＋深陰影", () => {
   has(menuBlock, "box-shadow: 0 14px 36px rgba(10, 40, 66, 0.28);", "選單陰影須加深（示意圖值）");
   has(menuBlock, "min-width: 172px;", "選單寬度須為 172px（示意圖值）");
 });
-check("3. 文件清單面板右緣內收 34px，手機歸 0", () => {
+// v1.89.50：文件清單方塊寬度與篩選器對齊（右緣內收 34px 已移除）。
+check("3. 文件清單面板寬度與篩選器對齊（不再右收 34px）", () => {
   has(css, ".doc-list-panel {", "缺少 .doc-list-panel");
-  has(css, "margin-right: 34px;", "文件清單右緣須內收 34px");
-  has(css, "@media (max-width: 760px) {", "缺少手機版邊界歸 0");
+  has(css, "margin-right: 0;", "文件清單方塊應與篩選器同寬，不再右收");
+  lacks(css, "margin-right: 34px;", "文件清單不應再右收 34px");
   has(docs, 'className="doc-list-panel"', "文件清單 ListPanel 未帶邊界 class");
   lacks(inds, "doc-list-panel", "指標頁不應被文件邊界影響");
 });

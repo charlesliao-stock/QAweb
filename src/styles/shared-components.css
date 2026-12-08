@@ -431,10 +431,10 @@
 .doc-list-notes-text {
   margin-bottom: 0;
 }
-/* v1.89.34：文件管理主畫面邊界往左收（示意圖 #panel-docs，比照指標管理）——
- * 主清單面板右緣內收 34px；手機版歸 0。只動文件清單面板，不動其他頁面。 */
+/* v1.89.50：文件管理清單方塊寬度與篩選器對齊（原 v1.89.34 右緣內收 34px
+ * 已移除；主清單面板不再右收，與篩選器同寬）。手機版同樣歸 0。 */
 .doc-list-panel {
-  margin-right: 34px;
+  margin-right: 0;
 }
 @media (max-width: 760px) {
   .doc-list-panel {

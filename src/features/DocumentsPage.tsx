@@ -28,6 +28,10 @@
  *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
  *   標題下方說明移除。
  * v1.89.34：子類審核流程＋審核表欄位勾選設定（設定頁子類方塊，建案快照流程與欄位）。
+ * v1.89.50：移除「展開定期修審」區塊（定期修審改由文件管理設定頁的每類別
+ *   修審提醒設定接手；自動派案邏輯保留在載入時，改讀每類別修審提醒設定）；
+ *   設定改為獨立設定頁（右上「設定」導向文件管理設定頁，不再開 Modal）；
+ *   文件類別改讀設定值（六類為初始值），清單方塊寬度與篩選器對齊。
  * 2026-12-07：清單改 12 欄（類別、編號、名稱、負責單位、負責人、制定日期、修訂
  *   日期、審閱日期、修審排程、狀態、備註、操作），「子類」欄改為文件大類「類別」欄
  *   並移至第一欄、可排序；類別篩選沿用既有類別下拉。
@@ -44,7 +48,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, Settings, X } from "lucide-react";
 import "./capa/capa.css";
-import SubCategoryFlowSettings, {
+import {
   resolveResponsibleGroupForDoc,
   type ResponsibleGroupSource,
 } from "./SubCategoryFlowSettings";
@@ -86,8 +90,6 @@ import {
   type OrgUserInput,
 } from "../lib/orgStructure";
 import {
-  DEFAULT_APPROVAL_TEMPLATE_STEPS,
-  DOCUMENT_CATEGORIES,
   DOCUMENT_REVIEW_ORDER,
   DOCUMENT_STATUSES,
   DOCUMENT_STATUS_MANUAL_TEST_MODE,
@@ -100,8 +102,6 @@ import {
   buildReceipt,
   canDecideStep,
   canSignReceipt,
-  cloneTemplateSteps,
-  completeReviewCase,
   countDocStats,
   currentApprovalStepIndex,
   decideApprovalStep,
@@ -112,7 +112,6 @@ import {
   docNoteSummary,
   documentImportTemplateRows,
   documentReviewStatusText,
-  dueReviewDocs,
   emptyGuidelineDoc,
   filterGuidelineDocs,
   formatWorkNotes,
@@ -123,7 +122,6 @@ import {
   loadGuidelineDocs,
   loadReceiptsForDoc,
   loadReviewCases,
-  manualRemindReviewCase,
   newGuidelineDocId,
   normalizeGuidelineDoc,
   parseGuidelineDocFromWordText,
@@ -134,23 +132,22 @@ import {
   receiptAudience,
   receiptProgress,
   refreshReviewCaseStatus,
+  documentCategoryTarget,
+  labelForDocumentCategory,
   resolveApprovalTemplateSteps,
+  resolveDocumentCategories,
+  resolveDocumentSubCategories,
   resolveReviewFormFields,
-  resolveSubCategories,
-  reviewDueDates,
   reviewScheduleClass,
   reviewScheduleText,
-  saveApprovalSettings,
   saveGuidelineDoc,
   saveGuidelineDocVersionSnapshot,
   saveReceipt,
   saveReviewCase,
   templateKeyFor,
-  validateTemplateSteps,
   writeImportedGuidelineDoc,
   type ApprovalActor,
   type DocumentApprovalSettings,
-  type DocumentApprovalTemplateStep,
   type DocumentCategory,
   type DocumentReceipt,
   type DocumentReviewCase,
@@ -199,29 +196,7 @@ type ImportPlan = {
   warnings: string[];
 };
 
-/** 子類設定草稿：設定值（生效對照）轉每類別頓號分隔文字，供設定區輸入框編輯。 */
-function subCategoryTextFromSettings(settings: DocumentApprovalSettings | null): Record<string, string> {
-  const resolved = resolveSubCategories(settings?.subCategories ?? null);
-  const out: Record<string, string> = {};
-  for (const category of DOCUMENT_CATEGORIES) out[category] = resolved[category].join("、");
-  return out;
-}
-
-/** 子類設定草稿轉儲存值：頓號／逗號／換行分隔，去空白、去空字串、去重。 */
-function subCategoriesFromText(text: Record<string, string>): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const category of DOCUMENT_CATEGORIES) {
-    const items: string[] = [];
-    for (const item of (text[category] ?? "").split(/[、,，\n]+/)) {
-      const value = item.trim();
-      if (value && !items.includes(value)) items.push(value);
-    }
-    out[category] = items;
-  }
-  return out;
-}
-
-export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: string) => void; onGoToReview?: (caseId?: string) => void }) {
+export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }: { onAction: (message: string) => void; onGoToReview?: (caseId?: string) => void; onGoToDocumentSettings?: () => void }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
   const roles = user?.roles ?? [];
@@ -364,18 +339,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
   // 第 2 期：審核流程狀態
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [templateKey, setTemplateKey] = useState("預設");
-  const [templateSteps, setTemplateSteps] = useState<DocumentApprovalTemplateStep[]>(() => cloneTemplateSteps());
-  const [remindDaysText, setRemindDaysText] = useState("30");
-  const [remindTimes, setRemindTimes] = useState(1);
-  const [annualReviewMonths, setAnnualReviewMonths] = useState(12);
-  const [revisionIntervalMonths, setRevisionIntervalMonths] = useState(36);
-  const [escalateRole, setEscalateRole] = useState("");
-  const [manualRemindEnabled, setManualRemindEnabled] = useState(true);
-  // 子類設定草稿：每類別以頓號分隔的子類文字（管理員設定區「子類設定」小節編輯，
-  // 與模板／定期審閱設定同一顆儲存按鈕存入 systemParams/documentApprovalSettings）。
-  const [subCategoryText, setSubCategoryText] = useState<Record<string, string>>({});
   const [decisionNote, setDecisionNote] = useState("");
   const [assignId, setAssignId] = useState("");
   const [assignName, setAssignName] = useState("");
@@ -398,10 +361,10 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   // 備註改為點開才編輯（清單每列不再放兩組日期輸入框）。
   const [notesEditId, setNotesEditId] = useState("");
   const [newNoteText, setNewNoteText] = useState("");
-  const [settingsSaving, setSettingsSaving] = useState(false);
   // 第 4 期：定期修審案（載入時系統自動派案；提醒管道為系統內清單）
+  // v1.89.50：定期修審展開區塊已移除（改由文件管理設定頁的每類別修審提醒
+  // 設定接手）；自動派案邏輯保留，改讀每類別修審提醒設定。
   const [reviewCases, setReviewCases] = useState<DocumentReviewCase[]>([]);
-  const [reviewOpen, setReviewOpen] = useState(false);
   const autoAssignedRef = useRef(false);
   // v1.89.27：審查表案（reviewCases；提出審閱／修訂／廢止／制定的審查表案件）
   const [approvalCases, setApprovalCases] = useState<ReviewCase[]>([]);
@@ -454,7 +417,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         const overdueChanged = refreshed.filter((item, index) => item.status !== cases[index].status);
         const reviewSettings = await loadApprovalSettings();
         const created = canEdit
-          ? autoAssignReviewCases(rows, refreshed, { id: actorId, name: actorName }, today, reviewSettings.review)
+          ? autoAssignReviewCases(rows, refreshed, { id: actorId, name: actorName }, today, reviewSettings)
           : [];
         for (const item of overdueChanged) {
           await saveReviewCase(item, { id: actorId, name: actorName }, "審閱案逾期", `到期日 ${item.dueDate} 已過，狀態改記逾期`);
@@ -517,10 +480,13 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   // 草稿條件一次套用為正式篩選條件，不重讀資料庫（資料已全量在記憶體，篩選在
   // 客戶端做；要重讀請按清單右上「重新載入」）。
   const runSearch = useCallback(async () => {
+    // v1.89.50：篩選列的類別是畫面標籤，套用時轉底層（類別，子類）再比對；
+    // 標籤自帶子類（例如專科照護標準→專科）時，子類下拉未選即以該子類為準。
+    const categoryTarget = categoryFilter ? documentCategoryTarget(categoryFilter) : null;
     await applySearchValues({
       keyword: keywordDraft,
-      category: categoryFilter,
-      subCategory: subCategoryFilter,
+      category: categoryTarget ? categoryTarget.category : "",
+      subCategory: subCategoryFilter || (categoryTarget?.subCategory ?? ""),
       status: statusFilter,
       reviewGroup: reviewGroupFilter,
       formalOnly,
@@ -587,7 +553,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       .then((value) => {
         if (!alive) return;
         setSettings(value);
-        setSubCategoryText(subCategoryTextFromSettings(value));
       })
       .catch(() => { if (alive) setSettings(null); });
     return () => { alive = false; };
@@ -637,83 +602,35 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     };
   }, []);
 
-  // 生效的子類對照（管理端設定＋預設值逐類別 fallback；設定未載入時全用預設值）。
-  const effectiveSubCategories = useMemo(
-    () => resolveSubCategories(settings?.subCategories ?? null),
-    [settings?.subCategories],
+  // 生效的文件類別清單（管理端設定＋六類初始值 fallback；設定未載入時全用初始值）。
+  const documentCategories = useMemo(
+    () => resolveDocumentCategories(settings),
+    [settings],
   );
+
+  // 生效的子類對照（依文件類別標籤；另補底層類別 key 供表單依 draft.category 取用）。
+  const effectiveSubCategories = useMemo(() => {
+    const byLabel = resolveDocumentSubCategories(settings?.subCategories ?? null, documentCategories);
+    const out: Record<string, string[]> = { ...byLabel };
+    for (const label of documentCategories) {
+      out[documentCategoryTarget(label).category] = byLabel[label];
+    }
+    return out;
+  }, [settings?.subCategories, documentCategories]);
 
   // 篩選列子類選項依類別連動：選了類別只列該類別子類；未選類別列全部子類。
   const filterSubCategories = useMemo(() => {
-    if (categoryFilter) return effectiveSubCategories[categoryFilter as DocumentCategory];
+    if (categoryFilter) {
+      return effectiveSubCategories[documentCategoryTarget(categoryFilter).category] ?? [];
+    }
     const all: string[] = [];
-    for (const category of DOCUMENT_CATEGORIES) {
-      for (const sub of effectiveSubCategories[category]) {
+    for (const label of documentCategories) {
+      for (const sub of effectiveSubCategories[label] ?? []) {
         if (!all.includes(sub)) all.push(sub);
       }
     }
     return all;
-  }, [categoryFilter, effectiveSubCategories]);
-
-  // 切換模板對象時，載入該對象的關卡（未設定者用預設五關）。
-  const openTemplateFor = (key: string) => {
-    setTemplateKey(key);
-    const steps = settings ? resolveApprovalTemplateSteps(settings.templates, key.includes("／") ? key.split("／")[0] : key, key.includes("／") ? key.split("／")[1] : "") : cloneTemplateSteps();
-    setTemplateSteps(steps);
-    if (settings) {
-      setRemindDaysText(settings.review.remindDaysBefore.join("、"));
-      setRemindTimes(settings.review.remindTimes);
-      setAnnualReviewMonths(settings.review.annualReviewMonths);
-      setRevisionIntervalMonths(settings.review.revisionIntervalMonths);
-      setEscalateRole(settings.review.overdueEscalateRole);
-      setManualRemindEnabled(settings.review.manualRemindEnabled);
-      setSubCategoryText(subCategoryTextFromSettings(settings));
-    }
-  };
-
-  const moveTemplateStep = (index: number, delta: number) => {
-    setTemplateSteps((current) => {
-      const next = [...current];
-      const target = index + delta;
-      if (target < 0 || target >= next.length) return current;
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  };
-
-  const saveSettings = async () => {
-    if (!settings) return;
-    const check = validateTemplateSteps(templateSteps);
-    if (!check.ok) { setError(check.reason); return; }
-    const days = remindDaysText.split("、").map((item) => Number(item.trim())).filter((item) => Number.isFinite(item) && item > 0);
-    if (days.length === 0) { setError("提醒天數請填至少一個正整數（以頓號分隔，例如 60、30、7）。"); return; }
-    setSettingsSaving(true);
-    setError("");
-    try {
-      const next: DocumentApprovalSettings = {
-        templates: { ...settings.templates, [templateKey]: cloneTemplateSteps(templateSteps) },
-        reviewFormFields: settings.reviewFormFields ?? {},
-        review: {
-          remindDaysBefore: days,
-          remindTimes: Math.max(1, Math.floor(remindTimes) || 1),
-          annualReviewMonths: Math.max(1, Math.floor(annualReviewMonths) || 12),
-          revisionIntervalMonths: Math.max(1, Math.floor(revisionIntervalMonths) || 36),
-          overdueEscalateRole: escalateRole.trim(),
-          manualRemindEnabled,
-        },
-        subCategories: subCategoriesFromText(subCategoryText),
-        // 子類負責組別設定由子類流程設定器各自儲存，此處只原樣帶回、不清空。
-        responsibleGroups: settings.responsibleGroups ?? {},
-      };
-      await saveApprovalSettings(next, { id: actorId, name: actorName });
-      setSettings(next);
-      onAction("審核模板、子類設定與定期審閱設定已儲存（第 4 期：提醒天數／次數、年度審閱與修訂間隔月數與逾期升級對象皆可設定）");
-    } catch (cause) {
-      setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
-    } finally {
-      setSettingsSaving(false);
-    }
-  };
+  }, [categoryFilter, effectiveSubCategories, documentCategories]);
 
   const persistReviewedDoc = async (value: GuidelineDoc, action: string, detail: string) => {
     setSaving(true);
@@ -1029,40 +946,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     );
   };
 
-  // 第 4 期：審閱案手動發催繳（只記軌跡＋記次，升級對象取設定；未實際發通知）。
-  const remindCase = async (item: DocumentReviewCase) => {
-    if (!canEdit) return;
-    setSaving(true);
-    setError("");
-    try {
-      const next = manualRemindReviewCase(item, { id: actorId, name: actorName }, settings?.review.overdueEscalateRole ?? "");
-      await saveReviewCase(next, { id: actorId, name: actorName }, "手動發逾期催繳", `${item.code}｜${item.kind}｜已手動催繳 ${next.manualRemindCount} 次`);
-      setReviewCases((current) => current.map((row) => (row.id === item.id ? next : row)));
-      onAction("已記錄手動催繳（只記軌跡，未實際發通知）");
-    } catch (cause) {
-      setError(toErrorMessage(cause, "手動催繳記錄失敗，請確認權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // 第 4 期：審閱案完成（完成不改文件本身；文件修訂／審閱另走審核流程）。
-  const completeCase = async (item: DocumentReviewCase) => {
-    if (!canEdit) return;
-    setSaving(true);
-    setError("");
-    try {
-      const next = completeReviewCase(item, { id: actorId, name: actorName });
-      await saveReviewCase(next, { id: actorId, name: actorName }, "審閱案完成", `${item.code}｜${item.kind}`);
-      setReviewCases((current) => current.map((row) => (row.id === item.id ? next : row)));
-      onAction("審閱案已完成");
-    } catch (cause) {
-      setError(toErrorMessage(cause, "審閱案完成失敗，請確認權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   // 第 5 期：下載批次匯入範本（工作表「文件清單」，一列一份文件）。
   const downloadImportTemplate = async () => {
     try {
@@ -1363,10 +1246,10 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
       rawStatus: appliedRawStatus,
       overdueOnly: appliedOverdueOnly,
       todayISO,
-      reviewSettings: settings?.review,
+      reviewSettings: settings ?? undefined,
     });
     return appliedFormalOnly ? rows.filter((item) => isFormalDocument(item)) : rows;
-  }, [visibleDocs, keyword, appliedCategory, appliedSubCategory, appliedStatus, appliedReviewGroup, appliedRawStatus, appliedOverdueOnly, todayISO, settings?.review, appliedFormalOnly]);
+  }, [visibleDocs, keyword, appliedCategory, appliedSubCategory, appliedStatus, appliedReviewGroup, appliedRawStatus, appliedOverdueOnly, todayISO, settings, appliedFormalOnly]);
 
   // 統計卡計數（2026-12-06 定案：跟著篩選變動）：以當前其他篩選條件
   //（類別／子類／品管組／關鍵字）過濾後的列數計，但不含狀態／逾期／原始狀態
@@ -1379,8 +1262,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     reviewGroupId: appliedReviewGroup,
   }), [visibleDocs, keyword, appliedCategory, appliedSubCategory, appliedReviewGroup]);
   const docStats = useMemo(
-    () => countDocStats(statBaseRows, todayISO, settings?.review),
-    [statBaseRows, todayISO, settings?.review],
+    () => countDocStats(statBaseRows, todayISO, settings ?? undefined),
+    [statBaseRows, todayISO, settings],
   );
   // 卡片選中態由已套用的狀態＋逾期旗標＋原始狀態推導（點卡／下拉改狀態皆同步）。
   const activeCard: DocStatCardKey | "" = appliedOverdueOnly
@@ -1530,17 +1413,8 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
   const formSubCategories = draft && draft.subCategory && !subCategories.includes(draft.subCategory)
     ? [...subCategories, draft.subCategory]
     : subCategories;
-  // 模板設定對象：預設＋五類＋現有全部「類別／子類」（子類已加回基本資料，2026-12-05；
-  // 新子類可在此選「類別／子類」設專屬模板，未設專屬模板者送審時退回類別模板；
-  // 既有「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用）。
-  // 不新增關卡名稱，只開關／排序。
-  const templateKeyOptions = useMemo(() => {
-    const keys = ["預設", ...DOCUMENT_CATEGORIES];
-    for (const category of DOCUMENT_CATEGORIES) {
-      for (const sub of effectiveSubCategories[category]) keys.push(`${category}／${sub}`);
-    }
-    return keys;
-  }, [effectiveSubCategories]);
+  // v1.89.50：模板設定對象改在文件管理設定頁（每類別送審關卡）；既有
+  // 「類別／子類」模板仍在設定資料內、舊文件送審時自動沿用。
   // 內頁審核區共用：目前待審關卡、是否可由登入者決定、專業段是否完成。
   const currentStepIndex = selected ? currentApprovalStepIndex(selected) : -1;
   const currentStep = selected && currentStepIndex >= 0 ? selected.approvalSteps[currentStepIndex] : null;
@@ -1613,15 +1487,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
     return () => { alive = false; };
   }, [selected?.id, selected?.status, selected?.version]);
 
-  // 第 4 期：到期清單（正式文件，每年審閱／3 年修訂即將到期或逾期者）。
-  const dueRows = useMemo(
-    () => (settings ? dueReviewDocs(docs, todayISO, settings.review) : []),
-    [docs, settings, todayISO],
-  );
-  const openReviewCases = useMemo(
-    () => reviewCases.filter((item) => item.status !== "已完成"),
-    [reviewCases],
-  );
   // 第 6 期：簽收進度（人×版本；未簽收只列管，不擋事）。
   const receiptAudienceList = selected ? receiptAudience(selected, receiptUsers) : [];
   const receiptStats = receiptProgress(receiptAudienceList, receipts);
@@ -1637,7 +1502,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             <button className="button button-primary" onClick={openCreate}><Plus size={16} />新增文件</button>
             <button className="button button-primary" onClick={() => setImportOpen((open) => !open)} aria-expanded={importOpen}><Plus size={16} />批次新增</button>
             {isAdmin && (
-              <button className="button button-outline" onClick={() => { setSettingsOpen(true); openTemplateFor(templateKey); }}><Settings size={16} />設定</button>
+              <button className="button button-outline" onClick={() => onGoToDocumentSettings?.()}><Settings size={16} />設定</button>
             )}
           </span>
         ) : undefined}
@@ -1672,7 +1537,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           <p className="settings-note">
             匯入檔為 Excel／CSV，工作表「文件清單」，一列一份文件，欄位依序為類別、子類、編號、名稱、負責單位、負責人、制定日期、修訂日期、審閱日期、狀態：草稿／送審中／正式／廢止（未填預設正式）；或 Word 檔（.docx），一檔一份文件（內文標記「編號：／名稱：／類別：／子類：／狀態：／版次：」等，編號找不到則該檔不匯入；不支援 .doc 舊檔、PDF 與圖片掃描檔）。
             匯入版次於匯入時登錄（未填預設 v1.0），版本快照全文一併寫入。衛教影音／電子書檔案本體維持現狀存放，匯入只登錄附件名稱／連結。
-            測試期間寬鬆驗證：只有編號未填擋列；類別、子類、版次、狀態填錯只提醒、仍匯入（子類填錯／對不上時清空子類匯入，無子類類別填了子類亦清空匯入；版次格式錯預設 v1.0、狀態不在四項預設正式、類別不在五類預設照護標準）；欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。寫入時單列失敗亦只記該列、其餘列繼續匯入。
+            測試期間寬鬆驗證：只有編號未填擋列；類別、子類、版次、狀態填錯只提醒、仍匯入（子類填錯／對不上時清空子類匯入，無子類類別填了子類亦清空匯入；版次格式錯預設 v1.0、狀態不在四項預設正式、類別不在文件類別清單、已預設照護標準）；欄位缺值、負責人查無此人只提醒、不擋匯入，請事後補齊；正式上線前改回嚴格驗證。寫入時單列失敗亦只記該列、其餘列繼續匯入。
           </p>
           {importResults.map((result, index) => (
             <div key={`${result.fileName}-${index}`}>
@@ -1729,7 +1594,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
             </FormSelect>
             <FormSelect label="類別" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setSubCategoryFilter(""); }}>
               <option value="">全部類別</option>
-              {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
+              {documentCategories.map((item) => <option key={item} value={item}>{item}</option>)}
             </FormSelect>
             <FormSelect label="子類" value={subCategoryFilter} onChange={(event) => setSubCategoryFilter(event.target.value)} disabled={categoryFilter !== "" && filterSubCategories.length === 0}>
               <option value="">全部子類</option>
@@ -1757,82 +1622,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               <input type="checkbox" checked={formalOnly} onChange={(event) => setFormalOnly(event.target.checked)} /> 只看正式文件（可用於審查）
             </label>
           </FilterPanel>
-          {/* 第 4 期：定期修審（每年審閱／3 年修訂） */}
-          <section className="panel">
-            <button type="button" className="button button-ghost button-sm" onClick={() => setReviewOpen((open) => !open)}>
-              {reviewOpen ? "收合定期修審（每年審閱／3 年修訂）" : `展開定期修審（每年審閱／3 年修訂）：到期 ${dueRows.length} 份、進行中審閱案 ${openReviewCases.length} 件`}
-            </button>
-            {reviewOpen && (
-              <>
-                <p className="settings-note">
-                  每年審閱由系統自動派案（頁面載入時執行一次，到期正式文件無進行中審閱案即建案，不重複派案）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數（設定，預設 36 個月）。
-                  提醒為系統內清單（到期前依設定天數列出），不發 LINE、不做即時通知；逾期催繳手動發、只記軌跡，不自動升級。Email 彙整提醒由每日定時排程寄送（見 doc-review-digest workflow，寄信憑證待補，現行先以 dry-run 列清單）。
-                </p>
-                {dueRows.length === 0 ? (
-                  <p className="muted-text">目前無即將到期或逾期的正式文件。</p>
-                ) : (
-                  <table className="data-table">
-                    <thead><tr><th>編號</th><th>主題</th><th>版次</th><th>每年審閱</th><th>3 年修訂</th><th>負責人</th><th>提出</th></tr></thead>
-                    <tbody>
-                      {dueRows.map((row) => {
-                        const dates = reviewDueDates(row.doc, settings?.review);
-                        const openCase = openReviewCaseForTarget(row.doc.id, approvalCases);
-                        return (
-                          <tr key={row.doc.id} tabIndex={0} onClick={() => setSelectedId(row.doc.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(row.doc.id); } }}>
-                            <td><b>{row.doc.code || "—"}</b></td>
-                            <td>{row.doc.name || "—"}</td>
-                            <td>{row.doc.version}</td>
-                            <td>{row.annual}{dates.annualDue ? `（${dates.annualDue}${row.annualDays !== null ? `，${row.annualDays < 0 ? `逾期 ${-row.annualDays} 天` : `剩 ${row.annualDays} 天`}` : ""}）` : "（未排定）"}</td>
-                            <td>{row.revision}{dates.revisionDue ? `（${dates.revisionDue}${row.revisionDays !== null ? `，${row.revisionDays < 0 ? `逾期 ${-row.revisionDays} 天` : `剩 ${row.revisionDays} 天`}` : ""}）` : "（未排定）"}</td>
-                            <td>{row.doc.ownerName ? maskName(row.doc.ownerName) : "未指派"}</td>
-                            <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                              {openCase ? (
-                                <small className="muted-text">已有{openCase.kind}審查表案（{openCase.status}）</small>
-                              ) : canEdit ? (
-                                <span className="approval-actions">
-                                  <button type="button" className="button button-outline button-sm" onClick={() => openReviewForm(row.doc, "審閱")}>提出審閱</button>
-                                  <button type="button" className="button button-outline button-sm" onClick={() => openReviewForm(row.doc, "修訂")}>提出修訂</button>
-                                </span>
-                              ) : "—"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-                <h3>進行中審閱案（{openReviewCases.length} 件）</h3>
-                {openReviewCases.length === 0 ? (
-                  <p className="muted-text">目前無進行中的審閱案。</p>
-                ) : (
-                  <table className="data-table">
-                    <thead><tr><th>編號</th><th>種類</th><th>到期日</th><th>狀態</th><th>派給</th><th>手動催繳</th><th></th></tr></thead>
-                    <tbody>
-                      {openReviewCases.map((item) => (
-                        <tr key={item.id}>
-                          <td><b>{item.code || "—"}</b><small className="capa-cell-sub">{item.name}</small></td>
-                          <td>{item.kind}</td>
-                          <td>{item.dueDate || "—"}</td>
-                          <td><span className={`capa-pill ${item.status === "逾期" ? "red" : "blue"}`}>{item.status}</span></td>
-                          <td>{item.assignedName ? maskName(item.assignedName) : "未指派"}</td>
-                          <td>{item.manualRemindCount > 0 ? `已手動催繳 ${item.manualRemindCount} 次${item.escalatedTo ? `（升級至 ${item.escalatedTo}）` : ""}` : "尚未催繳"}</td>
-                          <td>
-                            {canEdit && (
-                              <span className="approval-actions">
-                                <button type="button" className="button button-outline button-sm" onClick={() => void remindCase(item)} disabled={saving}>手動發催繳</button>
-                                <button type="button" className="button button-secondary button-sm" onClick={() => void completeCase(item)} disabled={saving}>完成</button>
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </>
-            )}
-          </section>
-
           {/* v1.89.30：文件計數器（篩選器下方、清單上方；隨篩選與選取即時更新）。 */}
           {hasSearched && (
             <p className="doc-counter-line" role="status">
@@ -1853,7 +1642,7 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
           <ListPanel title="文件清單" className="doc-list-panel" actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
             {!hasSearched ? <p className="muted-text" role="status">尚未查詢：請設定上方篩選條件後按「搜尋」，即可載入並查看文件清單（每頁 50 筆）。</p>
               : loading ? <p className="muted-text" role="status">正在載入文件資料…</p>
-              : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；五類文件（照護標準、護理技術、作業指導書、護理指標、衛教教材）的新增／修訂／廢止，審核流程見第 2 期。" />
+              : visibleDocs.length === 0 ? <EmptyState title="目前尚無文件" description="點右上「新增文件」建立第一份文件；文件的新增／修訂／廢止，審核流程見第 2 期。" />
               : sortedRows.length === 0 ? <p className="muted-text">沒有符合篩選條件的文件。</p> : (
               <>
               <table className={`data-table doc-list-table${canEdit ? " has-select" : ""}`}>
@@ -2174,87 +1963,6 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
         </section>
       )}
 
-      {/* v1.89.30：設定視窗（管理員）：原清單頁展開的簽核模板與定期審閱設定整組移入此處。 */}
-      {settingsOpen && isAdmin && (
-        <Modal title="設定" note="簽核模板與定期審閱設定（管理員）：改模板只影響新案，已送審案件照原模板走完；定期審閱設定與批次定期審閱、修審排程提醒共用。" onClose={() => setSettingsOpen(false)} wide>
-        <>
-          <p className="settings-note">
-            T1 B 動態模板：依文件種類開關關卡、調整順序；關卡名稱固定為預設五關，不新增。
-            未設定的種類沿用預設模板；「類別／子類」可另設專屬模板（選模板對象下拉的「類別／子類」），未設專屬模板者送審時退回類別模板。子類設定：每類別的子類以頓號分隔，留空＝該類別無子類；刪除子類不影響已匯入的文件，只影響新增／編輯／匯入時的可選值。T4 定期修審設定：提醒天數／次數、逾期催繳升級對象皆可設定；年度審閱間隔（預設 12 個月）與修訂間隔（預設 36 個月）亦可設定，預設到期前 30 天提醒 1 次。每年審閱由系統自動派案、逾期催繳手動發（不自動升級）。每年審閱到期日＝審閱日期（無則制定日期）＋年度審閱間隔月數（v1.89.27，不再讀下次審閱日）；修訂到期日＝修訂日期（無則制定日期）＋修訂間隔月數。模板、子類與定期審閱設定以同一顆「儲存模板與設定」按鈕儲存。
-          </p>
-          <h3>子類設定（各文件類別的子類，以頓號分隔；留空＝無子類）</h3>
-          <div className="capa-form-grid two">
-            {DOCUMENT_CATEGORIES.map((category) => (
-              <label className="form-field" key={category}>{category}子類
-                <input
-                  className="text-input"
-                  value={subCategoryText[category] ?? ""}
-                  onChange={(event) => setSubCategoryText((current) => ({ ...current, [category]: event.target.value }))}
-                  placeholder={category === "護理技術" || category === "作業指導書" ? "無子類（留空）" : "例如 專科、技術、管路"}
-                />
-              </label>
-            ))}
-          </div>
-          <p className="settings-note">
-            子類異動後，新增／編輯表單的子類下拉、批次匯入的子類驗證與模板對象下拉同步更新；
-            舊文件子類值若不在新清單內，編輯時仍顯示為「（舊值，不在現行清單）」保留、不靜默清空。
-          </p>
-          <div className="capa-form-grid two">
-            <label className="form-field">模板對象
-              <select className="text-input" value={templateKey} onChange={(event) => openTemplateFor(event.target.value)}>
-                {templateKeyOptions.map((key) => <option key={key} value={key}>{key === "預設" ? "預設（全部種類未設定時沿用）" : key}</option>)}
-              </select>
-            </label>
-            <label className="form-field">提醒天數（到期前幾天，以頓號分隔；可設定，預設 30）
-              <input className="text-input" value={remindDaysText} onChange={(event) => setRemindDaysText(event.target.value)} placeholder="例如 60、30、7" />
-            </label>
-            <label className="form-field">提醒次數（可設定，預設 1）
-              <input type="number" min={1} className="text-input" value={remindTimes} onChange={(event) => setRemindTimes(Number(event.target.value))} />
-            </label>
-            <label className="form-field">年度審閱間隔（月，可設定，預設 12）
-              <input type="number" min={1} className="text-input" value={annualReviewMonths} onChange={(event) => setAnnualReviewMonths(Number(event.target.value))} />
-            </label>
-            <label className="form-field">修訂間隔（月，可設定，預設 36）
-              <input type="number" min={1} className="text-input" value={revisionIntervalMonths} onChange={(event) => setRevisionIntervalMonths(Number(event.target.value))} />
-            </label>
-            <label className="form-field">逾期催繳升級對象（角色名，未填＝未設定；手動發時顯示）
-              <input className="text-input" value={escalateRole} onChange={(event) => setEscalateRole(event.target.value)} placeholder="例如 組長／督導" />
-            </label>
-          </div>
-          <label className="form-field">
-            <input type="checkbox" checked={manualRemindEnabled} onChange={(event) => setManualRemindEnabled(event.target.checked)} /> 開放手動發催繳（正式文件內頁按鈕；本期只記軌跡，未實際發通知）
-          </label>
-          <h3>關卡（{templateKey}，共 {templateSteps.length} 關；順序即審核順序）</h3>
-          {templateSteps.map((step, index) => (
-            <div key={`${step.phase}-${step.role}-${index}`} className="capa-approval-row">
-              <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
-              <div><b>第 {index + 1} 關 · {step.phase} · {step.role}</b><small>{step.enabled ? "開啟" : "關閉（送審時不列入）"}</small></div>
-              <div className="approval-actions">
-                <label className="form-field"><input type="checkbox" checked={step.enabled} onChange={(event) => setTemplateSteps((current) => current.map((row, idx) => idx === index ? { ...row, enabled: event.target.checked } : row))} /> 開啟</label>
-                <button type="button" className="button button-outline button-sm" disabled={index === 0} onClick={() => moveTemplateStep(index, -1)}>上移</button>
-                <button type="button" className="button button-outline button-sm" disabled={index === templateSteps.length - 1} onClick={() => moveTemplateStep(index, 1)}>下移</button>
-              </div>
-            </div>
-          ))}
-          <h3>送審設定（點方塊設定該類負責的工作小組）</h3>
-          <SubCategoryFlowSettings
-            settings={settings}
-            actor={{ id: actorId, name: actorName }}
-            groups={reviewGroups}
-            onSaved={(next) => {
-              setSettings(next);
-              onAction("送審設定已儲存（只影響該類的新案，已送審案件不受影響）");
-            }}
-            onError={setError}
-          />
-          <div className="capa-action-bar">
-            <button type="button" className="button button-outline" onClick={() => setTemplateSteps(cloneTemplateSteps(DEFAULT_APPROVAL_TEMPLATE_STEPS))}>恢復預設五關</button>
-            <button type="button" className="button button-primary" onClick={() => void saveSettings()} disabled={settingsSaving || !settings}>{settingsSaving ? "儲存中…" : "儲存模板與設定"}</button>
-          </div>
-        </>
-        </Modal>
-      )}
-
       {/* v1.89.30：匯入寫入前比對確認（新增／覆蓋＋異動內容；取消則不寫入）。 */}
       {importPlan && (
         <Modal title="批次匯入確認" note="確認後才寫入；取消則不寫入。覆蓋前舊版會保留版本快照並寫入稽核軌跡。" onClose={() => setImportPlan(null)} wide>
@@ -2438,8 +2146,11 @@ export function DocumentsPage({ onAction, onGoToReview }: { onAction: (message: 
               <input className="text-input" value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} placeholder="文件主題" />
             </label>
             <label className="form-field">文件類別
-              <select className="text-input" value={draft.category} onChange={(event) => { const category = event.target.value as DocumentCategory; if (draft.reviewGroupId) { updateDraft({ category, subCategory: "" }); return; } const auto = autoReviewGroupForDoc(category, draft.ownerUnit, reviewGroups, reviewUnits); updateDraft({ category, subCategory: "", reviewGroupId: auto.reviewGroupId, reviewWorkGroupId: "" }); }}>
-                {DOCUMENT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
+              <select className="text-input" value={labelForDocumentCategory(draft.category, draft.subCategory)} onChange={(event) => { const target = documentCategoryTarget(event.target.value); const category = target.category as DocumentCategory; const subCategory = target.subCategory; if (draft.reviewGroupId) { updateDraft({ category, subCategory }); return; } const auto = autoReviewGroupForDoc(category, draft.ownerUnit, reviewGroups, reviewUnits); updateDraft({ category, subCategory, reviewGroupId: auto.reviewGroupId, reviewWorkGroupId: "" }); }}>
+                {documentCategories.map((item) => <option key={item} value={item}>{item}</option>)}
+                {!documentCategories.includes(labelForDocumentCategory(draft.category, draft.subCategory)) && (
+                  <option key="__old-value" value={labelForDocumentCategory(draft.category, draft.subCategory)}>{labelForDocumentCategory(draft.category, draft.subCategory)}（舊值，不在現行清單）</option>
+                )}
               </select>
             </label>
             <label className="form-field">子類

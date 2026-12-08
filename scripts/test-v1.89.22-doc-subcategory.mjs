@@ -98,7 +98,10 @@ check("表單子類在類別之後、擬定單位之前；選項依類別連動�
   assert(page.includes("disabled={subCategories.length === 0 && !draft.subCategory}"), "無子類類別且無舊值時子類下拉應停用");
   assert(page.includes('<option value="">（無子類）</option>'), "子類下拉應有（無子類）留空選項");
   assert(page.includes("（舊值，不在現行清單）"), "舊子類值不在清單時應標示舊值保留、不靜默清空");
-  assert(page.includes('updateDraft({ category, subCategory: "" })'), "切換類別時子類應重置為空");
+  // v1.89.50：類別下拉改為畫面六類標籤；切換時以標籤對應的底層（類別，子類）為準
+  //（無自帶子類的標籤重置為空，例如專科照護標準→專科）。
+  assert(page.includes("documentCategoryTarget(event.target.value)"), "切換類別時應以標籤對應到底層（類別，子類）");
+  assert(page.includes("labelForDocumentCategory(draft.category, draft.subCategory)"), "類別下拉值應為畫面標籤（底層類別／子類對應顯示）");
 });
 
 check("內頁標題行恢復類別／子類後綴；匯入說明文字含子類欄序", () => {

@@ -516,10 +516,11 @@ check("接線（靜態）：三檔含 v2 入口與按鈕文字", () => {
   assert(docsPage.includes("本次建案負責品管組"), "提出 modal 應有本次建案負責組別改選");
   assert(docsPage.includes("reviewFormGroupSource"), "提出 modal 應顯示負責組別來源");
   assert(docsPage.includes("提出制定審查表"), "內頁草稿送審鈕應改為提出制定審查表");
-  assert(docsPage.includes('groups={reviewGroups}'), "文件設定視窗應把 groups 傳給子類流程設定器");
-  // 文件設定視窗的模板編輯器（關卡／恢復預設五關）是文件模板設定，
-  // 不屬於 Q4 B 刪除的「舊子類流程與審核表設定（舊案相容）」區，予以保留。
-  assert(docsPage.includes("恢復預設五關"), "文件設定視窗應為五關口徑");
+  // v1.89.50：設定改為獨立設定頁；子類流程設定器未傳 groups 時自行讀取
+  // groups 集合（見 SubCategoryFlowSettings 內部載入），負責組別下拉仍可用。
+  assert(settings.includes('loadRefCollection("groups")'), "子類流程設定器未傳 groups 時應自行讀取 groups 集合");
+  const stepsEditor = readFileSync(resolve(ROOT, "src/features/ApprovalStepsEditor.tsx"), "utf8");
+  assert(stepsEditor.includes("恢復預設八關"), "送審關卡編輯器應為 v3 八關口徑");
   assert(!docsPage.includes("submitForReview("), "制定送審不應再走舊 submitForReview 直審");
   const myReview = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
   assert(myReview.includes("送組長"), "待我審核頁應有送組長鈕");

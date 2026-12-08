@@ -212,7 +212,7 @@ check("第 5 期：匯入範本表頭依序為類別／子類／編號／名稱�
   if (overwrites.length !== 1 || !overwrites[0].includes("護理-腫瘤-3-0029")) throw new Error(`應列覆蓋 1 筆，實為 ${overwrites.join("｜")}`);
   const dup = valid.find((item) => item.code === "護理-腫瘤-3-0029");
   if (!dup || dup.action !== "覆蓋" || dup.name !== "重複編號") throw new Error("同批重複編號應以後一列為準、action 為覆蓋");
-  if (!warnings.some((w) => w.includes("C-999") && w.includes("不在五類"))) throw new Error("類別錯誤列應列警告");
+  if (!warnings.some((w) => w.includes("C-999") && w.includes("不在文件類別清單"))) throw new Error("類別錯誤列應列警告");
   if (dup.version !== "v1.0") throw new Error("覆蓋列版次未填應預設 v1.0");
   if (valid[2].version !== "v1.0") throw new Error("版次未填應預設 v1.0");
   if (valid[0].status !== "正式") throw new Error("狀態有填「正式」應用填的狀態");

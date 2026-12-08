@@ -67,6 +67,11 @@ interface SubCategoryFlowSettingsProps {
    * 讀取 groups 集合，讀不到時下拉停用、不擋其他設定）。
    */
   groups?: OrgGroupInput[];
+  /**
+   * 送審設定目標清單（v1.89.50：文件管理設定頁傳入管理員編輯後的
+   * 文件類別；未傳時用 REVIEW_SUBMISSION_TARGETS 六類初始值）。
+   */
+  targets?: SubCategoryFlowTarget[];
 }
 
 /* ================= 負責品管組／工作小組（v2 新流程，2026-12-06） ================= */
@@ -183,6 +188,7 @@ export default function SubCategoryFlowSettings({
   onSaved,
   onError,
   groups,
+  targets = REVIEW_SUBMISSION_TARGETS,
 }: SubCategoryFlowSettingsProps) {
   // 新規六類方塊編輯器：只設定負責工作小組。
   const [groupTarget, setGroupTarget] = useState<SubCategoryFlowTarget | null>(null);
@@ -319,10 +325,10 @@ export default function SubCategoryFlowSettings({
   return (
     <div>
       <p className="settings-note">
-        送審設定：下方六類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。
+        送審設定：下方每類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。
       </p>
       <div className="subcat-flow-grid">
-        {REVIEW_SUBMISSION_TARGETS.map((target) => {
+        {targets.map((target) => {
           const key = templateKeyFor(target.category, target.subCategory);
           const groupSetting = resolveSubCategoryResponsibleGroup(
             settings,
