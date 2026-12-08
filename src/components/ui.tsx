@@ -46,6 +46,12 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "審核設定",
       description: "設定六類送審案由哪個工作小組負責；改設定只影響新案，已送審案件照原流程與原欄位走完",
     },
+    // v1.89.57：審核表設定獨立頁（側邊欄「審核作業」區第六子項，由審核設定頁
+    // 第 6 區移出；五欄矩陣表格）。
+    "review-form-settings": {
+      title: "審核表設定",
+      description: "審核表矩陣：每列一筆設定，關卡名稱、流程類別、適用文件類別或指標、確認內容、是否不適用；改設定只影響新案，已送審案件照建案時文字走完",
+    },
     // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
     "document-settings": {
       title: "文件管理設定",

@@ -642,10 +642,12 @@ export function IndicatorOverviewPage({
       row.subCategory,
     );
     // v1.89.56：建案時快照確認項目文字（設定值或 Word 2024 預設；管理員改寫後舊案不跟著變）。
+    // v1.89.57：矩陣解析改按類別＋流程（定／修／廢）找適用的列。
     const checkItemsForIndicator = resolveEffectiveReviewCheckItems(
       settings,
       "護理指標",
       row.subCategory,
+      kind,
     );
     // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForIndicator 內，
     // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。

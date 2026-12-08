@@ -89,6 +89,12 @@ const ReviewSettingsPage = lazy(() =>
     default: m.ReviewSettingsPage,
   })),
 );
+// v1.89.57：審核表設定獨立頁（由審核設定頁第 6 區移出，五欄矩陣表格）。
+const ReviewFormSettingsPage = lazy(() =>
+  import("../features/ReviewFormSettingsPage").then((m) => ({
+    default: m.ReviewFormSettingsPage,
+  })),
+);
 // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
 const DocumentSettingsPage = lazy(() =>
   import("../features/DocumentSettingsPage").then((m) => ({
@@ -155,12 +161,14 @@ const NAV_GROUPS = [
       // 待派工／待審核／待回覆／進度查詢是同一頁 my-review 的四子頁，
       // Sidebar 以 reviewTab 直達，不拆頁；件數仍顯示在頁內頁籤上，
       // 側邊欄不新增角標。審核設定（原送審設定）為獨立頁 review-settings，
-      // 僅管理員可見。
+      // 僅管理員可見；審核表設定為獨立頁 review-form-settings（v1.89.57，
+      // 由審核設定頁第 6 區移出），同樣僅管理員可見。
       { id: "my-review", reviewTab: "assign", label: "待派工", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "review", label: "待審核", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "reply", label: "待回覆", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "progress", label: "進度查詢", kind: "audit" as BottomNavIconKind },
       { id: "review-settings", label: "審核設定", kind: "admin" as BottomNavIconKind },
+      { id: "review-form-settings", label: "審核表設定", kind: "admin" as BottomNavIconKind },
     ],
   },
   {
@@ -1246,6 +1254,7 @@ function Shell() {
                   />
                 )}
                 {page === "review-settings" && <ReviewSettingsPage onAction={notify} />}
+                {page === "review-form-settings" && <ReviewFormSettingsPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}

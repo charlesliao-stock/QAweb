@@ -2,13 +2,16 @@
  * 設定搬移斷言測試（v1.89.56，2026-12-09 規格 review_settings_move_20261209.md）：
  * 需求檔 goals/goal/hidden_files/review_settings_move_20261209.md（§11 測試清單）。
  *
- * 1. 審核設定頁六區皆在；文件設定頁只剩類別／子類，指標設定頁只剩品管組別對照（唯讀）與指標子類。
+ * 1. 審核設定頁五區皆在（v1.89.57：第 6 區審核表設定已移出為獨立頁）；
+ *    文件設定頁只剩類別／子類，指標設定頁只剩品管組別對照（唯讀）與指標子類。
  * 2. 搬移後文件／指標設定頁無「送審設定」「審核關卡」「修審提醒」「負責小組」等殘留區塊、按鈕與殘留文字（Q3 B）。
  * 3. 儲存拆分（mergeApprovalSettingsPatch 純函式）：改關卡再改類別名稱，關卡不得被清空或還原；反向亦同；負責小組、修審提醒同理。
  * 4. 關卡編輯：每類別／每單位各改一次，建新案時解析正確（類別模板優先於公版；未設定沿用公版；指標分開設定生效）。
  * 5. 公版編輯：改公版制定／修訂／廢止鏈，已挑用但未自訂的類別跟著變；已自訂的類別不變；已送審案件不受影響。
  * 6. 修審提醒合併：單一設定改一次，文件與指標到期日計算皆跟著變；指標舊值保留、不再讀取。
- * 7. 審核表設定：流程、關卡、確認項目內容、適用文件或指標、是否可為不適用五項皆可儲存且建新案時生效。
+ * 7. 審核表設定（舊版每類別設定，v1.89.57 已改矩陣，見
+ *    test-v1.89.57-review-form-settings.mjs；此處只驗舊值 fallback 仍通）：
+ *    流程、關卡、確認項目內容、適用文件或指標、是否可為不適用五項皆可儲存且建新案時生效。
  * 8. 確認項目文字改寫：改寫一條文字後建新案，新案顯示新文字；已送審舊案仍顯示舊文字（快照）。
  * 9. 不適用開關：非必要項目可勾不適用且進度計算正確；content／public-validity 鎖定不可勾不適用。
  * 10. 適用對象：改某類別的審核表設定，不影響其他類別；子類 fallback（子類→類別→「預設」）正確。
@@ -90,14 +93,18 @@ function scopeOf() {
   return { leaderIds: ["1002"], leaderNames: ["張組長"], convenerIds: ["1003"] };
 }
 
-/* ---------- 1. 六區皆在；文件／指標設定頁只留非審核設定 ---------- */
-check("1. 審核設定頁六區皆在；文件／指標設定頁只剩非審核設定", () => {
+/* ---------- 1. 五區皆在；文件／指標設定頁只留非審核設定 ---------- */
+// v1.89.57：原第 6 區「審核表設定」已移出為獨立頁 review-form-settings
+//（見 test-v1.89.57-review-form-settings.mjs），本頁剩五區。
+check("1. 審核設定頁五區皆在；文件／指標設定頁只剩非審核設定", () => {
   has(reviewSettingsPage, "負責小組", "審核設定頁應有負責小組區");
   has(reviewSettingsPage, "審核流程公版", "審核設定頁應有審核流程公版區");
   has(reviewSettingsPage, "每類別審核關卡", "審核設定頁應有每類別審核關卡區");
   has(reviewSettingsPage, "指標送審方式", "審核設定頁應有指標送審方式區");
   has(reviewSettingsPage, "修審提醒設定", "審核設定頁應有修審提醒單一設定區");
-  has(reviewSettingsPage, "審核表設定", "審核設定頁應有審核表設定區");
+  lacks(reviewSettingsPage, "<h2>審核表設定</h2>", "審核設定頁不應再有審核表設定區（v1.89.57 已移出為獨立頁）");
+  lacks(reviewSettingsPage, "openCheckModal", "審核設定頁不應再有審核表彈窗開啟函式");
+  lacks(reviewSettingsPage, "reviewFormItems", "審核設定頁不應再讀寫舊版每類別設定");
   has(reviewSettingsPage, "SubCategoryFlowSettings", "負責小組區應沿用 SubCategoryFlowSettings");
   has(reviewSettingsPage, "ApprovalStepsEditor", "關卡區應沿用 ApprovalStepsEditor");
   has(docSettingsPage, "文件類別", "文件設定頁應留文件類別");
@@ -499,9 +506,9 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 });
 
 /* ---------- 版號 ---------- */
-check("版號：v1.89.56（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.56"'), "src/version.ts 應為 1.89.56");
-  assert(pkg.version === "1.89.56", "package.json 應為 1.89.56");
+check("版號：v1.89.57（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.57"'), "src/version.ts 應為 1.89.56");
+  assert(pkg.version === "1.89.57", "package.json 應為 1.89.56");
 });
 
 console.log(`\nPASS ${pass} checks`);

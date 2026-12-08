@@ -109,7 +109,12 @@ check("3. 進度查詢留在審核作業區，待派工四子頁仍是同一頁 
   );
   assert(
     auditGroup.indexOf('{ id: "review-settings"') > auditGroup.indexOf('reviewTab: "progress"'),
-    "審核設定應在進度查詢之後、為審核作業區最後一項",
+    "審核設定應在進度查詢之後",
+  );
+  // v1.89.57：審核表設定獨立頁在審核設定之後、為審核作業區最後一項。
+  assert(
+    auditGroup.indexOf('{ id: "review-form-settings"') > auditGroup.indexOf('{ id: "review-settings"'),
+    "審核表設定應在審核設定之後、為審核作業區最後一項",
   );
   // 不拆頁：四子頁仍共用同一頁面元件 MyReviewPage（App 只有一處掛載）。
   const mounts = app.split("<MyReviewPage").length - 1;
@@ -147,11 +152,11 @@ check("5. 設定頁左右兩方塊各 50%，專屬 class、不動共用 .org-lay
   assert(mediaBlock.includes("grid-template-columns: 1fr;"), "≤1080px 時專屬版式應為單欄堆疊");
 });
 
-check("6. 版號 v1.89.56（src/version.ts 與 package.json 同步）", () => {
+check("6. 版號 v1.89.57（src/version.ts 與 package.json 同步）", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.56"'), "src/version.ts 應為 1.89.56");
+  assert(version.includes('VERSION = "1.89.57"'), "src/version.ts 應為 1.89.56");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.56", "package.json 應為 1.89.56");
+  assert(pkg.version === "1.89.57", "package.json 應為 1.89.56");
 });
 
 console.log(`\n${pass} checks passed`);

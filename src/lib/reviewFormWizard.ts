@@ -35,11 +35,15 @@
 import {
   REQUIRED_REVIEW_CHECK_ITEM_IDS,
   REVIEW_CONFIRM_ITEMS,
+  REVIEW_FORM_FLOW_KINDS,
+  documentCategoryTarget,
   resolveReviewFormItems,
+  resolveReviewFormMatrixItems,
   type DocumentApprovalSettings,
   type DocumentApprovalStep,
   type ReviewCheckItemGroup,
   type ReviewFormFieldSettings,
+  type ReviewFormMatrixItem,
 } from "./documents";
 import type { ReviewCase } from "./reviewCases";
 
@@ -478,14 +482,75 @@ export function resolveWordReviewFormTemplate(category: string): ReviewFormTempl
 }
 
 /**
- * 生效的確認項目（v1.89.56）：已存的審核表設定優先（子類→類別→預設），
- * 未設定者沿用 Word 2024 預設清單。回傳複本，呼叫端可再調整。
+ * Word 2024 版預設矩陣（v1.89.57）：把各類別 Word 模板攤平成一張矩陣，
+ * 列順依八群（大綱→編排→日期→字型→參考資料→內容→衛教表面效度→
+ * 圖／照片／影片／音樂來源）。
+ * - 同 id＋同文字合併為一列（適用類別聯集，如字型列適用五類）；
+ *   同 id 不同文字分列（如「字型」一般版與衛教版、「內容」一般版與衛教版）。
+ * - 子類變體只屬於對應子類的標籤（專科大綱只勾專科照護標準，管路大綱只勾
+ *   照護標準(管路)）；無子類限制者屬於該類別的全部標籤。
+ * - 流程預設全選（Word 表不分流程）；是否不適用預設可勾，必要項目鎖定不可勾。
+ * - 適用類別標籤以參數傳入（六類＋「作業標準」）；子類變體的
+ *   appliesToSubCategories 不帶入矩陣（標籤已編碼子類）。
+ */
+export function buildDefaultReviewFormMatrix(
+  categoryLabels: readonly string[],
+): ReviewFormMatrixItem[] {
+  const rows: ReviewFormMatrixItem[] = [];
+  const byKey = new Map<string, ReviewFormMatrixItem>();
+  for (const label of categoryLabels) {
+    const target = documentCategoryTarget(label);
+    const template = resolveWordReviewFormTemplate(target.category);
+    for (const item of template.items) {
+      // 子類變體只屬於對應子類的標籤；無子類的標籤不收子類變體
+      //（例：護理指標不收專科大綱）。
+      if (item.appliesToSubCategories?.length) {
+        if (!target.subCategory) continue;
+        if (!item.appliesToSubCategories.includes(target.subCategory)) continue;
+      }
+      const key = `${item.id}\n${item.text}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        if (!existing.appliesToCategories.includes(label)) {
+          existing.appliesToCategories.push(label);
+        }
+        continue;
+      }
+      const row: ReviewFormMatrixItem = {
+        id: item.id,
+        group: item.group,
+        kind: item.kind,
+        text: item.text,
+        appliesToCategories: [label],
+        appliesToFlows: [...REVIEW_FORM_FLOW_KINDS],
+        canBeNotApplicable: !REQUIRED_CHECK_ITEM_IDS.includes(item.id),
+      };
+      byKey.set(key, row);
+      rows.push(row);
+    }
+  }
+  const groupOrder = new Map(
+    (REVIEW_CONFIRM_ITEMS as readonly string[]).map((group, index) => [group, index]),
+  );
+  return rows.sort(
+    (a, b) => (groupOrder.get(a.group) ?? 99) - (groupOrder.get(b.group) ?? 99),
+  );
+}
+
+/**
+ * 生效的確認項目（v1.89.57）：矩陣優先（標籤＋流程比對），矩陣無命中時退回
+ * 舊版每類別設定（子類→類別→預設），再無則沿用 Word 2024 預設清單。
+ * kind 為案件流程（制定／修訂／廢止／審閱；審閱視同修訂）；未傳不過濾流程。
+ * 回傳複本，呼叫端可再調整。
  */
 export function resolveEffectiveReviewCheckItems(
   settings: DocumentApprovalSettings | null | undefined,
   category: string,
   subCategory: string,
+  kind = "",
 ): ReviewFormCheckItem[] {
+  const matrix = resolveReviewFormMatrixItems(settings, category, subCategory, kind);
+  if (matrix) return matrix.map((item) => ({ ...item }));
   const stored = resolveReviewFormItems(settings, category, subCategory);
   if (stored) return stored.map((item) => ({ ...item }));
   return resolveWordReviewFormTemplate(category).items.map((item) => ({ ...item }));

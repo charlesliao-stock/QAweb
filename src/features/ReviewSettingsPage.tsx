@@ -1,6 +1,7 @@
 /**
- * 審核設定頁（v1.89.56，設定搬移：審核作業區唯一審核設定入口，僅管理員）。
- * 同一頁六區（順序即頁面順序）：
+ * 審核設定頁（v1.89.57，設定搬移：審核作業區唯一審核設定入口，僅管理員）。
+ * 同一頁五區（順序即頁面順序；原第 6 區「審核表設定」已移出為獨立頁
+ * review-form-settings，見 ReviewFormSettingsPage.tsx）：
  * (1) 負責小組（現有，六類全列，SubCategoryFlowSettings）— 不動。
  * (2) 審核流程公版（制定／修訂／廢止三種關鏈，管理員可編的存檔資料，
  *     settings.publicTemplates；未設定沿用 V4_* 常數）。
@@ -8,8 +9,6 @@
  *     未自訂者沿用公版，已自訂者不跟公版變；指標分開設定時另列每單位卡）。
  * (4) 指標送審方式（共用／分開、依品管組／依子類）。
  * (5) 修審提醒單一設定（Q2 A 合併後：文件與指標共用同一套 settings.review）。
- * (6) 審核表設定（＝公版頁，Q1 A：確認項目文字可編、逐項不適用開關；
- *     未設定者沿用 Word 2024 預設清單）。
  * 五關呈現（wizard steps）現寫死於 reviewFormWizard.ts，不可編，僅決定關鏈可編。
  * 各區儲存一律走 updateApprovalSettings 欄位級合併寫入（先讀最新值再合併），
  * 不得以頁面舊快照覆寫他人欄位（§4.2）。入口僅管理員（權限鍵 page.admin；
@@ -43,41 +42,13 @@ import {
   type IndicatorApprovalMode,
   type IndicatorApprovalSplitBy,
   type PublicApprovalTemplates,
-  type ReviewCheckItemSetting,
   type SubCategoryFlowTarget,
 } from "../lib/documents";
-import {
-  REQUIRED_CHECK_ITEM_IDS,
-  resolveEffectiveReviewCheckItems,
-  resolveWordReviewFormTemplate,
-  type ReviewFormCheckItem,
-} from "../lib/reviewFormWizard";
 import { topLevelGroups, type OrgGroupInput } from "../lib/orgStructure";
 import { loadRefCollection } from "../lib/refLoad";
 import { toErrorMessage } from "../lib/errors";
 import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
 import { ApprovalStepsEditor } from "./ApprovalStepsEditor";
-
-/** 審核表設定可編的類別（程式模板 key；作業標準系統無此類別、暫無入口，僅收錄文字）。 */
-const CHECK_ITEM_CATEGORIES: { category: string; note?: string }[] = [
-  { category: "照護標準" },
-  { category: "護理技術" },
-  { category: "作業指導書" },
-  { category: "護理指標" },
-  { category: "衛教教材" },
-  { category: "作業標準", note: "系統無此類別，暫無入口（僅收錄 Word 文字，不新增類別）" },
-];
-
-const REVIEW_CHECK_GROUPS = [
-  "大綱",
-  "編排",
-  "日期",
-  "字型",
-  "參考資料",
-  "內容",
-  "衛教表面效度",
-  "圖／照片／影片／音樂來源",
-] as const;
 
 interface ReminderDraft {
   daysText: string;
@@ -92,21 +63,6 @@ function reminderDraftFrom(settings: DocumentApprovalSettings): ReminderDraft {
     annualReviewMonths: review.annualReviewMonths,
     revisionIntervalMonths: review.revisionIntervalMonths,
   };
-}
-
-function toStoredCheckItems(items: ReviewFormCheckItem[]): ReviewCheckItemSetting[] {
-  return items.map((item) => ({
-    id: item.id,
-    group: item.group,
-    kind: item.kind,
-    text: item.text.trim(),
-    ...(item.appliesToSubCategories?.length
-      ? { appliesToSubCategories: [...item.appliesToSubCategories] }
-      : {}),
-    canBeNotApplicable: REQUIRED_CHECK_ITEM_IDS.includes(item.id)
-      ? false
-      : item.canBeNotApplicable !== false,
-  }));
 }
 
 export function ReviewSettingsPage({ onAction }: { onAction: (message: string) => void }) {
@@ -144,10 +100,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
     annualReviewMonths: 12,
     revisionIntervalMonths: 36,
   });
-  // (6) 審核表設定彈窗
-  const [checkTarget, setCheckTarget] = useState<string | null>(null);
-  const [checkDraft, setCheckDraft] = useState<ReviewFormCheckItem[]>([]);
-  const [checkCustomized, setCheckCustomized] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -453,59 +405,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
     }
   };
 
-  const openCheckModal = (category: string) => {
-    if (!settings) return;
-    setCheckTarget(category);
-    setCheckCustomized(!!settings.reviewFormItems?.[category]?.length);
-    setCheckDraft(resolveEffectiveReviewCheckItems(settings, category, ""));
-  };
-
-  const saveCheckModal = async () => {
-    if (!settings || !checkTarget) return;
-    if (checkDraft.some((item) => !item.text.trim())) {
-      setError("確認項目文字不可為空，請補齊後再儲存。");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const next = await updateApprovalSettings(
-        {
-          reviewFormItems: {
-            ...(settings.reviewFormItems ?? {}),
-            [checkTarget]: toStoredCheckItems(checkDraft),
-          },
-        },
-        { id: actorId, name: actorName },
-      );
-      setSettings(next);
-      setCheckTarget(null);
-      onAction(`「${checkTarget}」審核表設定已儲存（只影響該類的新案，已送審案件照建案時文字走完）`);
-    } catch (cause) {
-      setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const clearCheckCustom = async () => {
-    if (!settings || !checkTarget) return;
-    const nextItems = { ...(settings.reviewFormItems ?? {}) };
-    delete nextItems[checkTarget];
-    setSaving(true);
-    setError("");
-    try {
-      const next = await updateApprovalSettings({ reviewFormItems: nextItems }, { id: actorId, name: actorName });
-      setSettings(next);
-      setCheckTarget(null);
-      onAction(`「${checkTarget}」審核表設定已取消自訂，改回 Word 2024 預設（只影響該類的新案）`);
-    } catch (cause) {
-      setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const stepsModalKey = stepsTarget ? templateKeyFor(stepsTarget.category, stepsTarget.subCategory) : "";
 
   return (
@@ -528,7 +427,7 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
           {!loading && settings && (
             <>
               <p className="settings-note">
-                審核相關設定集中在此頁：負責小組、審核流程公版、每類別／每單位審核關卡、指標送審方式、修審提醒（文件與指標共用同一套）、審核表設定。改設定只影響新案，已送審案件照建案時快照走完。五關呈現（申請單位填寫、確認事項、專業審查1、專業審查2、行政審查）為固定流程，不可編輯。
+                審核相關設定集中在此頁：負責小組、審核流程公版、每類別／每單位審核關卡、指標送審方式、修審提醒（文件與指標共用同一套）。改設定只影響新案，已送審案件照建案時快照走完。五關呈現（申請單位填寫、確認事項、專業審查1、專業審查2、行政審查）為固定流程，不可編輯。
               </p>
 
               {/* (1) 負責小組 */}
@@ -784,40 +683,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
                 </div>
               </section>
 
-              {/* (6) 審核表設定 */}
-              <section className="panel">
-                <h2>審核表設定</h2>
-                <p className="settings-note">
-                  每類別的確認項目內容（文字可改寫、逐項可設定是否可勾不適用）。未設定者沿用 Word 2024 審查表預設文字；必要項目（內容正確、簡潔、流暢；衛教教材民眾表面效度）鎖定不可勾不適用。改寫只影響新案，已送審案件照建案時文字走完。
-                </p>
-                <div className="subcat-flow-grid">
-                  {CHECK_ITEM_CATEGORIES.map(({ category, note }) => {
-                    const customized = !!(settings.reviewFormItems?.[category]?.length);
-                    const items = resolveEffectiveReviewCheckItems(settings, category, "");
-                    return (
-                      <article key={category} className="subcat-flow-card">
-                        <div className="subcat-flow-head">
-                          <b>{category}</b>
-                          <span className="subcat-flow-kind">審核表設定</span>
-                        </div>
-                        <div className="subcat-flow-meta">
-                          {customized ? "已自訂" : "未設定，沿用 Word 2024 預設"}・確認項目共 {items.length} 項
-                        </div>
-                        {note && <div className="subcat-flow-meta">{note}</div>}
-                        <div className="capa-action-bar">
-                          <button
-                            type="button"
-                            className="button button-outline button-sm"
-                            onClick={() => openCheckModal(category)}
-                          >
-                            設定確認項目
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
             </>
           )}
         </>
@@ -938,104 +803,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
         </Modal>
       )}
 
-      {/* 審核表確認項目彈窗 */}
-      {checkTarget && settings && (
-        <Modal
-          title={`審核表設定：${checkTarget}`}
-          note="每條確認項目文字皆可改寫；非必要項目可設定是否可勾不適用（必要項目鎖定不可勾不適用）。改寫只影響新案，已送審案件照建案時文字走完。"
-          onClose={() => setCheckTarget(null)}
-          wide
-        >
-          {REVIEW_CHECK_GROUPS.map((group) => {
-            const items = checkDraft.filter((item) => item.group === group);
-            if (items.length === 0) return null;
-            return (
-              <div key={group}>
-                <h4>{group}</h4>
-                {items.map((item) => {
-                  const required = REQUIRED_CHECK_ITEM_IDS.includes(item.id);
-                  return (
-                    <div key={item.id} className="form-field">
-                      <label>
-                        {item.appliesToSubCategories?.length
-                          ? `僅適用子類：${item.appliesToSubCategories.join("、")}`
-                          : item.kind === "specific"
-                            ? "類別專屬"
-                            : "共通項目"}
-                        {required ? "（必要項目，不可勾不適用）" : ""}
-                        <textarea
-                          className="text-input"
-                          value={item.text}
-                          rows={2}
-                          onChange={(event) =>
-                            setCheckDraft((current) =>
-                              current.map((row) =>
-                                row.id === item.id ? { ...row, text: event.target.value } : row,
-                              ),
-                            )
-                          }
-                          aria-label={`確認項目文字（${item.id}）`}
-                        />
-                      </label>
-                      <label className="form-field">
-                        <input
-                          type="checkbox"
-                          checked={item.canBeNotApplicable !== false}
-                          disabled={required}
-                          onChange={(event) =>
-                            setCheckDraft((current) =>
-                              current.map((row) =>
-                                row.id === item.id
-                                  ? { ...row, canBeNotApplicable: event.target.checked }
-                                  : row,
-                              ),
-                            )
-                          }
-                        />{" "}
-                        可勾不適用
-                      </label>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-          <div className="capa-action-bar">
-            <button
-              type="button"
-              className="button button-outline"
-              onClick={() => setCheckDraft(resolveWordReviewFormTemplate(checkTarget).items.map((item) => ({ ...item })))}
-            >
-              恢復 Word 2024 預設
-            </button>
-            {checkCustomized && (
-              <button
-                type="button"
-                className="button button-outline"
-                onClick={() => void clearCheckCustom()}
-                disabled={saving}
-              >
-                取消自訂，改回預設
-              </button>
-            )}
-            <button
-              type="button"
-              className="button button-secondary"
-              onClick={() => setCheckTarget(null)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => void saveCheckModal()}
-              disabled={saving}
-            >
-              {saving ? "儲存中…" : "儲存設定"}
-            </button>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

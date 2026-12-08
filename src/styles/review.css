@@ -450,3 +450,29 @@
 :root[data-mode="dark"] .task-card-meta {
   color: #9aa5a4;
 }
+
+/* 審核表矩陣（v1.89.57）：五欄表格；流程／適用類別欄為直向勾選清單，
+ * 確認內容欄 textarea 固定寬；窄螢幕在面板內橫捲（.table-scroll）。 */
+.review-form-matrix {
+  min-width: 1080px;
+}
+.review-form-matrix th,
+.review-form-matrix td {
+  vertical-align: top;
+  padding: 10px 12px;
+}
+.review-form-matrix .matrix-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  white-space: nowrap;
+}
+.review-form-matrix .matrix-checks label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 400;
+}
+.review-form-matrix .matrix-text {
+  min-width: 320px;
+}

@@ -307,9 +307,223 @@ export function normalizeReviewFormItems(
   return out;
 }
 
+/** 流程類別（審核表矩陣欄：制定／修訂／廢止，可多選；Q3）。 */
+export type ReviewFormFlowKind = "制定" | "修訂" | "廢止";
+export const REVIEW_FORM_FLOW_KINDS: readonly ReviewFormFlowKind[] = ["制定", "修訂", "廢止"];
+
+/**
+ * 審核表矩陣列（v1.89.57，Q1–Q5：獨立頁以五欄表格為主，不再一卡一類別）：
+ * 一列＝一筆設定，五欄——關卡名稱（群組，八群之一，可改選；初步版不開放
+ * 自訂群組名稱，自訂名稱會破壞 wizard 群組進度計算）、流程類別（定／修／廢，
+ * 可多選）、適用文件類別或指標（六類標籤＋「作業標準」，可多選）、確認內容
+ * （Word 2024 文字，可編輯、可新增／刪除）、是否不適用（可勾不適用，
+ * 必要項目鎖定 false）。
+ * 適用類別存六類標籤（labelForDocumentCategory 的回傳值，如「專科照護標準」
+ * 「照護標準(管路)」）；建案時以案件標籤比對（見 resolveReviewFormMatrixItems）。
+ * appliesToSubCategories 不再用於矩陣（標籤已編碼子類，正規化時捨棄）；
+ * 關卡（審核鏈）不在此模型內，沿用現行公版＋每類別關卡解析（resolveV4TemplateSteps）。
+ */
+export interface ReviewFormMatrixItem {
+  id: string;
+  /** 關卡名稱（確認項目的群組）。 */
+  group: ReviewCheckItemGroup;
+  /** specific＝類別專屬，common＝共通項目（沿用舊模型，表格不另立欄）。 */
+  kind: "specific" | "common";
+  /** 確認內容（可編文字）。 */
+  text: string;
+  /** 適用文件類別或指標（六類標籤＋「作業標準」；空＝不適用於任何案件）。 */
+  appliesToCategories: string[];
+  /** 適用流程（制定／修訂／廢止；空＝不適用於任何流程）。 */
+  appliesToFlows: ReviewFormFlowKind[];
+  /** 是否可勾不適用（必要項目一律 false，正規化時強制鎖定）。 */
+  canBeNotApplicable: boolean;
+}
+
+/** 正規化單一矩陣列（缺欄位／空文字／未知群組者捨棄，必要項目鎖定不可不適用）。 */
+export function normalizeReviewFormMatrixItem(raw: unknown): ReviewFormMatrixItem | null {
+  const base = normalizeReviewCheckItemSetting(raw);
+  if (!base) return null;
+  const data = raw as Record<string, unknown>;
+  const categories = Array.isArray(data.appliesToCategories)
+    ? [
+        ...new Set(
+          (data.appliesToCategories as unknown[])
+            .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+            .map((item) => item.trim()),
+        ),
+      ]
+    : [];
+  const flows = Array.isArray(data.appliesToFlows)
+    ? [
+        ...new Set(
+          (data.appliesToFlows as unknown[]).filter(
+            (item): item is ReviewFormFlowKind =>
+              item === "制定" || item === "修訂" || item === "廢止",
+          ),
+        ),
+      ]
+    : [...REVIEW_FORM_FLOW_KINDS];
+  return {
+    id: base.id,
+    group: base.group,
+    kind: base.kind,
+    text: base.text,
+    appliesToCategories: categories,
+    appliesToFlows: flows,
+    canBeNotApplicable: base.canBeNotApplicable,
+  };
+}
+
+/** 正規化矩陣列陣列（空陣列＝未設定，呼叫端改用 Word 預設矩陣或舊值）。 */
+export function normalizeReviewFormMatrix(raw: unknown): ReviewFormMatrixItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry) => normalizeReviewFormMatrixItem(entry))
+    .filter((entry): entry is ReviewFormMatrixItem => entry !== null);
+}
+
+/**
+ * 舊版每類別設定 key → 矩陣適用類別標籤（v1.89.57 遷移對照）：
+ * - 「預設」→ 全部標籤（舊預設適用全部類別）；
+ * - 類別 key（如「照護標準」）→ 該類別對應的全部標籤（專科照護標準＋照護標準(管路)）；
+ * - 類別／子類 key（如「照護標準／專科」）→ 對應單一標籤（專科照護標準）；
+ * - 未知 key（非標籤亦非類別）→ 空（該筆遷移後無適用類別，解析時不命中，
+ *   舊值仍由 resolveReviewFormItems fallback 覆蓋，不丟失）。
+ */
+export function labelsForLegacyReviewFormKey(
+  key: string,
+  categoryLabels: readonly string[],
+): string[] {
+  const trimmed = key.trim();
+  if (!trimmed) return [];
+  if (trimmed === "預設") return [...categoryLabels];
+  if (trimmed === "作業標準") return ["作業標準"];
+  const parts = trimmed.split("／");
+  if (parts.length === 2) {
+    const label = labelForDocumentCategory(parts[0], parts[1]);
+    return categoryLabels.includes(label) ? [label] : [];
+  }
+  const matched = categoryLabels.filter(
+    (label) => documentCategoryTarget(label).category === trimmed,
+  );
+  if (matched.length > 0) return matched;
+  return categoryLabels.includes(trimmed) ? [trimmed] : [];
+}
+
+/**
+ * 舊版每類別設定遷移為矩陣（v1.89.57，純函式）：
+ * - 同 id＋同文字合併為一列（適用類別聯集）；同 id 不同文字分列（建案解析時
+ *   同 id 第一列優先，見 resolveReviewFormMatrixItems）。
+ * - 流程一律全選（舊設定無流程區分）。
+ * - 已在 existing 內的同 id＋同文字列只聯集適用類別，不重複產生。
+ * - 呼叫端（normalizeDocumentApprovalSettings）只在設定檔尚未存有
+ *   reviewFormMatrix 欄位時遷移一次；已存矩陣者不再遷移，管理員在矩陣頁
+ *   取消勾選／刪除列不會被舊值默默還原。
+ * - 舊 reviewFormItems 保留在設定檔內（沿用 v1.89.56 舊欄保留慣例），
+ *   解析時矩陣無命中才退回舊值（無獨立標籤的子類如「技術」即走此路）。
+ */
+export function migrateLegacyReviewFormItemsToMatrix(
+  legacy: Record<string, ReviewCheckItemSetting[]>,
+  existing: ReviewFormMatrixItem[],
+  categoryLabels: readonly string[],
+): ReviewFormMatrixItem[] {
+  const out: ReviewFormMatrixItem[] = existing.map((row) => ({
+    ...row,
+    appliesToCategories: [...row.appliesToCategories],
+    appliesToFlows: [...row.appliesToFlows],
+  }));
+  const findRow = (id: string, text: string): ReviewFormMatrixItem | undefined =>
+    out.find((row) => row.id === id && row.text === text);
+  // 遷移順序：類別 key 依標籤順序，未知 key 次之，「預設」最後（列順即顯示順）。
+  const labelOrder = new Map(categoryLabels.map((label, index) => [label, index]));
+  const keyOrder = (key: string): number => {
+    if (key.trim() === "預設") return Number.MAX_SAFE_INTEGER;
+    const labels = labelsForLegacyReviewFormKey(key, categoryLabels);
+    if (labels.length === 0) return Number.MAX_SAFE_INTEGER - 1;
+    return Math.min(...labels.map((label) => labelOrder.get(label) ?? 999));
+  };
+  const keys = Object.keys(legacy).sort((a, b) => keyOrder(a) - keyOrder(b));
+  for (const key of keys) {
+    const keyLabels = labelsForLegacyReviewFormKey(key, categoryLabels);
+    for (const item of legacy[key] ?? []) {
+      // 項目自身的子類限制（例：專科大綱只適用「專科」）須跟著走：只保留
+      // 對應子類的標籤，否則專科大綱會被誤勾到管路欄（舊版由 wizard 子類
+      // 篩選擋下，矩陣以標籤比對，須在遷移時就收斂）。
+      const labels = item.appliesToSubCategories?.length
+        ? keyLabels.filter((label) => {
+            const target = documentCategoryTarget(label);
+            return (
+              target.subCategory !== "" &&
+              item.appliesToSubCategories!.includes(target.subCategory)
+            );
+          })
+        : keyLabels;
+      const locked = (REQUIRED_REVIEW_CHECK_ITEM_IDS as readonly string[]).includes(item.id);
+      const row = findRow(item.id, item.text);
+      if (row) {
+        for (const label of labels) {
+          if (!row.appliesToCategories.includes(label)) row.appliesToCategories.push(label);
+        }
+        continue;
+      }
+      out.push({
+        id: item.id,
+        group: item.group,
+        kind: item.kind,
+        text: item.text,
+        appliesToCategories: [...labels],
+        appliesToFlows: [...REVIEW_FORM_FLOW_KINDS],
+        canBeNotApplicable: locked ? false : item.canBeNotApplicable !== false,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 矩陣解析（v1.89.57）：依案件標籤＋流程找適用的矩陣列。
+ * - 標籤＝labelForDocumentCategory（類別，子類），如「專科照護標準」；
+ *   無獨立標籤的子類（如「技術」）比對不到任何列，回 null 走舊值／Word 預設。
+ * - 流程：kind「審閱」視同「修訂」（與 v4 公版鏈一致）；制定／修訂／廢止
+ *   照勾選比對；kind 未傳／未知時不過濾流程。
+ * - 同 id 多列（同 id 不同文字）時第一列優先，其餘捨棄（wizard 快照以 id 為鍵）。
+ * 缺值回 null，呼叫端改走舊值／Word 預設（見 reviewFormWizard）。
+ */
+export function resolveReviewFormMatrixItems(
+  settings: { reviewFormMatrix?: ReviewFormMatrixItem[] } | null | undefined,
+  category: string,
+  subCategory: string,
+  kind: string,
+): ReviewCheckItemSetting[] | null {
+  const rows = settings?.reviewFormMatrix ?? [];
+  if (rows.length === 0) return null;
+  const label = labelForDocumentCategory(category, subCategory);
+  const flow = kind === "審閱" ? "修訂" : kind;
+  const flowKnown = flow === "制定" || flow === "修訂" || flow === "廢止";
+  const seen = new Set<string>();
+  const out: ReviewCheckItemSetting[] = [];
+  for (const row of rows) {
+    if (!row.appliesToCategories.includes(label)) continue;
+    if (flowKnown && !row.appliesToFlows.includes(flow as ReviewFormFlowKind)) continue;
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push({
+      id: row.id,
+      group: row.group,
+      kind: row.kind,
+      text: row.text,
+      canBeNotApplicable: row.canBeNotApplicable,
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 /**
  * 依文件種類取已存的確認項目設定（子類→類別→預設，缺值回 null，
  * 呼叫端改用 Word 預設清單；見 reviewFormWizard.resolveEffectiveReviewCheckItems）。
+ * v1.89.57：此為舊版每類別設定（第 6 區寫入），保留作矩陣無命中時的
+ * fallback（見 resolveReviewFormMatrixItems）；新設定一律寫矩陣
+ * settings.reviewFormMatrix，不再寫入此欄。
  */
 export function resolveReviewFormItems(
   settings: { reviewFormItems?: Record<string, ReviewCheckItemSetting[]> } | null | undefined,
@@ -1303,8 +1517,16 @@ export interface DocumentApprovalSettings {
    * 審核表確認項目設定（v1.89.56，Q4 B）：模板 key → 可編確認項目清單
    * （文字可改寫、逐項可勾不適用開關）；缺 key 者沿用 Word 2024 預設清單
    * （見 reviewFormWizard.WORD_REVIEW_FORM_TEMPLATES）。可選，舊設定檔無此欄時為 {}。
+   * v1.89.57：舊版欄位，保留作矩陣無命中時的 fallback，不再寫入新值。
    */
   reviewFormItems?: Record<string, ReviewCheckItemSetting[]>;
+  /**
+   * 審核表矩陣（v1.89.57，Q1–Q5）：獨立頁五欄表格的列陣列，一列＝一筆設定
+   * （關卡名稱、流程類別、適用文件類別或指標、確認內容、是否不適用）。
+   * 可選，舊設定檔無此欄時正規化為 []（未設定時頁面顯示 Word 2024 預設矩陣；
+   * 舊 reviewFormItems 有值時正規化遷移一次，見 normalizeDocumentApprovalSettings）。
+   */
+  reviewFormMatrix?: ReviewFormMatrixItem[];
 }
 
 export const DOCUMENT_APPROVAL_SETTINGS_DOC = "documentApprovalSettings";
@@ -1324,6 +1546,7 @@ export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
     abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
   },
   reviewFormItems: {},
+  reviewFormMatrix: [],
 };
 
 /**
@@ -1429,6 +1652,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
       abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
     },
     reviewFormItems: {},
+    reviewFormMatrix: [],
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
@@ -1437,6 +1661,28 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
   }
   if (data.reviewFormItems !== undefined) {
     base.reviewFormItems = normalizeReviewFormItems(data.reviewFormItems);
+  }
+  if (data.reviewFormMatrix !== undefined) {
+    base.reviewFormMatrix = normalizeReviewFormMatrix(data.reviewFormMatrix);
+  }
+  // v1.89.57：舊每類別設定遷移為矩陣，只在設定檔尚未存有 reviewFormMatrix
+  // 欄位時遷移一次（下次任一設定頁儲存即寫入）；已存矩陣者不再遷移，
+  // 管理員在矩陣頁取消勾選／刪除列不會被舊值默默還原。舊欄保留作 fallback。
+  if (
+    data.reviewFormMatrix === undefined &&
+    Object.keys(base.reviewFormItems ?? {}).length > 0
+  ) {
+    const labels = [
+      ...(normalizeDocumentCategories(data.categories).length > 0
+        ? normalizeDocumentCategories(data.categories)
+        : [...DEFAULT_DOCUMENT_CATEGORY_LABELS]),
+      "作業標準",
+    ];
+    base.reviewFormMatrix = migrateLegacyReviewFormItemsToMatrix(
+      base.reviewFormItems ?? {},
+      base.reviewFormMatrix ?? [],
+      labels,
+    );
   }
   if (data.categories !== undefined) {
     const categories = normalizeDocumentCategories(data.categories);
@@ -1494,7 +1740,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: {} };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: {}, reviewFormMatrix: [] };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -1504,7 +1750,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: settings.publicTemplates ?? { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: settings.reviewFormItems ?? {} },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: settings.publicTemplates ?? { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: settings.reviewFormItems ?? {}, reviewFormMatrix: settings.reviewFormMatrix ?? [] },
     { merge: true },
   );
   logAudit(db(), {

@@ -827,7 +827,8 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
     const fieldsForDoc = resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory);
     // v1.89.56：建案時快照確認項目文字（設定值或 Word 2024 預設；管理員改寫後舊案不跟著變）。
-    const checkItemsForDoc = resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory);
+    // v1.89.57：矩陣解析改按類別＋流程（定／修／廢）找適用的列。
+    const checkItemsForDoc = resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory, kind);
     // 2026-12-06 每關預設承接人（P1＋P2）：模板預設值已在 stepsForDoc 內，
     // 未填的關由該案負責組／小組即時推導補（D6 預設值），建案時快照進各關。
     // v4 Q11 A：督導由系統自動配對申請人所屬督導（同單位＞同品管組＞全院）。

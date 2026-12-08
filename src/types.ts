@@ -6,6 +6,9 @@ export type PageId =
   // v1.89.46：送審設定獨立頁（側邊欄「審核作業」區第五子項；沿用文件／
   // 指標管理「設定」Modal 內的 SubCategoryFlowSettings，入口僅管理員）。
   | "review-settings"
+  // v1.89.57：審核表設定獨立頁（側邊欄「審核作業」區第六子項，由審核設定頁
+  // 第 6 區移出；五欄矩陣表格，入口僅管理員）。
+  | "review-form-settings"
   // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」
   // 進入，入口僅管理員）。
   | "document-settings"
