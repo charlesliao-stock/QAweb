@@ -4,11 +4,10 @@
  *    照護標準(管路)、護理技術），管理員編輯增減後以設定值為準；六類標籤對應
  *    底層（類別，子類）；匯入接受六類標籤（專科照護標準→照護標準／專科）。
  * 2. 子類依文件類別分：每類別各自一份清單；自訂類別無預設子類。
- * 3. 每類別修審提醒：到期提醒頓號解析（「30、14、7」＝提醒 3 次，提醒次數
- *    自動等於個數）、未設定類別沿用預設值（30 天／修訂 36 個月／審閱 12 個月）；
- *    到期日依該類別間隔算（修訂到期＝修訂日期無則制定日期＋修訂間隔月數；
- *    審閱到期＝審閱日期無則制定日期＋審閱間隔月數）；自動派案與逾期統計
- *    改讀每類別設定。
+ * 3. 修審提醒（v1.89.51 改回全類別一致的單一設定，覆蓋本版原「每類別各一套」）：
+ *    到期提醒頓號解析（「30、14、7」＝提醒 3 次，提醒次數自動等於個數）；
+ *    舊的每類別存值不再讀取，一律以全域 review 單一設定為準（預設 30 天／
+ *    修訂 36 個月／審閱 12 個月）；到期日、自動派案與逾期統計皆讀單一設定。
  * 4. 送審關卡自訂：每類別可自訂關卡增減／順序（例如不走專家審查），執行面
  *    resolveApprovalTemplateSteps 真的讀取該類別模板；未設定者沿用 v3 預設八關。
  * 5. 指標審核設定：預設共用設定（沿用文件同一套 v3）；切換成分開設定後，
@@ -19,7 +18,7 @@
  *    lastReviewDate 欄位覆蓋）。
  * 7. 版式與路由：文件管理頁不再有「展開定期修審」區塊，設定鈕導向文件管理
  *    設定獨立頁；指標管理頁首為 [+新增][+批次新增][設定]；清單方塊寬度與
- *    篩選器對齊；版號 v1.89.50。
+ *    篩選器對齊；版號 v1.89.51（v1.89.50 原版號已隨 v1.89.51 升版更新）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -123,8 +122,9 @@ check("2. 子類依文件類別分，各類別各自一份清單；自訂類別�
   assert(eq(defaults["衛教教材"], ["書面", "影音", "電子書"]), "未設定時衛教教材應退回預設子類");
 });
 
-/* ---------- 3. 每類別修審提醒 ---------- */
-check("3. 到期提醒頓號解析：提醒次數自動等於個數；未設定類別沿用預設值", () => {
+/* ---------- 3. 修審提醒改回全類別一致的單一設定（v1.89.51，2026-12-08 定案，
+   覆蓋 v1.89.50「每類別各一套」） ---------- */
+check("3. 單一修審提醒：到期提醒頓號解析（提醒次數自動等於個數）；每類別存值不再讀取", () => {
   assert(eq(lib.parseRemindDaysBefore("30、14、7"), [30, 14, 7]), "「30、14、7」應解析為三個提醒天數");
   assert(eq(lib.parseRemindDaysBefore("30"), [30]), "單一提醒應為一個");
   assert(eq(lib.parseRemindDaysBefore(""), []), "空白應為零個");
@@ -135,16 +135,17 @@ check("3. 到期提醒頓號解析：提醒次數自動等於個數；未設定�
       護理指標: { remindDaysBefore: [60, 30], annualReviewMonths: 6, revisionIntervalMonths: 24 },
     },
   };
-  const custom = lib.resolveReviewSettingsForCategory(settings, "護理指標");
-  assert(eq(custom.remindDaysBefore, [60, 30]), "已設定類別應取該類別提醒天數");
-  assert(custom.remindTimes === 2, "已設定類別提醒次數應為 2");
-  assert(custom.annualReviewMonths === 6 && custom.revisionIntervalMonths === 24, "已設定類別應取該類別間隔月數");
+  // 舊的每類別存值不再讀取：不論查哪一類，都以全域 review 單一設定為準。
+  const forDoc = lib.resolveReviewSettingsForCategory(settings, "護理指標");
+  assert(eq(forDoc.remindDaysBefore, [30]), "已存每類別提醒天數不應再被讀取，應取單一設定 30 天");
+  assert(forDoc.remindTimes === 1, "單一設定提醒次數應為 1");
+  assert(forDoc.annualReviewMonths === 12 && forDoc.revisionIntervalMonths === 36, "單一設定應取全域 12／36 個月");
   const fallback = lib.resolveReviewSettingsForCategory(settings, "衛教教材");
-  assert(eq(fallback.remindDaysBefore, [30]), "未設定類別應沿用全域預設 30 天");
-  assert(fallback.annualReviewMonths === 12 && fallback.revisionIntervalMonths === 36, "未設定類別應沿用預設 12／36 個月");
+  assert(eq(fallback.remindDaysBefore, [30]), "未設定類別亦應取單一設定 30 天");
+  assert(eq(forDoc.remindDaysBefore, fallback.remindDaysBefore), "兩類別解析結果應一致（單一設定）");
 });
 
-check("3b. 到期日依該類別間隔算；自動派案與逾期統計讀每類別設定", () => {
+check("3b. 到期日依單一設定間隔算；自動派案與逾期統計讀單一設定", () => {
   const doc = {
     ...lib.emptyGuidelineDoc(),
     category: "護理指標",
@@ -162,16 +163,16 @@ check("3b. 到期日依該類別間隔算；自動派案與逾期統計讀每類
   };
   const effective = lib.resolveReviewSettingsForCategory(settings, "護理指標");
   const dates = lib.reviewDueDates(doc, effective);
-  assert(dates.revisionDue === "2027-01-01", `修訂到期應為制定日期＋24 個月，實際 ${dates.revisionDue}`);
+  assert(dates.revisionDue === "2028-01-01", `修訂到期應為制定日期＋36 個月（單一設定），實際 ${dates.revisionDue}`);
   assert(dates.annualDue === "2026-06-01", `審閱到期應為審閱日期＋12 個月，實際 ${dates.annualDue}`);
-  // 逾期統計：修訂間隔 24 個月者，2027-02-01 已逾期；全域 36 個月者則未逾期。
-  assert(lib.isDocRevisionOverdue(doc, "2027-02-01", settings) === true, "每類別修訂間隔 24 個月時應判定逾期");
-  assert(lib.isDocRevisionOverdue(doc, "2027-02-01", settings.review) === false, "全域 36 個月時不應判定逾期");
-  const stats = lib.countDocStats([doc], "2027-02-01", settings);
-  assert(stats.overdue === 1, "統計卡逾期數應讀每類別設定");
+  // 逾期統計：單一設定修訂間隔 36 個月，2027-02-01 未逾期（舊每類別 24 個月才會逾期）。
+  assert(lib.isDocRevisionOverdue(doc, "2027-02-01", settings) === false, "單一設定 36 個月時 2027-02-01 不應判定逾期");
+  assert(lib.isDocRevisionOverdue(doc, "2028-02-01", settings) === true, "單一設定 36 個月時 2028-02-01 應判定逾期");
+  const stats = lib.countDocStats([doc], "2028-02-01", settings);
+  assert(stats.overdue === 1, "統計卡逾期數應讀單一設定");
   // 自動派案：每年審閱到期（2026-06-01）在 2026-05-15 的 30 天提醒窗內，應建案。
   const created = lib.autoAssignReviewCases([doc], [], { id: "1", name: "測試" }, "2026-05-15", settings);
-  assert(created.some((item) => item.kind === "每年審閱"), "自動派案應依每類別提醒設定建每年審閱案");
+  assert(created.some((item) => item.kind === "每年審閱"), "自動派案應依單一提醒設定建每年審閱案");
 });
 
 /* ---------- 4. 送審關卡自訂 ---------- */
@@ -264,7 +265,8 @@ check("7. 文件管理頁：定期修審展開區塊已移除；設定鈕導向�
   lacks(documentsPage, "<h3>進行中審閱案", "文件管理頁不應再有進行中審閱案清單區塊");
   has(documentsPage, "onGoToDocumentSettings", "文件管理頁設定鈕應導向文件管理設定獨立頁");
   has(documentsPage, "resolveDocumentCategories(settings)", "文件類別應讀設定值");
-  has(documentsPage, "批次定期審閱", "文件管理頁應保留批次定期審閱（清單修審排程欄位不動）");
+  has(documentsPage, "批次審閱", "文件管理頁應保留批次審閱（清單修審排程欄位不動）");
+  lacks(documentsPage, "批次定期審閱", "文件管理頁按鈕文字應統一為「批次審閱」，不再稱「批次定期審閱」");
   has(docSettingsPage, "文件類別", "文件管理設定頁應有文件類別方塊");
   has(docSettingsPage, "修審提醒設定", "文件管理設定頁應有修審提醒設定方塊");
   has(docSettingsPage, "提醒次數（自動等於到期提醒個數）", "修審提醒應顯示自動計算的提醒次數，不另設次數輸入欄");
@@ -287,7 +289,7 @@ check("7b. 指標管理頁：頁首 [+新增][+批次新增][設定]；有批次
   has(indSettingsPage, "依子類", "分開設定時應可選依子類");
 });
 
-check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.50", () => {
+check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩選器對齊；版號 v1.89.51", () => {
   has(app, '"document-settings"', "App 應有文件管理設定路由");
   has(app, '"indicator-settings"', "App 應有指標管理設定路由");
   has(app, "DocumentSettingsPage", "App 應載入文件管理設定頁");
@@ -295,8 +297,8 @@ check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩
   has(ui, '"document-settings"', "頁首文案應有文件管理設定");
   has(ui, '"indicator-settings"', "頁首文案應有指標管理設定");
   lacks(css, "margin-right: 34px", "文件清單方塊不應再右收 34px（應與篩選器同寬）");
-  assert(versionTs.includes('VERSION = "1.89.50"'), "src/version.ts 應為 1.89.50");
-  assert(pkg.version === "1.89.50", "package.json 應為 1.89.50");
+  assert(versionTs.includes('VERSION = "1.89.51"'), "src/version.ts 應為 1.89.51");
+  assert(pkg.version === "1.89.51", "package.json 應為 1.89.51");
 });
 
 console.log(`\nPASS ${pass} checks`);

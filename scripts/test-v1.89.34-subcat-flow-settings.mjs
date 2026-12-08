@@ -417,12 +417,26 @@ check("接線（靜態）：設定視窗掛載元件、指標頁有設定入口�
     resolve(ROOT, "src/features/IndicatorOverviewPage.tsx"),
     "utf8",
   );
+  // v1.89.51：總覽頁不再開舊的送審設定 Modal（改導向指標管理設定獨立頁）；
+  // 送審設定改掛在指標管理設定獨立頁的彈窗內。
   assert(
-    indPage.includes("<SubCategoryFlowSettings"),
-    "指標管理設定視窗應掛載送審設定",
+    !indPage.includes("<SubCategoryFlowSettings"),
+    "總覽頁不應再內嵌送審設定（改導向指標管理設定獨立頁）",
   );
-  assert(indPage.includes("indSettingsOpen"), "指標頁應有設定入口");
-  assert(indPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
+  assert(!indPage.includes("indSettingsOpen"), "總覽頁不應再有舊的送審設定 Modal 入口");
+  assert(
+    indPage.includes("onGoToIndicatorSettings"),
+    "總覽頁設定鈕應導向指標管理設定獨立頁",
+  );
+  const indSettingsPage = readFileSync(
+    resolve(ROOT, "src/features/IndicatorSettingsPage.tsx"),
+    "utf8",
+  );
+  assert(
+    indSettingsPage.includes("<SubCategoryFlowSettings"),
+    "指標管理設定獨立頁應掛載送審設定",
+  );
+  assert(indSettingsPage.includes("送審設定已儲存"), "指標設定儲存後應顯示送審設定已儲存");
   assert(
     indPage.includes("{ reviewFormFields: fieldsForIndicator, stepAssigneeDefaults: expertDefaults }"),
     "指標建案應快照審核表欄位設定與預設承接人（v1.89.45 包 C 專家自選覆寫為 expertDefaults）",

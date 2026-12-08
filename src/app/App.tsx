@@ -1178,6 +1178,7 @@ function Shell() {
                     onOpenAction={openOverviewAction}
                     onCreateIndicator={openIndicatorCreate}
                     onBatchCreateIndicator={openIndicatorBatch}
+                    onGoToIndicatorSettings={() => goPage("indicator-settings")}
                   />
                 )}
                 {page === "indicators" && (

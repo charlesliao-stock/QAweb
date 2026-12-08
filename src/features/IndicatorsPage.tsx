@@ -63,6 +63,7 @@ import {
   emptyTenSteps,
   ensureTenStepsDefaultRows,
   filterIndicators,
+  countIndicatorStats,
   hasAuditQuestionFor,
   hasTenStepsContent,
   indicatorCodeOf,
@@ -1326,6 +1327,15 @@ export function IndicatorsPage({
     );
   }, [rows, searchKw, groupFilter, sortKey, sortDir, groupMap]);
 
+  // v1.89.51：內頁清單統計卡（指標／新增／送審中／逾期未完成，與總覽頁
+  // 同口徑 countIndicatorStats；跟著組別／關鍵字篩選變動，僅顯示、不點卡篩選，
+  // 內頁篩選器無狀態篩選）。
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const innerStats = useMemo(
+    () => countIndicatorStats(visibleRows, todayISO),
+    [visibleRows, todayISO],
+  );
+
   // v1.89.38：批次刪除勾選（清單無分頁，全選即全選篩選結果 visibleRows；選取以 id 為 key 存於整頁 state，換篩選條件不清空、重新查詢才清空）。
   const selectedIndicators = useMemo(
     () => rows.filter((row) => selectedIds.has(row.id)),
@@ -2470,6 +2480,23 @@ export function IndicatorsPage({
             disabled={loading}
           />
         </FilterPanel>
+      )}
+
+      {/* v1.89.51：統計結果（篩選器 → 統計 → 清單，三頁一致；與總覽頁同口徑）。 */}
+      {view.kind === "list" && queried && (
+        <div className="doc-stats" aria-label="指標統計">
+          {([
+            { key: "total", label: "指標", count: innerStats.total },
+            { key: "draft", label: "新增", count: innerStats.draft },
+            { key: "inReview", label: "送審中", count: innerStats.inReview },
+            { key: "overdue", label: "逾期未完成", count: innerStats.overdue },
+          ] as const).map((card) => (
+            <div key={card.key} className="doc-stat">
+              <strong>{card.count}</strong>
+              <span>{card.label}</span>
+            </div>
+          ))}
+        </div>
       )}
 
       {/* v1.89.38：批次刪除列（勾選後可批次刪除；仿文件管理 v1.89.30 批次處理列）。 */}

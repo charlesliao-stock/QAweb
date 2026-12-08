@@ -729,11 +729,9 @@ export const DEFAULT_DOCUMENT_REVIEW_SETTINGS: DocumentReviewSettings = {
 };
 
 /**
- * 每類別修審提醒設定（v1.89.50）：每個文件類別各一套，不是全域一套。
- * - 到期提醒：到期前幾天（以頓號分隔，例如「30、14、7」就是提醒 3 次），
- *   提醒次數自動等於個數，不另設獨立次數輸入欄。
- * - 修訂間隔（月，預設 36）、審閱間隔（月，預設 12）。
- * 未設定該類別時沿用全域 review 設定，再退回上述預設值。
+ * 每類別修審提醒設定（v1.89.50 舊版；v1.89.51 已改回全類別一致的單一設定，
+ * 本型別僅供正規化舊存值與設定頁單一設定共用，解析一律走全域 review，
+ * 見 resolveReviewSettingsForCategory）。
  */
 export interface PerCategoryReviewReminder {
   remindDaysBefore: number[];
@@ -801,36 +799,26 @@ export function normalizeReviewReminders(raw: unknown): Record<string, PerCatego
 }
 
 /**
- * 解析某類別生效的修審提醒設定（DocumentReviewSettings 形狀，供
- * reviewDueDates／reviewDueStatus／autoAssign 等既有函式直接使用）：
- * 該類別設定 ＞ 全域 review 設定 ＞ 預設值；提醒次數＝天數個數。
+ * 生效的修審提醒設定（v1.89.51，2026-12-08 定案，覆蓋 v1.89.50「每類別各一套」）：
+ * 全類別一致、只有單一設定（全域 review），categoryKey 參數保留僅為相容、
+ * 不再用來查每類別設定；舊的 reviewReminders 存值不再讀取，以單一設定為準。
+ * 提醒次數＝天數個數。
  */
 export function resolveReviewSettingsForCategory(
   settings: {
     review?: DocumentReviewSettings;
     reviewReminders?: Record<string, PerCategoryReviewReminder>;
   } | null | undefined,
-  categoryKey: string,
+  _categoryKey: string,
 ): DocumentReviewSettings {
   const global = settings?.review ?? DEFAULT_DOCUMENT_REVIEW_SETTINGS;
-  const perCategory = settings?.reviewReminders?.[categoryKey];
-  if (!perCategory) {
-    return {
-      ...global,
-      remindTimes: global.remindDaysBefore.length > 0 ? global.remindDaysBefore.length : 1,
-    };
-  }
   return {
-    remindDaysBefore: perCategory.remindDaysBefore,
-    remindTimes: perCategory.remindDaysBefore.length,
-    overdueEscalateRole: global.overdueEscalateRole ?? "",
-    manualRemindEnabled: global.manualRemindEnabled !== false,
-    annualReviewMonths: perCategory.annualReviewMonths,
-    revisionIntervalMonths: perCategory.revisionIntervalMonths,
+    ...global,
+    remindTimes: global.remindDaysBefore.length > 0 ? global.remindDaysBefore.length : 1,
   };
 }
 
-/** 某份文件生效的修審提醒設定（key 取畫面類別標籤）。 */
+/** 某份文件生效的修審提醒設定（v1.89.51：全類別一致的單一設定，不分文件類別）。 */
 export function reviewSettingsForDoc(
   settings: {
     review?: DocumentReviewSettings;
@@ -849,7 +837,7 @@ export function reviewSettingsForDoc(
  * 的 indicator 欄位，不另開集合）：
  * - 品管組別不另設：共用「組織與人員管理」的品管組（兩邊同一份清單）。
  * - 子類可編輯增減，初始值為指標 3 子類（結構類／過程類／結果類），不混文件子類。
- * - 修審提醒：每個「分開單位」各一套（分開維度見 splitBy）；共用設定時只有一套。
+ * - 修審提醒（v1.89.51）：全體一致、只有單一設定（不分共用／分開單位）。
  * - 送審設定：共用設定＝沿用文件同一套 v3 邏輯；分開設定時依品管組或依子類
  *   各自一套關卡（templatesByGroup／templatesBySubCategory），未設定者沿用共用。
  */
@@ -860,6 +848,9 @@ export interface IndicatorApprovalSettings {
   mode: IndicatorApprovalMode;
   splitBy: IndicatorApprovalSplitBy;
   subCategories: string[];
+  /** v1.89.51：指標修審提醒為全體一致的單一設定（覆蓋 v1.89.50 每分開單位各一套）。 */
+  reviewReminder: PerCategoryReviewReminder;
+  /** 舊版每分開單位修審提醒殘留（v1.89.50 存值），不再讀取，以 reviewReminder 為準。 */
   reviewReminders: Record<string, PerCategoryReviewReminder>;
   templatesByGroup: Record<string, DocumentApprovalTemplateStep[]>;
   templatesBySubCategory: Record<string, DocumentApprovalTemplateStep[]>;
@@ -871,6 +862,7 @@ export const DEFAULT_INDICATOR_APPROVAL_SETTINGS: IndicatorApprovalSettings = {
   mode: "共用設定",
   splitBy: "依品管組",
   subCategories: [...DEFAULT_INDICATOR_SUBCATEGORIES],
+  reviewReminder: { ...DEFAULT_PER_CATEGORY_REVIEW_REMINDER },
   reviewReminders: {},
   templatesByGroup: {},
   templatesBySubCategory: {},
@@ -912,6 +904,7 @@ export function normalizeIndicatorApprovalSettings(raw: unknown): IndicatorAppro
     mode: "共用設定",
     splitBy: "依品管組",
     subCategories: [...DEFAULT_INDICATOR_SUBCATEGORIES],
+    reviewReminder: { ...DEFAULT_PER_CATEGORY_REVIEW_REMINDER },
     reviewReminders: {},
     templatesByGroup: {},
     templatesBySubCategory: {},
@@ -922,6 +915,12 @@ export function normalizeIndicatorApprovalSettings(raw: unknown): IndicatorAppro
   if (data.splitBy === "依子類") base.splitBy = "依子類";
   base.subCategories = normalizeIndicatorSubCategories(data.subCategories);
   base.reviewReminders = normalizeReviewReminders(data.reviewReminders);
+  // v1.89.51：單一修審提醒；舊版只有每單位存值時，取「共用設定」那一份沿用，其餘丟棄。
+  base.reviewReminder = data.reviewReminder
+    ? normalizePerCategoryReviewReminder(data.reviewReminder)
+    : base.reviewReminders["共用設定"]
+      ? { ...base.reviewReminders["共用設定"] }
+      : { ...DEFAULT_PER_CATEGORY_REVIEW_REMINDER };
   base.templatesByGroup = normalizeIndicatorTemplates(data.templatesByGroup);
   base.templatesBySubCategory = normalizeIndicatorTemplates(data.templatesBySubCategory);
   return base;
@@ -953,38 +952,26 @@ export function resolveIndicatorApprovalTemplateSteps(
   return kept.length > 0 ? kept : shared;
 }
 
-/** 指標某分開單位生效的修審提醒設定（共用時 key 為「共用設定」）。 */
+/** 指標生效的修審提醒設定（v1.89.51：全體一致的單一設定；unitKey 參數保留僅為相容，不再分單位讀取）。 */
 export function resolveIndicatorReviewSettings(
   settings: { indicator?: IndicatorApprovalSettings } | null | undefined,
-  unitKey: string,
+  _unitKey?: string,
 ): DocumentReviewSettings {
   const indicator = settings?.indicator;
+  const single = indicator?.reviewReminder
+    ? normalizePerCategoryReviewReminder(indicator.reviewReminder)
+    : indicator?.reviewReminders?.["共用設定"]
+      ? normalizePerCategoryReviewReminder(indicator.reviewReminders["共用設定"])
+      : DEFAULT_PER_CATEGORY_REVIEW_REMINDER;
   const global = DEFAULT_DOCUMENT_REVIEW_SETTINGS;
-  if (!indicator || indicator.mode !== "共用設定") {
-    const perUnit = indicator?.reviewReminders?.[unitKey];
-    if (perUnit) {
-      return {
-        remindDaysBefore: perUnit.remindDaysBefore,
-        remindTimes: perUnit.remindDaysBefore.length,
-        overdueEscalateRole: "",
-        manualRemindEnabled: true,
-        annualReviewMonths: perUnit.annualReviewMonths,
-        revisionIntervalMonths: perUnit.revisionIntervalMonths,
-      };
-    }
-  }
-  const shared = indicator?.reviewReminders?.["共用設定"];
-  if (shared) {
-    return {
-      remindDaysBefore: shared.remindDaysBefore,
-      remindTimes: shared.remindDaysBefore.length,
-      overdueEscalateRole: "",
-      manualRemindEnabled: true,
-      annualReviewMonths: shared.annualReviewMonths,
-      revisionIntervalMonths: shared.revisionIntervalMonths,
-    };
-  }
-  return { ...global, remindTimes: global.remindDaysBefore.length };
+  return {
+    remindDaysBefore: single.remindDaysBefore,
+    remindTimes: single.remindDaysBefore.length,
+    overdueEscalateRole: global.overdueEscalateRole,
+    manualRemindEnabled: global.manualRemindEnabled,
+    annualReviewMonths: single.annualReviewMonths,
+    revisionIntervalMonths: single.revisionIntervalMonths,
+  };
 }
 
 /** 子類負責組別（2026-12-06 審查流程改版 v2，Q4）：
@@ -1023,14 +1010,14 @@ export interface DocumentApprovalSettings {
    */
   categories?: string[];
   /**
-   * 每類別修審提醒設定（v1.89.50）：key 為類別標籤 → 該類別的提醒天數／
-   * 審閱／修訂間隔；未設定該類別時沿用全域 review 設定（見
-   * resolveReviewSettingsForCategory）。可選，舊設定檔無此欄時為 {}。
+   * 每類別修審提醒設定（v1.89.50 舊版殘留欄位；v1.89.51 起不再讀取、不再寫入，
+   * 以全域 review 單一設定為準。舊設定檔有此欄時正規化保留，不影響解析）。
    */
   reviewReminders?: Record<string, PerCategoryReviewReminder>;
   /**
-   * 指標審核設定（v1.89.50）：共用／分開設定、指標子類、每分開單位修審提醒、
-   * 分開關卡；未設定時沿用 DEFAULT_INDICATOR_APPROVAL_SETTINGS。
+   * 指標審核設定（v1.89.50，v1.89.51 修審提醒改回全體一致單一設定）：共用／
+   * 分開設定、指標子類、單一修審提醒、分開關卡；未設定時沿用
+   * DEFAULT_INDICATOR_APPROVAL_SETTINGS。
    * 可選，舊設定檔無此欄時正規化補預設值。
    */
   indicator?: IndicatorApprovalSettings;
@@ -3084,11 +3071,11 @@ export async function importGuidelineDocs(
 }
 
 /* ------------------------------------------------------------------ */
-/* v1.89.30 批次處理：批次定期審閱／批次刪除（清單勾選）             */
+/* v1.89.30 批次處理：批次審閱／批次刪除（清單勾選）             */
 /* ------------------------------------------------------------------ */
 
 /**
- * 批次定期審閱規劃（純函式）：只有正式文件可建每年審閱案；
+ * 批次審閱規劃（純函式）：只有正式文件可建每年審閱案；
  * 已有進行中的每年審閱案者不重複建；其餘列為不可建原因。
  */
 export function planBatchReview(
@@ -3112,8 +3099,8 @@ export function planBatchReview(
 }
 
 /**
- * 批次定期審閱建案（純函式）：沿用系統自動派案的每年審閱案
- * （派給文件負責人；審閱案軌跡另記「批次定期審閱」），
+ * 批次審閱建案（純函式）：沿用系統自動派案的每年審閱案
+ * （派給文件負責人；審閱案軌跡另記「批次審閱」），
  * 同時把本次定期審閱日期寫入文件的審閱日期欄並追加軌跡。
  * reviewDate 為本次定期審閱日期（YYYY-MM-DD，頁面預設今天）。
  */
@@ -3126,14 +3113,14 @@ export function buildBatchReview(
   const reviewCase = buildReviewCase(doc, "每年審閱", reviewDate, actor, todayISO);
   reviewCase.history = [
     ...reviewCase.history,
-    historyEntry(actor, "批次定期審閱", `本次定期審閱日期 ${reviewDate}，審閱日期已寫入文件`),
+    historyEntry(actor, "批次審閱", `本次定期審閱日期 ${reviewDate}，審閱日期已寫入文件`),
   ];
   const next: GuidelineDoc = {
     ...doc,
     lastReviewDate: reviewDate,
     history: [
       ...doc.history,
-      historyEntry(actor, "批次定期審閱", `審閱日期寫入 ${reviewDate}`),
+      historyEntry(actor, "批次審閱", `審閱日期寫入 ${reviewDate}`),
     ],
     updatedAt: new Date().toISOString(),
     updatedBy: actor.id,

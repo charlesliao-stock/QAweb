@@ -107,11 +107,11 @@ check("送審設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
   assert(!flow.includes("hideSubmissionTargets"), "設定器不應再支援隱藏六類方塊（v1.89.47 Q4 B：指標區已移除）");
 });
 
-check("版號：src/version.ts 與 package.json 同為 1.89.50", () => {
+check("版號：src/version.ts 與 package.json 同為 1.89.51", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.50"'), "src/version.ts 應為 1.89.50");
+  assert(version.includes('VERSION = "1.89.51"'), "src/version.ts 應為 1.89.51");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.50", "package.json 應為 1.89.50");
+  assert(pkg.version === "1.89.51", "package.json 應為 1.89.51");
 });
 
 console.log(`\n${pass} checks passed`);

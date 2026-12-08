@@ -10,7 +10,7 @@
  * 4. 設定入口權限：設定按鈕與設定視窗只給管理員；清單頁不再展開設定區。
  * 5. 計數器位置：計數器在篩選器下方、清單上方；清單標頭與底部不再重複顯示同一計數。
  * 6. 其餘版面：批次新增在新增文件右邊、清除篩選在搜尋右邊、標題下方說明移除、
- *    清單勾選欄＋批次定期審閱／批次刪除、匯入寫入前比對確認。
+ *    清單勾選欄＋批次審閱／批次刪除、匯入寫入前比對確認。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -265,9 +265,9 @@ check("批次刪除寫入接線：連動刪版本快照、刪主檔、寫 auditL
   assert(fn.includes("刪除後無法復原"), "稽核明細應註明刪除後無法復原");
 });
 
-/* ---------------- 批次定期審閱 ---------------- */
+/* ---------------- 批次審閱 ---------------- */
 
-check("批次定期審閱規劃：只有正式文件可建案、已有進行中案件不重複建", () => {
+check("批次審閱規劃：只有正式文件可建案、已有進行中案件不重複建", () => {
   const formal = makeDoc({ code: "G-001", status: "正式", ownerId: "U1", ownerName: "王小明" });
   const draft = makeDoc({ code: "G-002", status: "草稿" });
   const hasCase = makeDoc({ code: "G-003", status: "正式", ownerId: "U1", ownerName: "王小明" });
@@ -284,14 +284,14 @@ check("批次定期審閱規劃：只有正式文件可建案、已有進行中�
   assert(skipped.find((entry) => entry.doc.code === "G-003")?.reason.includes("已有進行中"), "已有案件者應註明不重複建立");
 });
 
-check("批次定期審閱建案：審閱案為每年審閱、審閱日期寫入文件、雙方皆有軌跡", () => {
+check("批次審閱建案：審閱案為每年審閱、審閱日期寫入文件、雙方皆有軌跡", () => {
   const doc = makeDoc({ code: "G-001", status: "正式", ownerId: "U1", ownerName: "王小明", lastReviewDate: "2025-06-01" });
   const { reviewCase, doc: next } = lib.buildBatchReview(doc, "2026-12-06", actor, TODAY);
   assert(reviewCase.kind === "每年審閱" && reviewCase.docId === doc.id, "應建立每年審閱案");
   assert(reviewCase.assignedTo === "U1", "審閱案應派給文件負責人（沿用系統自動派案）");
   assert(next.lastReviewDate === "2026-12-06", "審閱日期應寫入文件");
-  assert(next.history.some((entry) => entry.action === "批次定期審閱"), "文件軌跡應記批次定期審閱");
-  assert(reviewCase.history.some((entry) => entry.action === "批次定期審閱"), "審閱案軌跡應記批次定期審閱");
+  assert(next.history.some((entry) => entry.action === "批次審閱"), "文件軌跡應記批次審閱");
+  assert(reviewCase.history.some((entry) => entry.action === "批次審閱"), "審閱案軌跡應記批次審閱");
 });
 
 /* ---------------- 4. 設定入口權限 ---------------- */
@@ -343,9 +343,9 @@ check("版面：清單勾選欄＋批次處理列", () => {
   assert(page.includes("doc-col-select"), "清單應有勾選欄");
   assert(page.includes("toggleSelectAllFiltered"), "表頭應有全選（篩選結果範圍）");
   assert(page.includes("doc-batch-bar"), "應有批次處理列");
-  assert(page.includes(">批次定期審閱</button>"), "應有批次定期審閱按鈕");
+  assert(page.includes(">批次審閱</button>"), "應有批次審閱按鈕");
   assert(page.includes(">批次刪除</button>"), "應有批次刪除按鈕");
-  assert(page.includes('title="批次定期審閱"'), "應有批次定期審閱確認視窗");
+  assert(page.includes('title="批次審閱"'), "應有批次審閱確認視窗");
   assert(page.includes('title="批次刪除"'), "應有批次刪除確認視窗");
   assert(page.includes("請輸入「刪除」以確認"), "批次刪除應要求輸入「刪除」確認");
 });

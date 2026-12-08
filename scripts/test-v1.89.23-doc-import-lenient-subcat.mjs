@@ -231,15 +231,16 @@ check("未傳 subCategories 時匯入驗證用預設值（舊行為不斷）", (
 /* ---------------- 靜態接線：設定頁、表單、匯入、寫入 ---------------- */
 
 // v1.89.50：子類設定改在文件管理設定獨立頁（與送審關卡共用同一顆「儲存設定」按鈕）。
+// v1.89.51：子類改為左右方塊逐項增減（左選類別、右側清單＋新增子類，不再用頓號文字框）。
 check("設定頁：管理員設定區有「子類」小節、與送審關卡同一顆儲存按鈕", () => {
   const settingsPage = readFileSync(resolve(ROOT, "src/features/DocumentSettingsPage.tsx"), "utf8");
   assert(settingsPage.includes("子類"), "設定頁應有「子類」小節");
   assert(settingsPage.includes("僅限系統管理員設定"), "子類設定應在僅管理員可見的設定獨立頁內");
   assert(!page.includes("展開簽核模板與定期審閱設定"), "清單頁不再有展開設定區的按鈕");
-  assert(settingsPage.includes("subCategoryText"), "子類設定應有草稿 state");
-  assert(settingsPage.includes("nextSubCategories"), "儲存時應一併寫入子類設定");
+  assert(settingsPage.includes("subLists"), "子類設定應有草稿 state（依類別分的子類清單）");
+  assert(settingsPage.includes("mergedSubCategories"), "儲存時應一併寫入子類設定");
   assert(settingsPage.includes("儲存設定"), "子類設定與送審關卡共用同一顆儲存按鈕");
-  assert(settingsPage.includes("以頓號分隔"), "子類設定應說明輸入格式");
+  assert(settingsPage.includes("新增子類"), "子類設定應可逐項新增子類");
 });
 
 // v1.89.50：模板對象下拉已由每類別送審關卡編輯器取代（每類別各自一組關卡，

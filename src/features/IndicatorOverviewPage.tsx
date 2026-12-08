@@ -94,7 +94,6 @@ import {
   type OverviewRow,
 } from "../lib/indicatorOverview";
 import { usePermissions } from "../lib/usePermissions";
-import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
 
 const ACTIONS: OverviewAction[] = [
   "manage",
@@ -124,6 +123,7 @@ export function IndicatorOverviewPage({
   onOpenAction,
   onCreateIndicator,
   onBatchCreateIndicator,
+  onGoToIndicatorSettings,
 }: {
   onAction: (message: string) => void;
   /** 提出審查表成功後導向審核作業並自動展開新建案件的 wizard（與文件管理頁同）。 */
@@ -132,6 +132,8 @@ export function IndicatorOverviewPage({
   /** 指標管理頁首新增指標／批次新增（指標編輯頁無側邊欄入口後的新增進入點）。 */
   onCreateIndicator?: () => void;
   onBatchCreateIndicator?: () => void;
+  /** v1.89.51：頁首「設定」導向指標管理設定獨立頁（不再開舊的送審設定 Modal）。 */
+  onGoToIndicatorSettings?: () => void;
 }) {
   const { user } = useAuth();
   const { can, isAdmin } = usePermissions();
@@ -282,9 +284,10 @@ export function IndicatorOverviewPage({
     );
   };
   const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
-  // 送審設定 Modal（2026-12-07：主要入口改為新規六類方塊，每類只設定負責的工作小組；
-  // 舊子類流程與審核表設定保留在設定器內的舊案相容區）。
-  const [indSettingsOpen, setIndSettingsOpen] = useState(false);
+  // v1.89.51：批次審閱——一次把選取的多筆標記為已審閱、更新審閱日期
+  //（與內頁 IndicatorsPage 同款；不是一次送出多筆審閱申請）。
+  const [batchReviewOpen, setBatchReviewOpen] = useState(false);
+  const [batchReviewDate, setBatchReviewDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   // 年別跟隨系統管理「統計週期」設定（與排程頁、結果分析頁讀同一份
   // systemParams/config；讀不到就用預設「年度」）。
@@ -992,48 +995,87 @@ export function IndicatorOverviewPage({
     }
   };
 
+  // v1.89.51：批次審閱——所選指標的審閱日期一次寫入指定日期（標記為已審閱；
+  // 與內頁 IndicatorsPage 同款，不是送出多筆審閱申請）。
+  const confirmBatchReview = async () => {
+    if (!user || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const db = getFirebaseDb();
+      for (const item of selectedIndicators) {
+        await updateDoc(doc(db, "indicators", item.id), { lastReviewDate: batchReviewDate });
+      }
+      logAudit(db, {
+        actor: user.staffId,
+        actorName: user.name,
+        action: "批次審閱指標",
+        targetType: "indicator",
+        targetId: selectedIndicators.map((item) => item.id).join("、"),
+        detail: `審閱日期寫入 ${batchReviewDate}（${selectedIndicators.length} 筆）`,
+      });
+      const count = selectedIndicators.length;
+      setSelectedIds(new Set());
+      setBatchReviewOpen(false);
+      onAction(`批次審閱完成：${count} 筆審閱日期已更新為 ${batchReviewDate}`);
+      setRows((current) =>
+        current.map((row) =>
+          selectedIds.has(row.id) ? { ...row, lastReviewDate: batchReviewDate } : row,
+        ),
+      );
+    } catch (error) {
+      onAction(`批次審閱失敗：${toErrorMessage(error)}`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   return (
     <div>
-      <PageHeading page="overview" />
-      {/* v1.89.34：指標設定入口（管理員）：指標 3 子類的審核流程與審核表欄位設定。 */}
-      {isAdmin && (
-        <div className="capa-action-bar" style={{ justifyContent: "flex-end", marginTop: 0 }}>
-          <button
-            type="button"
-            className="button button-outline"
-            onClick={() => setIndSettingsOpen(true)}
-          >
-            <Settings size={16} />
-            設定
-          </button>
-        </div>
-      )}
+      <PageHeading
+        page="overview"
+        action={
+          canManage || isAdmin ? (
+            <span className="heading-actions">
+              {canManage && (
+                <>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => onCreateIndicator?.()}
+                  >
+                    <Plus size={16} />
+                    新增指標
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => onBatchCreateIndicator?.()}
+                  >
+                    <Plus size={16} />
+                    批次新增
+                  </button>
+                </>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => onGoToIndicatorSettings?.()}
+                >
+                  <Settings size={16} />
+                  設定
+                </button>
+              )}
+            </span>
+          ) : undefined
+        }
+      />
       {error && (
         <p className="settings-note" role="alert">
           {error}
         </p>
       )}
-      {/* 統計卡：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
-          數字跟著其他篩選條件變動（見 indicatorStats，不含狀態／逾期條件本身）。 */}
-      <div className="doc-stats" aria-label="指標統計">
-        {([
-          { key: "total", label: "指標", count: indicatorStats.total },
-          { key: "draft", label: "新增", count: indicatorStats.draft },
-          { key: "inReview", label: "送審中", count: indicatorStats.inReview },
-          { key: "overdue", label: "逾期未完成", count: indicatorStats.overdue },
-        ] as const).map((card) => (
-          <button
-            key={card.key}
-            type="button"
-            className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
-            aria-pressed={activeCard === card.key}
-            onClick={() => onStatCardClick(card.key)}
-          >
-            <strong>{card.count}</strong>
-            <span>{card.label}</span>
-          </button>
-        ))}
-      </div>
+      {/* v1.89.51：順序一律「篩選器 → 統計結果 → 清單」（與文件／內頁一致）。 */}
       <FilterPanel
         actions={
           // v1.89.29：篩選列右上角去除「搜尋」按鈕（與文件管理 v1.89.28 同版式；
@@ -1100,27 +1142,28 @@ export function IndicatorOverviewPage({
           onChange={setKeywordDraft}
           onSearch={runSearch}
         />
-        {canManage && (
-          <div className="filter-panel-end">
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => onCreateIndicator?.()}
-            >
-              <Plus size={16} />
-              新增指標
-            </button>
-            <button
-              type="button"
-              className="button button-outline"
-              onClick={() => onBatchCreateIndicator?.()}
-            >
-              <Plus size={16} />
-              批次新增
-            </button>
-          </div>
-        )}
       </FilterPanel>
+      {/* 統計卡：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
+          數字跟著其他篩選條件變動（見 indicatorStats，不含狀態／逾期條件本身）。 */}
+      <div className="doc-stats" aria-label="指標統計">
+        {([
+          { key: "total", label: "指標", count: indicatorStats.total },
+          { key: "draft", label: "新增", count: indicatorStats.draft },
+          { key: "inReview", label: "送審中", count: indicatorStats.inReview },
+          { key: "overdue", label: "逾期未完成", count: indicatorStats.overdue },
+        ] as const).map((card) => (
+          <button
+            key={card.key}
+            type="button"
+            className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
+            aria-pressed={activeCard === card.key}
+            onClick={() => onStatCardClick(card.key)}
+          >
+            <strong>{card.count}</strong>
+            <span>{card.label}</span>
+          </button>
+        ))}
+      </div>
       <div className="indicator-overview-stats-note">
         <p className="settings-note">
           年份與年別僅作為排程、審查與結果分析的年度上下文，不會隱藏任何指標；年別跟隨系統管理「統計週期」設定。狀態以審核流程三種呈現（--／送審中／送審完成，待公告）；核准映射語意待確認。
@@ -1152,6 +1195,7 @@ export function IndicatorOverviewPage({
           {canEdit && (
             <div className="doc-batch-bar">
               <span>已選取 {selectedIds.size} 筆</span>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => setBatchReviewOpen(true)}>批次審閱</button>
               <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
               {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
             </div>
@@ -1462,23 +1506,18 @@ export function IndicatorOverviewPage({
         </Modal>
       )}
 
-      {/* 送審設定視窗（管理員）：新規六類方塊，每類只設定負責的工作小組。 */}
-      {indSettingsOpen && isAdmin && (
-        <Modal
-          title="設定"
-          note="送審設定：點六類方塊設定該類負責的工作小組；派工由組長派工。改設定只影響新案，已送審案件照原流程與原欄位走完。"
-          onClose={() => setIndSettingsOpen(false)}
-          wide
-        >
-          <SubCategoryFlowSettings
-            settings={settings}
-            actor={{ id: actorId, name: actorName }}
-            onSaved={(next) => {
-              setSettings(next);
-              onAction("送審設定已儲存（只影響該類的新案，已送審案件不受影響）");
-            }}
-            onError={setError}
-          />
+      {/* v1.89.51：批次審閱（確認後，所選指標的審閱日期一次寫入指定日期；與內頁同款）。 */}
+      {batchReviewOpen && (
+        <Modal title="批次審閱" note="確認後，所選指標的審閱日期一次寫入指定日期（標記為已審閱）。" onClose={() => setBatchReviewOpen(false)}>
+          <label className="form-field">本次審閱日期
+            <input type="date" className="text-input" value={batchReviewDate} onChange={(event) => setBatchReviewDate(event.target.value)} />
+          </label>
+          <p>將更新 {selectedIndicators.length} 筆。</p>
+          {selectedIndicators.length > 0 && <p><small>{selectedIndicators.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
+          <div className="capa-action-bar">
+            <button type="button" className="button button-secondary" onClick={() => setBatchReviewOpen(false)}>取消</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
+          </div>
         </Modal>
       )}
 

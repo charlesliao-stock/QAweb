@@ -24,7 +24,7 @@
  *   廢止核准後狀態才改廢止；到期清單每列可直接提出審閱／修訂；備註改多筆文字
  *   （清單只顯示最後一筆，歷史保留在備註 Modal 內；舊 workNotes 四欄保留）。
  * v1.89.30：依 UI 示意圖調整文件管理清單——批次匯入改新檔蓋舊檔（寫入前比對確認、
- *   覆蓋保留快照與稽核）、清單勾選批次定期審閱／批次刪除、設定收進設定視窗、
+ *   覆蓋保留快照與稽核）、清單勾選批次審閱／批次刪除、設定收進設定視窗、
  *   批次新增移至新增文件右邊、清除篩選移至搜尋右邊、計數器移至篩選器下方、
  *   標題下方說明移除。
  * v1.89.34：子類審核流程＋審核表欄位勾選設定（設定頁子類方塊，建案快照流程與欄位）。
@@ -1134,7 +1134,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     }
   };
 
-  // v1.89.30：批次處理（勾選）——批次定期審閱／批次刪除。
+  // v1.89.30：批次處理（勾選）——批次審閱／批次刪除。
   const openBatchReview = () => {
     if (selectedDocs.length === 0 || !canEdit) return;
     setBatchReviewDate(new Date().toISOString().slice(0, 10));
@@ -1153,8 +1153,8 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       const updatedDocs: GuidelineDoc[] = [];
       for (const item of creatable) {
         const built = buildBatchReview(item, batchReviewDate, { id: actorId, name: actorName }, today);
-        await saveReviewCase(built.reviewCase, { id: actorId, name: actorName }, "批次定期審閱", `${item.code}｜每年審閱｜本次定期審閱日期 ${batchReviewDate}`);
-        await saveGuidelineDoc(built.doc, { id: actorId, name: actorName }, "批次定期審閱", `${item.code}｜審閱日期寫入 ${batchReviewDate}`);
+        await saveReviewCase(built.reviewCase, { id: actorId, name: actorName }, "批次審閱", `${item.code}｜每年審閱｜本次定期審閱日期 ${batchReviewDate}`);
+        await saveGuidelineDoc(built.doc, { id: actorId, name: actorName }, "批次審閱", `${item.code}｜審閱日期寫入 ${batchReviewDate}`);
         newCases.push(built.reviewCase);
         updatedDocs.push(built.doc);
       }
@@ -1162,9 +1162,9 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       setDocs((current) => current.map((row) => updatedDocs.find((next) => next.id === row.id) ?? row));
       setSelectedIds(new Set());
       setBatchReviewOpen(false);
-      onAction(`批次定期審閱完成：建立 ${newCases.length} 筆審閱案、審閱日期寫入 ${batchReviewDate}${skipped.length > 0 ? `，略過 ${skipped.length} 筆` : ""}`);
+      onAction(`批次審閱完成：建立 ${newCases.length} 筆審閱案、審閱日期寫入 ${batchReviewDate}${skipped.length > 0 ? `，略過 ${skipped.length} 筆` : ""}`);
     } catch (cause) {
-      setError(toErrorMessage(cause, "批次定期審閱失敗，請確認權限與資料庫連線。"));
+      setError(toErrorMessage(cause, "批次審閱失敗，請確認權限與資料庫連線。"));
     } finally {
       setBatchBusy(false);
     }
@@ -1554,27 +1554,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
 
       {!inDetail && (
         <>
-          {/* 統計卡（2026-12-06）：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
-              數字跟著其他篩選條件變動（見 docStats，不含狀態／逾期條件本身）。 */}
-          <div className="doc-stats" aria-label="文件統計">
-            {([
-              { key: "total", label: "文件", count: docStats.total },
-              { key: "draft", label: "新增", count: docStats.draft },
-              { key: "inReview", label: "送審中", count: docStats.inReview },
-              { key: "overdue", label: "逾期未完成", count: docStats.overdue },
-            ] as const).map((card) => (
-              <button
-                key={card.key}
-                type="button"
-                className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
-                aria-pressed={activeCard === card.key}
-                onClick={() => void onStatCardClick(card.key)}
-              >
-                <strong>{card.count}</strong>
-                <span>{card.label}</span>
-              </button>
-            ))}
-          </div>
+          {/* v1.89.51：順序一律「篩選器 → 統計結果 → 清單」（三頁一致）。 */}
           <FilterPanel>
             <FormSelect label="年份" value={year} onChange={(event) => setYear(Number(event.target.value))}>
               {overviewYearOptions().map((y) => (
@@ -1622,17 +1602,38 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               <input type="checkbox" checked={formalOnly} onChange={(event) => setFormalOnly(event.target.checked)} /> 只看正式文件（可用於審查）
             </label>
           </FilterPanel>
+          {/* 統計卡（2026-12-06）：點卡設對應篩選＋自動搜尋、跳第 1 頁，再點同一張取消；
+              數字跟著其他篩選條件變動（見 docStats，不含狀態／逾期條件本身）。 */}
+          <div className="doc-stats" aria-label="文件統計">
+            {([
+              { key: "total", label: "文件", count: docStats.total },
+              { key: "draft", label: "新增", count: docStats.draft },
+              { key: "inReview", label: "送審中", count: docStats.inReview },
+              { key: "overdue", label: "逾期未完成", count: docStats.overdue },
+            ] as const).map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                className={`doc-stat${activeCard === card.key ? " is-selected" : ""}`}
+                aria-pressed={activeCard === card.key}
+                onClick={() => void onStatCardClick(card.key)}
+              >
+                <strong>{card.count}</strong>
+                <span>{card.label}</span>
+              </button>
+            ))}
+          </div>
           {/* v1.89.30：文件計數器（篩選器下方、清單上方；隨篩選與選取即時更新）。 */}
           {hasSearched && (
             <p className="doc-counter-line" role="status">
               顯示 {sortedRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1} – {Math.min(safePage * PAGE_SIZE, sortedRows.length)} 筆，共 {sortedRows.length} 筆 · 已選取 {selectedIds.size} 筆
             </p>
           )}
-          {/* v1.89.30：批次處理列（勾選後可批次定期審閱／批次刪除）。 */}
+          {/* v1.89.30：批次處理列（勾選後可批次審閱／批次刪除）。 */}
           {hasSearched && (
             <div className="doc-batch-bar">
               <span>已選取 {selectedIds.size} 筆</span>
-              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchReview}>批次定期審閱</button>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchReview}>批次審閱</button>
               <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchDelete}>批次刪除</button>
               {canEdit && selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的文件。</small>}
               {!canEdit && <small className="muted-text">批次處理限系統管理員／品管組執行幹事。</small>}
@@ -1990,11 +1991,11 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
         </Modal>
       )}
 
-      {/* v1.89.30：批次定期審閱（確認後各建一筆每年審閱案，審閱日期寫入文件）。 */}
+      {/* v1.89.30：批次審閱（確認後各建一筆每年審閱案，審閱日期寫入文件）。 */}
       {batchReviewOpen && (() => {
         const { creatable, skipped } = planBatchReview(selectedDocs, reviewCases);
         return (
-          <Modal title="批次定期審閱" note="確認後，所選文件各建立一筆定期審閱案；審閱日期寫入各文件的審閱日期欄。" onClose={() => setBatchReviewOpen(false)}>
+          <Modal title="批次審閱" note="確認後，所選文件各建立一筆定期審閱案；審閱日期寫入各文件的審閱日期欄。" onClose={() => setBatchReviewOpen(false)}>
             <label className="form-field">本次定期審閱日期
               <input type="date" className="text-input" value={batchReviewDate} onChange={(event) => setBatchReviewDate(event.target.value)} />
             </label>
