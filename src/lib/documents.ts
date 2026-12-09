@@ -1706,7 +1706,11 @@ export function normalizeReviewFlowTemplates(raw: unknown): ReviewFlowTemplate[]
     seen.add(id);
     const kind: ReviewFlowKind =
       row.kind === "制定" || row.kind === "廢止" ? row.kind : "修訂";
-    const steps = normalizeTemplateSteps(row.steps);
+    const rawSteps = normalizeTemplateSteps(row.steps);
+    // v1.89.71：舊版 v4 8／4 關模板載入時直接升為新 10／5 關（與公版／
+    // 生效流程同一做法），編輯器打開即是新關卡，修完一次儲存，不再因
+    // 缺派工關被儲存檢核擋下。
+    const steps = rawSteps ? upgradeLegacyV4FlowSteps(rawSteps) : null;
     out.push({
       id,
       name,
@@ -1748,8 +1752,10 @@ export interface CategoryFlowSetting {
 
 function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null {
   if (Array.isArray(raw)) {
-    const steps = normalizeTemplateSteps(raw);
-    if (!steps) return null;
+    const rawSteps = normalizeTemplateSteps(raw);
+    if (!rawSteps) return null;
+    // v1.89.71：舊 8／4 關流程載入時直接升為新 10／5 關（同 normalizeReviewFlowTemplates）。
+    const steps = upgradeLegacyV4FlowSteps(rawSteps);
     const abolishOnly = steps.length > 0 && steps.every((step) => step.phase === "行政審查");
     const setting = abolishOnly
       ? { createReviseSteps: [], abolishSteps: steps, reviewSteps: [] }
@@ -1758,9 +1764,16 @@ function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null 
   }
   if (!raw || typeof raw !== "object") return null;
   const data = raw as Record<string, unknown>;
-  const createReviseSteps = normalizeTemplateSteps(data.createReviseSteps) ?? [];
-  const abolishSteps = normalizeTemplateSteps(data.abolishSteps) ?? [];
-  const reviewSteps = normalizeTemplateSteps(data.reviewSteps) ?? [];
+  // v1.89.71：各類舊 8／4 關流程載入時直接升為新 10／5 關。
+  const createReviseSteps = upgradeLegacyV4FlowSteps(
+    normalizeTemplateSteps(data.createReviseSteps) ?? [],
+  );
+  const abolishSteps = upgradeLegacyV4FlowSteps(
+    normalizeTemplateSteps(data.abolishSteps) ?? [],
+  );
+  const reviewSteps = upgradeLegacyV4FlowSteps(
+    normalizeTemplateSteps(data.reviewSteps) ?? [],
+  );
   return {
     createReviseSteps,
     abolishSteps,

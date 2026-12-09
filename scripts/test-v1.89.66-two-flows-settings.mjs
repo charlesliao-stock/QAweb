@@ -323,7 +323,7 @@ check("指標分開設定舊存值保留在資料裡、解析不再讀取", () =
 /* ---------------- 7. 版號 ---------------- */
 
 check("版號 v1.89.70", () => {
-  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(versionTs, 'VERSION = "1.89.71"', "src/version.ts 應為 1.89.71");
   has(versionTs, 'BUILD_DATE = "2026-12-09"', "BUILD_DATE 應為 2026-12-09");
 });
 

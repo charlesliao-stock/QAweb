@@ -181,8 +181,8 @@ check("緊湊列樣式存在：切換鈕與展開編輯區有對應 CSS", () => 
 /* ---------------- 5. 版號 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
-  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
+  has(versionTs, 'VERSION = "1.89.71"', "src/version.ts 應為 1.89.71");
+  has(packageJson, '"version": "1.89.71"', "package.json 應為 1.89.71");
 });
 
 console.log(`\n${pass} checks passed`);

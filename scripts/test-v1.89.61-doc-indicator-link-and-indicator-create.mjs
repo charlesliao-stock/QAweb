@@ -406,8 +406,8 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
 
 /* ---------- 10. 版號不動 ---------- */
 check("10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
-  assert(versionTs.includes('VERSION = "1.89.70"'), "src/version.ts 應為 1.89.70");
-  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
+  assert(versionTs.includes('VERSION = "1.89.71"'), "src/version.ts 應為 1.89.71");
+  assert(pkg.version === "1.89.71", "package.json 應為 1.89.71");
 });
 
 console.log(`\nPASS ${pass} checks`);

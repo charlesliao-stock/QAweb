@@ -35,6 +35,9 @@
  * 不同工作的關卡（例 組長派工關＋組長審核關、召集人審核關＋召集人公告關）。
  * 新增關卡的負責人下拉像名詞下拉一樣給預設值（第一個可選負責人），
  * 不再因負責人未選就一直灰掉；關卡數不設硬上限。
+ * v1.89.71（流程修訂完無法儲存）：新增關卡改插在公告關之前（公告只能是
+ * 最後一關），不再 append 到尾端；工作下拉編輯中不擋人（草稿可暫時不合規，
+ * 公告暫時不在最後一關亦可選，儲存時才檢核）。
  */
 import { useState } from "react";
 import {
@@ -283,21 +286,25 @@ export function ApprovalStepsEditor({
               step.role === "專家" && effectiveStepNoun(step) === noun.name,
           ).length + 1) as 1 | 2)
         : undefined;
-    onChange([
-      ...steps,
-      {
-        phase: noun.segment,
-        ...(noun.name !== noun.segment ? { phaseName: noun.name } : {}),
-        role: effectiveAddAssignee,
-        work: "審核" as const,
-        ...(expertSlot ? { expertSlot } : {}),
-        enabled: true,
-      },
-    ]);
+    const newStep: DocumentApprovalTemplateStep = {
+      phase: noun.segment,
+      ...(noun.name !== noun.segment ? { phaseName: noun.name } : {}),
+      role: effectiveAddAssignee,
+      work: "審核" as const,
+      ...(expertSlot ? { expertSlot } : {}),
+      enabled: true,
+    };
+    // v1.89.71：新關插在公告關之前（公告只能是最後一關），不是 append 到尾端；
+    // 沒有公告關時才加在尾端。
+    const announceIndex = steps.findIndex((step) => effectiveStepWork(step) === "公告");
+    const insertAt = announceIndex === -1 ? steps.length : announceIndex;
+    const next = [...steps];
+    next.splice(insertAt, 0, newStep);
+    onChange(next);
     setAddNoun("");
     setAddAssignee("");
     // split：新增後直接選中新增的關卡，方便接著設定。
-    setSplitSelected(steps.length);
+    setSplitSelected(insertAt);
   };
 
   /** 關卡名稱下拉（名詞按段別分組；現值不在維護區時額外補一項，避免空白）。 */
@@ -457,21 +464,16 @@ export function ApprovalStepsEditor({
             className="text-input"
             value={effectiveStepWork(step)}
             onChange={(event) => {
-              const work = event.target.value as StepWork;
-              // 公告只能是最後一關：非最後一關選公告時不改（由儲存檢核再擋一次）。
-              if (work === "公告" && index !== steps.length - 1) return;
-              updateStep(index, { work });
+              // v1.89.71：編輯中不擋人——草稿可暫時不合規（例如公告暫時不在
+              // 最後一關），只有按「儲存流程」時才跑完整檢核並顯示錯誤。
+              updateStep(index, { work: event.target.value as StepWork });
             }}
             aria-label={`第 ${index + 1} 關工作`}
           >
             {STEP_WORKS.map((work) => (
-              <option
-                key={work}
-                value={work}
-                disabled={work === "公告" && index !== steps.length - 1}
-              >
+              <option key={work} value={work}>
                 {work}
-                {work === "公告" && index !== steps.length - 1 ? "（僅最後一關）" : ""}
+                {work === "公告" && index !== steps.length - 1 ? "（須為最後一關，儲存時檢核）" : ""}
               </option>
             ))}
           </select>

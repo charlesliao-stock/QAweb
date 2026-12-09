@@ -254,7 +254,7 @@ check("10. 原始碼接線：helper 預設用 lib 的 forceServerRefetch＋clear
 });
 
 check("11. 整合升版：v1.89.55（A 件當下不升版，整合時改為 1.89.54）", () => {
-  has(versionTs, 'VERSION = "1.89.70"', "整合升版後應為 1.89.70");
+  has(versionTs, 'VERSION = "1.89.71"', "整合升版後應為 1.89.71");
 });
 
 check("12. 跨頁未儲存登記：register／合計／提醒／放棄清除／取消登記", () => {

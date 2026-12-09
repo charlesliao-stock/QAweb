@@ -540,6 +540,10 @@
     "scripts/test-v1.89.70-review-flow-work.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.71-review-flow-save.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }
