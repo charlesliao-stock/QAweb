@@ -127,6 +127,7 @@ import {
   labelForDocumentCategory,
   isReviewMonthOpen,
   createLinkedIndicatorReminders,
+  filterIndicatorsByKeyword,
   linkDocToIndicators,
   linkedIndicatorReminderTargets,
   linkedIndicatorsForDoc,
@@ -255,7 +256,58 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
   const [reviewFormLinkedIds, setReviewFormLinkedIds] = useState<string[]>([]);
   const [reviewFormIndicatorChoice, setReviewFormIndicatorChoice] = useState("");
   const [reviewFormEduMedia, setReviewFormEduMedia] = useState("");
+  // v1.89.69，問題 1：reviewFormIndicators 只放「已對應／已選取」的指標
+  // （開 Modal 時按 id 單取，最多 2 支），不再是全量清單。
   const [reviewFormIndicators, setReviewFormIndicators] = useState<{ id: string; code: string; name: string; owners: string[] }[]>([]);
+  // v1.89.69，問題 1：對應指標改可搜尋單選——關鍵字、搜尋結果（上限 20 筆）、
+  // 搜尋中、超過上限旗標；全量清單只在勾選且輸入關鍵字後才延遲載入
+  // （pool ref；refCache 快取，同一工作階段只取一次），開 Modal 不再全取。
+  const [reviewFormIndicatorQuery, setReviewFormIndicatorQuery] = useState("");
+  const [reviewFormIndicatorResults, setReviewFormIndicatorResults] = useState<{ id: string; code: string; name: string; owners: string[] }[]>([]);
+  const [reviewFormIndicatorSearching, setReviewFormIndicatorSearching] = useState(false);
+  const [reviewFormIndicatorTruncated, setReviewFormIndicatorTruncated] = useState(false);
+  const reviewFormIndicatorPoolRef = useRef<{ id: string; code: string; name: string; owners: string[] }[] | null>(null);
+  const reviewFormIndicatorSearchSeqRef = useRef(0);
+  // v1.89.69，問題 1：對應指標關鍵字搜尋——只在修訂 Modal 開著、勾選
+  // 「需要修改對應護理指標」且有關鍵字時才查詢；未輸入關鍵字不渲染、不查詢。
+  useEffect(() => {
+    if (!reviewFormTarget || reviewFormTarget.kind !== "修訂" || !reviewFormNeedsIndicator) return;
+    const keyword = reviewFormIndicatorQuery.trim();
+    if (!keyword) {
+      setReviewFormIndicatorResults([]);
+      setReviewFormIndicatorTruncated(false);
+      setReviewFormIndicatorSearching(false);
+      return;
+    }
+    const seq = ++reviewFormIndicatorSearchSeqRef.current;
+    setReviewFormIndicatorSearching(true);
+    void (async () => {
+      try {
+        if (!reviewFormIndicatorPoolRef.current) {
+          const iSnap = await loadRefCollection("indicators");
+          reviewFormIndicatorPoolRef.current = iSnap.docs.map((entry) => {
+            const data = entry.data() as Record<string, unknown>;
+            return {
+              id: entry.id,
+              code: typeof data.code === "string" ? data.code : entry.id,
+              name: typeof data.name === "string" ? data.name : entry.id,
+              owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
+            };
+          });
+        }
+        if (reviewFormIndicatorSearchSeqRef.current !== seq) return;
+        const { results, truncated } = filterIndicatorsByKeyword(reviewFormIndicatorPoolRef.current, keyword);
+        setReviewFormIndicatorResults(results);
+        setReviewFormIndicatorTruncated(truncated);
+      } catch {
+        if (reviewFormIndicatorSearchSeqRef.current !== seq) return;
+        setReviewFormIndicatorResults([]);
+        setReviewFormIndicatorTruncated(false);
+      } finally {
+        if (reviewFormIndicatorSearchSeqRef.current === seq) setReviewFormIndicatorSearching(false);
+      }
+    })();
+  }, [reviewFormTarget, reviewFormNeedsIndicator, reviewFormIndicatorQuery]);
   const [reviewFormUsers, setReviewFormUsers] = useState<OrgUserInput[]>([]);
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
   // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
@@ -717,6 +769,13 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     // v4 Q1／Q6：申請時選擇重置；對應指標預設為文件主檔現有對應。
     setReviewFormNeedsIndicator(false);
     setReviewFormLinkedIds([...(item.relatedIndicatorIds ?? [])]);
+    // v1.89.69，問題 1：搜尋狀態重置；全量指標池清空，改為勾選且輸入關鍵字
+    // 後才延遲載入（見搜尋 effect），開 Modal 不再全取。
+    setReviewFormIndicatorQuery("");
+    setReviewFormIndicatorResults([]);
+    setReviewFormIndicatorSearching(false);
+    setReviewFormIndicatorTruncated(false);
+    reviewFormIndicatorPoolRef.current = null;
     setReviewFormIndicatorChoice("");
     setReviewFormEduMedia("");
     setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
@@ -768,18 +827,34 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     setReviewFormWorkGroupId(resolution.reviewWorkGroupId);
     setReviewFormTarget({ doc: item, kind });
     setError("");
+    // v1.89.69，問題 1：開 Modal 只取文件已對應的指標（按 id 單取，最多 2 支，
+    // 供「已有 2 支」唯讀顯示與已選項顯示），不再全量載入 indicators。
     void (async () => {
       try {
-        const iSnap = await loadRefCollection("indicators");
-        setReviewFormIndicators(iSnap.docs.map((entry) => {
-          const data = entry.data() as Record<string, unknown>;
-          return {
-            id: entry.id,
-            code: typeof data.code === "string" ? data.code : entry.id,
-            name: typeof data.name === "string" ? data.name : entry.id,
-            owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
-          };
-        }));
+        const linkedIds = [...(item.relatedIndicatorIds ?? [])]
+          .map((id) => id.trim())
+          .filter(Boolean);
+        if (linkedIds.length === 0) {
+          setReviewFormIndicators([]);
+          return;
+        }
+        const loaded: { id: string; code: string; name: string; owners: string[] }[] = [];
+        for (const id of linkedIds) {
+          try {
+            const snap = await getDocCacheFirst(doc(getFirebaseDb(), "indicators", id));
+            if (!snap.exists()) continue;
+            const data = snap.data() as Record<string, unknown>;
+            loaded.push({
+              id: snap.id,
+              code: typeof data.code === "string" ? data.code : snap.id,
+              name: typeof data.name === "string" ? data.name : snap.id,
+              owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
+            });
+          } catch {
+            // 單支已對應指標讀不到時跳過，不擋開表單。
+          }
+        }
+        setReviewFormIndicators(loaded);
       } catch {
         setReviewFormIndicators([]);
       }
@@ -1065,9 +1140,34 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       let remindedCount = 0;
       if (kind === "修訂" && reviewFormNeedsIndicator) {
         try {
+          // v1.89.69，問題 1：提醒只取已選的指標（revisionLinkedIds：新選最多 1 支、
+          // 已有 2 支時為該 2 支），不再依賴開 Modal 時的全量載入；記憶體內
+          // （已對應／搜尋結果）找不到時才按 id 單取一支。
+          const reminderSource = [...reviewFormIndicators, ...reviewFormIndicatorResults];
+          const reminderIndicators: { id: string; code: string; name: string; owners: string[] }[] = [];
+          for (const id of revisionLinkedIds) {
+            const found = reminderSource.find((item) => item.id === id);
+            if (found) {
+              reminderIndicators.push(found);
+              continue;
+            }
+            try {
+              const snap = await getDocCacheFirst(doc(getFirebaseDb(), "indicators", id));
+              if (!snap.exists()) continue;
+              const data = snap.data() as Record<string, unknown>;
+              reminderIndicators.push({
+                id: snap.id,
+                code: typeof data.code === "string" ? data.code : snap.id,
+                name: typeof data.name === "string" ? data.name : snap.id,
+                owners: Array.isArray(data.owners) ? data.owners.map(String) : [],
+              });
+            } catch {
+              // 單支提醒對象讀不到時跳過，不擋送出。
+            }
+          }
           const reminderTargets = linkedIndicatorReminderTargets(
             { relatedIndicatorIds: revisionLinkedIds },
-            reviewFormIndicators.map((indicator) => ({
+            reminderIndicators.map((indicator) => ({
               ...indicator,
               ownerNames: indicator.owners.map((id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id),
             })),
@@ -2098,9 +2198,11 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           送出後直接開始專家審查，不再跳審核作業 wizard。
           v1.89.67：提案視窗照示意圖重做（01 說明／02 審核表確認事項／03 專家審查／
           04 送審附件）；廢止亦填確認事項（Q6 B，推翻 Q4 B），無專家區；
+          v1.89.69，問題 2：02 確認事項區移到 03 專家區之前（01→02→03→04），提案 Modal 寬度 80%。
           制定手動填編號／名稱／負責單位（Q2 B）；審閱維持現況不填確認事項（Q5 B）。 */}
       {reviewFormTarget && (
         <Modal
+          width80
           title={
             reviewFormTarget.kind === "審閱"
               ? `提出審閱審查表（${reviewFormTarget.doc.code || "未填編號"}）`
@@ -2227,63 +2329,84 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               <label className="form-field">
                 <input type="checkbox" checked={reviewFormNeedsIndicator} onChange={(event) => setReviewFormNeedsIndicator(event.target.checked)} /> 需要修改對應護理指標（勾選時只提醒對應指標的負責人）
               </label>
-              <div className="form-field">對應護理指標（單選一支，送出時一併存入文件；已有 2 支時請到「文件與指標對應設定」調整）
-                {reviewFormIndicators.length === 0 ? (
-                  <p className="settings-note">尚無指標資料可對應。</p>
-                ) : (reviewFormTarget.doc.relatedIndicatorIds ?? []).length >= 2 ? (
-                  <>
-                    <p className="settings-note">此文件已對應 2 支指標（上限），修訂提案不可再加，兩支皆保留。</p>
-                    {linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormTarget.doc.relatedIndicatorIds ?? [] }, reviewFormIndicators).map((indicator) => (
-                      <label key={indicator.id} className="review-wizard-check">
-                        <input type="checkbox" checked disabled /> {indicator.code} · {indicator.name}
-                        {indicator.ownerIds.length > 0 ? `（負責人：${indicator.ownerIds.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
-                      </label>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <label className="review-wizard-check">
-                      <input
-                        type="radio"
-                        name="review-linked-indicator"
-                        checked={reviewFormLinkedIds.length === 0}
-                        onChange={() => setReviewFormLinkedIds([])}
-                      /> 不對應指標
-                    </label>
-                    {reviewFormIndicators.map((indicator) => (
-                      <label key={indicator.id} className="review-wizard-check">
+              {/* v1.89.69，問題 1：對應指標區只在勾選「需要修改對應護理指標」時才展開；
+                  不勾選不渲染、不查詢、不載入；改為可搜尋單選，未輸入關鍵字不列出指標名稱。 */}
+              {reviewFormNeedsIndicator && (
+                <div className="form-field">對應護理指標（單選一支，送出時一併存入文件；已有 2 支時請到「文件與指標對應設定」調整）
+                  {(reviewFormTarget.doc.relatedIndicatorIds ?? []).length >= 2 ? (
+                    <>
+                      <p className="settings-note">此文件已對應 2 支指標（上限），修訂提案不可再加，兩支皆保留。</p>
+                      {linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormTarget.doc.relatedIndicatorIds ?? [] }, reviewFormIndicators).map((indicator) => (
+                        <label key={indicator.id} className="review-wizard-check">
+                          <input type="checkbox" checked disabled /> {indicator.code} · {indicator.name}
+                          {indicator.ownerIds.length > 0 ? `（負責人：${indicator.ownerIds.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                        </label>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      <label className="review-wizard-check">
                         <input
                           type="radio"
                           name="review-linked-indicator"
-                          checked={reviewFormLinkedIds[0] === indicator.id}
-                          onChange={() => setReviewFormLinkedIds([indicator.id])}
-                        /> {indicator.code} · {indicator.name}
-                        {indicator.owners.length > 0 ? `（負責人：${indicator.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                          checked={reviewFormLinkedIds.length === 0}
+                          onChange={() => setReviewFormLinkedIds([])}
+                        /> 不對應指標
                       </label>
-                    ))}
-                  </>
-                )}
-                {reviewFormNeedsIndicator && reviewFormLinkedIds.length > 0 && (
-                  <p className="settings-note">送出後將提醒對應指標負責人：{linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormLinkedIds }, reviewFormIndicators.map((item) => ({ ...item, ownerNames: item.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id) }))).flatMap((item) => item.ownerNames).filter((name, index, list) => list.indexOf(name) === index).join("、") || "（對應指標尚無負責人）"}</p>
-                )}
-              </div>
+                      {reviewFormLinkedIds.length > 0 && linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormLinkedIds }, reviewFormIndicators).map((indicator) => (
+                        <label key={indicator.id} className="review-wizard-check">
+                          <input
+                            type="radio"
+                            name="review-linked-indicator"
+                            checked={reviewFormLinkedIds[0] === indicator.id}
+                            onChange={() => setReviewFormLinkedIds([indicator.id])}
+                          /> {indicator.code} · {indicator.name}
+                          {indicator.ownerIds.length > 0 ? `（負責人：${indicator.ownerIds.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                        </label>
+                      ))}
+                      <label className="form-field">搜尋指標（編號或名稱）
+                        <input className="text-input" value={reviewFormIndicatorQuery} onChange={(event) => setReviewFormIndicatorQuery(event.target.value)} placeholder="請輸入編號或名稱關鍵字搜尋" aria-label="搜尋對應護理指標" />
+                      </label>
+                      {reviewFormIndicatorQuery.trim() === "" ? (
+                        <p className="settings-note">請輸入編號或名稱關鍵字搜尋（未輸入關鍵字前不列出指標）。</p>
+                      ) : reviewFormIndicatorSearching ? (
+                        <p className="settings-note">搜尋中…</p>
+                      ) : reviewFormIndicatorResults.length === 0 ? (
+                        <p className="settings-note">找不到符合的指標，請更換關鍵字。</p>
+                      ) : (
+                        <>
+                          {reviewFormIndicatorResults.filter((indicator) => indicator.id !== reviewFormLinkedIds[0]).map((indicator) => (
+                            <label key={indicator.id} className="review-wizard-check">
+                              <input
+                                type="radio"
+                                name="review-linked-indicator"
+                                checked={reviewFormLinkedIds[0] === indicator.id}
+                                onChange={() => {
+                                  setReviewFormLinkedIds([indicator.id]);
+                                  setReviewFormIndicators((current) => current.some((row) => row.id === indicator.id) ? current : [...current, indicator]);
+                                }}
+                              /> {indicator.code} · {indicator.name}
+                              {indicator.owners.length > 0 ? `（負責人：${indicator.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                            </label>
+                          ))}
+                          {reviewFormIndicatorTruncated && (
+                            <p className="settings-note">符合的指標超過 20 筆，僅顯示前 20 筆，請縮小關鍵字範圍。</p>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+                  {reviewFormLinkedIds.length > 0 && (
+                    <p className="settings-note">送出後將提醒對應指標負責人：{linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormLinkedIds }, reviewFormIndicators.map((item) => ({ ...item, ownerNames: item.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id) }))).flatMap((item) => item.ownerNames).filter((name, index, list) => list.indexOf(name) === index).join("、") || "（對應指標尚無負責人）"}</p>
+                  )}
+                </div>
+              )}
             </>
           )}
           {reviewFormTarget.kind === "廢止" && (
             <label className="form-field">替代文件（可空）
               <input className="text-input" value={reviewFormAlternative} onChange={(event) => setReviewFormAlternative(event.target.value)} placeholder="廢止後替代的文件編號／名稱" />
             </label>
-          )}
-          {reviewFormTarget.kind !== "廢止" && (
-            <div className="proposal-section">
-              <div className="proposal-section-head">
-                <h3>03 專家審查</h3>
-                <span className="proposal-section-count">需指定 2 位專家</span>
-              </div>
-              <p className="settings-note">專家由送審人自選 2 位（先選專家角色，再選系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊無法送出）。院外專家無職編，審查結果由申請人在提案時代填。督導由系統自動配對申請人所屬督導。</p>
-              {expertPickField(0, "專家 1")}
-              {expertPickField(1, "專家 2")}
-            </div>
           )}
           {(reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && (
             <ProposalReviewFormSection
@@ -2301,6 +2424,17 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               onToggleOpen={() => setReviewFormChecklistOpen((open) => !open)}
               contextLabel={`${reviewFormTarget.doc.category}${reviewFormTarget.doc.subCategory ? `／${reviewFormTarget.doc.subCategory}` : ""}`}
             />
+          )}
+          {reviewFormTarget.kind !== "廢止" && (
+            <div className="proposal-section">
+              <div className="proposal-section-head">
+                <h3>03 專家審查</h3>
+                <span className="proposal-section-count">需指定 2 位專家</span>
+              </div>
+              <p className="settings-note">專家由送審人自選 2 位（先選專家角色，再選系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊無法送出）。院外專家無職編，審查結果由申請人在提案時代填。督導由系統自動配對申請人所屬督導。</p>
+              {expertPickField(0, "專家 1")}
+              {expertPickField(1, "專家 2")}
+            </div>
           )}
           <div className="proposal-section">
             <div className="proposal-section-head">

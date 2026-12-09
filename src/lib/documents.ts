@@ -3451,6 +3451,43 @@ export function linkDocToIndicators<T extends { relatedIndicatorIds: string[] }>
 }
 
 /**
+ * 對應指標關鍵字搜尋（v1.89.69，問題 1）：
+ * 修訂提案 Modal 原本開表單即全量載入 indicators（853 筆）逐支渲染成 radio，
+ * 幾百隻指標名稱一次展開。改為可搜尋單選：依編號／名稱關鍵字過濾，
+ * 未輸入關鍵字不回傳任何指標（呼叫端不渲染名稱）；結果上限
+ * LINKED_INDICATOR_SEARCH_LIMIT 筆，超過時 truncated＝true，呼叫端提示縮小關鍵字。
+ * 純函式；資料來源由呼叫端延遲載入（只在勾選且有關鍵字時才取）。
+ */
+export const LINKED_INDICATOR_SEARCH_LIMIT = 20;
+
+export function filterIndicatorsByKeyword(
+  indicators: { id: string; code: string; name: string; owners?: string[] }[],
+  keyword: string,
+  limit: number = LINKED_INDICATOR_SEARCH_LIMIT,
+): {
+  results: { id: string; code: string; name: string; owners: string[] }[];
+  truncated: boolean;
+} {
+  const needle = keyword.trim().toLowerCase();
+  if (!needle) return { results: [], truncated: false };
+  const matched = indicators.filter(
+    (item) =>
+      item.code.toLowerCase().includes(needle) || item.name.toLowerCase().includes(needle),
+  );
+  return {
+    results: matched
+      .slice(0, limit)
+      .map((item) => ({
+        id: item.id,
+        code: item.code,
+        name: item.name,
+        owners: [...(item.owners ?? [])],
+      })),
+    truncated: matched.length > limit,
+  };
+}
+
+/**
  * 文件對應指標上限（v1.89.61，Q1 B／Q2 B）：一份文件最多對應 2 支指標。
  * 修訂提案時單選（一次只改一支，見 resolveRevisionLinkedIndicatorIds）；
  * 對應設定頁可建 1–2 支，超過要擋下（見 validateLinkedIndicatorIds）。

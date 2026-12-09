@@ -137,6 +137,11 @@
   width: min(960px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
 }
+/* v1.89.69：提案視窗 80% 寬（發起制定／修訂／廢止） */
+.reviewer-modal.width-80 {
+  width: 80vw;
+  max-height: calc(100dvh - 32px);
+}
 /* v1.60.0：對話框內常駐錯誤區（失敗訊息一直留著，直到關閉或下次成功） */
 .form-error {
   border: 1px solid #e0a3a3;

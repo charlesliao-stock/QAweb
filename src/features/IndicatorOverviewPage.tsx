@@ -1654,9 +1654,11 @@ export function IndicatorOverviewPage({
           送出後直接開始專家審查，不再跳審核作業 wizard；制定亦為 2 位專家（Q2 B）。
           v1.89.67：提案視窗照示意圖重做（01 說明／02 審核表確認事項／03 專家審查／
           04 送審附件）；廢止亦填確認事項（Q6 B，推翻 Q4 B），無專家區；
+          v1.89.69，問題 2：02 確認事項區移到 03 專家區之前（01→02→03→04），提案 Modal 寬度 80%。
           制定手動填寫名稱（Q2 B，編號由文件 ID 衍生不可改）；審閱維持現況不填確認事項（Q5 B）。 */}
       {reviewFormTarget && (
         <Modal
+          width80
           title={
             reviewFormTarget.kind === "審閱"
               ? `提出審閱審查表（${reviewFormTarget.row.code || "未填編號"}）`
@@ -1799,17 +1801,6 @@ export function IndicatorOverviewPage({
               />
             </label>
           )}
-          {reviewFormTarget.kind !== "廢止" && (
-            <div className="proposal-section">
-              <div className="proposal-section-head">
-                <h3>03 專家審查</h3>
-                <span className="proposal-section-count">需指定 2 位專家</span>
-              </div>
-              <p className="settings-note">專家由送審人自選 2 位（先選專家角色，再選系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查結果由申請人在提案時代填。督導由系統自動配對申請人所屬督導。</p>
-              {expertPickField(0, "專家 1")}
-              {expertPickField(1, "專家 2")}
-            </div>
-          )}
           {(reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && (
             <ProposalReviewFormSection
               items={reviewFormProposalItems}
@@ -1826,6 +1817,17 @@ export function IndicatorOverviewPage({
               onToggleOpen={() => setReviewFormChecklistOpen((open) => !open)}
               contextLabel={`護理指標${reviewFormTarget.row.subCategory ? `／${reviewFormTarget.row.subCategory}` : ""}`}
             />
+          )}
+          {reviewFormTarget.kind !== "廢止" && (
+            <div className="proposal-section">
+              <div className="proposal-section-head">
+                <h3>03 專家審查</h3>
+                <span className="proposal-section-count">需指定 2 位專家</span>
+              </div>
+              <p className="settings-note">專家由送審人自選 2 位（先選專家角色，再選系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查結果由申請人在提案時代填。督導由系統自動配對申請人所屬督導。</p>
+              {expertPickField(0, "專家 1")}
+              {expertPickField(1, "專家 2")}
+            </div>
           )}
           <div className="proposal-section">
             <div className="proposal-section-head">

@@ -18,7 +18,7 @@
  * 8. 帶入複製語義：模板維護區深拷貝、帶入時聯集複製，模板改了不影響已帶入的。
  * 9. 廢止保留自訂行政負責人：廢止裁切與建案皆以段別判定，不再用寫死角色清單。
  * 10. v4 仍擋已取消的審查員關；v2 白名單路徑不變。
- * 11. 版號 1.89.68。
+ * 11. 版號 1.89.69。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -427,11 +427,11 @@ check("v4 仍擋已取消的審查員關；v2 白名單路徑不變", () => {
   assert(!sub.ok, "廢止路徑缺組長關仍應擋下");
 });
 
-/* ---------------- 11. 版號 1.89.68 ---------------- */
+/* ---------------- 11. 版號 1.89.69 ---------------- */
 
-check("版號升為 1.89.68：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.68"', "src/version.ts 應為 1.89.68");
-  has(packageJson, '"version": "1.89.68"', "package.json 應為 1.89.68");
+check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
+  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
 });
 
 console.log(`\n${pass} checks passed`);

@@ -5,6 +5,12 @@
  * 與審核作業 wizard 第 2 關同一組顯示規則（群組＋類別專屬／共通徽章、子項目往右
  * 偏 4 字元、必要項目不可勾不適用、列級簽名欄民眾手寫存圖），計分與 wizard
  * 共用 proposalChecklistProgress，兩邊永遠一致。
+ * - v1.89.69，問題 2：展開後本體照「發起修訂 Modal：02 審核表確認事項」
+ *   示意圖重做——分組標頭改「{分組} · 類別專屬／共通確認項目」行內寫法
+ *   （不再用徽章 pill）、勾選列沿用 .review-wizard-check-btn／.review-wizard-box
+ *   （capa.css 已解除 .my-review-page 作用域，提案 Modal 內亦生效）、
+ *   不適用列加 na 淡化、不適用按鈕改小尺寸、子項目往右偏 4 字元、
+ *   簽名欄維持姓名輸入框＋手寫板；邏輯與計分不變，與 wizard 共用。
  * - v1.89.67，Q6 B：廢止亦顯示確認事項區（推翻 v1.89.63 Q4 B 廢止不填確認事項；
  *   廢止無專家區，但確認事項仍要填）；審閱不顯示（Q5 B：維持現況）。
  * - 顯示項目依文件類別／指標自審核表設定矩陣帶出，只顯示該類別有的分組
@@ -17,6 +23,9 @@
  *   （formChecklist／formSignatures／publicSignature）。
  */
 import { useRef, useState } from "react";
+// v1.89.69，問題 2：本元件渲染 .review-wizard-* 勾選／簽名板樣式（capa.css），
+// 由元件自帶 import，文件頁與指標頁皆生效（指標頁本身不 import capa.css）。
+import "./capa/capa.css";
 import { fitSignatureDimensions } from "../lib/documents";
 import {
   REQUIRED_CHECK_ITEM_IDS,
@@ -303,17 +312,18 @@ export function ProposalReviewFormSection({
           </p>
           {groups.map((group) => {
             const kinds = new Set(group.items.map((entry) => entry.kind));
-            const kindBadge =
+            // v1.89.69，問題 2：示意圖分組標頭行內寫法——「大綱 · 類別專屬」、
+            // 「內容 · 共通確認項目」；混合分組標「混合」。
+            const kindLabel =
               kinds.size === 1
                 ? kinds.has("common")
-                  ? "共通"
+                  ? "共通確認項目"
                   : "類別專屬"
                 : "混合";
             return (
               <div key={group.group}>
                 <p className="review-wizard-group-title">
-                  {group.group}
-                  <span className="review-wizard-kind-badge">{kindBadge}</span>
+                  {group.group} · {kindLabel}
                 </p>
                 {group.items.map((field) => {
                   const state = stateById.get(field.id);
@@ -322,7 +332,9 @@ export function ProposalReviewFormSection({
                   const required = REQUIRED_CHECK_ITEM_IDS.includes(field.id);
                   return (
                     <div key={field.id}>
-                      <div className="review-wizard-check">
+                      <div
+                        className={`review-wizard-check${notApplicable ? " na" : ""}`}
+                      >
                         <button
                           type="button"
                           className="review-wizard-check-btn"
@@ -345,7 +357,7 @@ export function ProposalReviewFormSection({
                         {!required && field.canBeNotApplicable !== false && (
                           <button
                             type="button"
-                            className="button button-outline"
+                            className="button button-outline button-sm"
                             onClick={() => toggleNotApplicable(field.id)}
                             aria-pressed={notApplicable}
                             title={notApplicable ? "取消不適用" : "本項不適用"}
@@ -359,7 +371,7 @@ export function ProposalReviewFormSection({
                         const subChecked = subState?.checked ?? false;
                         const subNotApplicable = subState?.notApplicable ?? false;
                         return (
-                          <div key={sub.id} className="review-wizard-check review-wizard-subcheck">
+                          <div key={sub.id} className={`review-wizard-check review-wizard-subcheck${subNotApplicable ? " na" : ""}`}>
                             <button
                               type="button"
                               className="review-wizard-check-btn"
@@ -377,7 +389,7 @@ export function ProposalReviewFormSection({
                             {sub.canBeNotApplicable !== false && (
                               <button
                                 type="button"
-                                className="button button-outline"
+                                className="button button-outline button-sm"
                                 onClick={() => toggleNotApplicable(sub.id)}
                                 aria-pressed={subNotApplicable}
                                 title={subNotApplicable ? "取消不適用" : "本項不適用"}

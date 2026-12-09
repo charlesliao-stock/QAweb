@@ -165,6 +165,7 @@ export function Modal({
   onClose,
   wide = false,
   medium = false,
+  width80 = false,
   layer = 1,
   children,
 }: {
@@ -174,6 +175,8 @@ export function Modal({
   wide?: boolean;
   /** v1.60.0：中寬（約 960px），加審對話框用 */
   medium?: boolean;
+  /** v1.89.69：80% 寬，提案視窗（發起制定／修訂／廢止）用 */
+  width80?: boolean;
   /** v1.60.0：巢狀彈窗層級（2＝第二層，backdrop 用 layer-2 樣式） */
   layer?: 1 | 2 | 3;
   children: ReactNode;
@@ -250,7 +253,7 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className={`reviewer-modal panel${wide ? " wide" : ""}${medium ? " medium" : ""}`}
+        className={`reviewer-modal panel${wide ? " wide" : ""}${medium ? " medium" : ""}${width80 ? " width-80" : ""}`}
         ref={dialogRef}
         role="dialog"
         aria-modal="true"

@@ -528,6 +528,14 @@
     "scripts/test-v1.89.68-flow-template-maintain.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.69-indicator-names.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.69-proposal-ui.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

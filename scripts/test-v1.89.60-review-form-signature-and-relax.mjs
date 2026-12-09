@@ -450,8 +450,8 @@ check("10. 呈現：設定頁與 wizard 簽名欄 UI、案級與列級區分、C
 
 /* ---------- 11. 版號 v1.89.63 ---------- */
 check("11. 版號 v1.89.63：src/version.ts 與 package.json 一致", () => {
-  assert(versionTs.includes('VERSION = "1.89.68"'), "src/version.ts 應為 1.89.68");
-  assert(pkg.version === "1.89.68", "package.json 應為 1.89.68");
+  assert(versionTs.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
+  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
 });
 
 console.log(`\nPASS ${pass} checks`);

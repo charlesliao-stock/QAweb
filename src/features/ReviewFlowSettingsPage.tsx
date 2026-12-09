@@ -396,7 +396,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                     <span className="flow-badge">共用公版</span>
                     <span className="flow-card-count">{sharedSteps.length} 個關卡</span>
                   </div>
-                  <div className="flow-diagram" aria-label={`制定／修訂共用流程，共 ${sharedSteps.length} 關`}>
+                  <div className="flow-diagram flow-diagram-vertical" aria-label={`制定／修訂共用流程，共 ${sharedSteps.length} 關`}>
                     {sharedSteps.map((step, index) => flowStepNode(step, index))}
                   </div>
                   <div className="capa-action-bar">

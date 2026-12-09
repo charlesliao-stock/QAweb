@@ -672,7 +672,8 @@
 }
 .flow-card-head h2 {
   margin: 0;
-  font-size: 16px;
+  /* v1.89.69：流程卡字體大 2 級（16px → 20px） */
+  font-size: 20px;
 }
 .flow-badge {
   background: #e0f2f1;
@@ -725,6 +726,8 @@
   align-items: center;
   justify-content: center;
   font-weight: 700;
+  /* v1.89.69：流程卡字體大 2 級（繼承 14px → 18px） */
+  font-size: 18px;
   flex: none;
 }
 .flow-step-num.professional {
@@ -732,12 +735,14 @@
   color: #fff;
 }
 .flow-step-name {
-  font-size: 13px;
+  /* v1.89.69：流程卡字體大 2 級（13px → 17px） */
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.3;
 }
 .flow-step-phase {
-  font-size: 11px;
+  /* v1.89.69：流程卡字體大 2 級（11px → 15px） */
+  font-size: 15px;
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 999px;

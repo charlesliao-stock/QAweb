@@ -361,9 +361,9 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
 
 check("版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.68"'), "src/version.ts 應為 1.89.68");
+  assert(version.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.68", "package.json 應為 1.89.68");
+  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
 });
 
 console.log(`\n${pass} checks passed`);
