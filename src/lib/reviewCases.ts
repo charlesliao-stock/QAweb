@@ -50,6 +50,8 @@ import {
   canDecideStep,
   defaultReviewFormFields,
   normalizeReviewFormFields,
+  REVIEW_SIGNATURE_IMAGE_MAX_BYTES,
+  signatureImageByteSize,
   startRevision,
   templateKeyFor,
   v4TemplateStepsForKind,
@@ -139,6 +141,21 @@ export interface ReviewFormChecklistItemState {
   id: string;
   checked: boolean;
   notApplicable: boolean;
+}
+
+/**
+ * 列級簽名欄狀態（v1.89.60，Q3–Q6；存於 ReviewCase.formSignatures）：
+ * 每個簽名欄一筆，以 fieldId 對應快照 checkItems 內 signatureFields 的 id。
+ * - 簽名人為民眾（Q4 A）；手寫板簽署，手寫圖存 PNG data URL（Q5 B）；
+ * - 與案級 publicSignature 分開存、分開計進度（不同欄位，不重複計算、
+ *   不互相覆蓋）；signedAt 一律為儲存當日（見 updateReviewFormState）。
+ * - 舊案無此欄位時視為空（無簽名欄、進度不受影響）。
+ */
+export interface ReviewFormSignatureState {
+  fieldId: string;
+  signerName: string;
+  signedAt: string;
+  imageDataUrl: string;
 }
 
 /**
@@ -314,6 +331,8 @@ export interface ReviewCase {
   returnCount: number;
   /** 審核表確認事項逐項狀態（wizard 第 2 關；舊案無欄位時為空陣列）。 */
   formChecklist: ReviewFormChecklistItemState[];
+  /** 列級簽名欄狀態（v1.89.60；wizard 第 2 關簽名欄，舊案無欄位時為空陣列）。 */
+  formSignatures: ReviewFormSignatureState[];
   /** 民眾簽名（wizard 第 3 關，僅衛教教材適用；舊案／非衛教教材為 null）。 */
   publicSignature: ReviewCasePublicSignature | null;
   /** 附件（v3 欄位契約；上傳＋UI 由包 C 做，見 ReviewCaseAttachment）。 */
@@ -653,6 +672,7 @@ export function buildReviewCase(args: {
     lastReturnReason: "",
     returnCount: 0,
     formChecklist: [],
+    formSignatures: [],
     publicSignature: null,
     attachments: [],
     replyPending: null,
@@ -1305,12 +1325,15 @@ export function currentCaseStepIndex(item: ReviewCase): number {
  * - 僅案件待指派／待完成內容／待組長分派／審核中可改；已結案（核准生效／退回）不可再改。
  * - 民眾簽名 signedAt 一律以當日寫入（呼叫端傳入的日期一律覆寫，不可手改為過去日期）；
  *   有簽名時 signerName 必填，否則擋下。
+ * - 列級簽名欄（v1.89.60）：同樣 signedAt 以當日寫入；有圖者 signerName 必填，
+ *   圖超限（REVIEW_SIGNATURE_IMAGE_MAX_BYTES）擋下；無圖的筆捨棄（清除＝不傳該筆）。
  * - 實際寫入由呼叫端沿用 saveReviewCase（merge）執行，本函式只算、不寫庫。
  */
 export function updateReviewFormState(
   item: ReviewCase,
   patch: {
     formChecklist?: ReviewFormChecklistItemState[];
+    formSignatures?: ReviewFormSignatureState[];
     publicSignature?: ReviewCasePublicSignature | null;
   },
   actor: { id: string; name: string },
@@ -1338,6 +1361,35 @@ export function updateReviewFormState(
     }
     next = { ...next, formChecklist: cleaned };
     actions.push("更新審核表確認事項");
+  }
+  if (patch.formSignatures !== undefined) {
+    const seen = new Set<string>();
+    const cleaned: ReviewFormSignatureState[] = [];
+    for (const row of patch.formSignatures) {
+      if (!row || typeof row.fieldId !== "string") continue;
+      const fieldId = row.fieldId.trim();
+      if (!fieldId || seen.has(fieldId)) continue;
+      const imageDataUrl = (row.imageDataUrl ?? "").trim();
+      // 無圖的筆捨棄（清除＝不傳該筆）；非圖片 data URL 視為無圖。
+      if (!imageDataUrl.startsWith("data:image/") || signatureImageByteSize(imageDataUrl) === 0) {
+        continue;
+      }
+      if (signatureImageByteSize(imageDataUrl) > REVIEW_SIGNATURE_IMAGE_MAX_BYTES) {
+        return { ok: false, reason: "簽名圖過大，請清除後重新簽署（系統會自動降解析度再存）。" };
+      }
+      if (!row.signerName.trim()) {
+        return { ok: false, reason: "已有簽名圖的簽名欄請填寫簽名人姓名。" };
+      }
+      seen.add(fieldId);
+      cleaned.push({
+        fieldId,
+        signerName: row.signerName.trim(),
+        signedAt: today,
+        imageDataUrl,
+      });
+    }
+    next = { ...next, formSignatures: cleaned };
+    actions.push("更新審核表簽名欄");
   }
   if (patch.publicSignature !== undefined) {
     if (patch.publicSignature === null) {
@@ -2004,6 +2056,31 @@ function normalizeFormChecklist(raw: unknown): ReviewFormChecklistItemState[] {
   return out;
 }
 
+/** 正規化列級簽名欄狀態（v1.89.60）：fieldId 去重；非圖片 data URL 的圖捨棄為空。 */
+function normalizeFormSignatures(raw: unknown): ReviewFormSignatureState[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ReviewFormSignatureState[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const fieldId = asString(row.fieldId).trim();
+    if (!fieldId || seen.has(fieldId)) continue;
+    seen.add(fieldId);
+    const imageDataUrl = asString(row.imageDataUrl).trim();
+    out.push({
+      fieldId,
+      signerName: asString(row.signerName).trim(),
+      signedAt: asString(row.signedAt).trim(),
+      imageDataUrl:
+        imageDataUrl.startsWith("data:image/") && signatureImageByteSize(imageDataUrl) > 0
+          ? imageDataUrl
+          : "",
+    });
+  }
+  return out;
+}
+
 function normalizePublicSignature(raw: unknown): ReviewCasePublicSignature | null {
   if (!raw || typeof raw !== "object") return null;
   const row = raw as Record<string, unknown>;
@@ -2154,6 +2231,7 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     lastReturnReason: asString(data.lastReturnReason),
     returnCount: Number.isFinite(Number(data.returnCount)) ? Math.floor(Number(data.returnCount)) : 0,
     formChecklist: normalizeFormChecklist(data.formChecklist),
+    formSignatures: normalizeFormSignatures(data.formSignatures),
     publicSignature: normalizePublicSignature(data.publicSignature),
     attachments: normalizeAttachments(data.attachments),
     replyPending: normalizeReply(data.replyPending),

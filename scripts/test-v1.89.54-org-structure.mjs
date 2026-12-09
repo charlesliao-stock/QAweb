@@ -178,7 +178,7 @@ check("7. 單位矩陣：勾選即寫入改成勾選進暫存＋儲存鈕；匯�
 });
 
 check("8. 整合升版：v1.89.55；B1 當下不改 GroupsPage／表單頁（頁籤攔截由整合接登記中心）", () => {
-  has(versionTs, 'VERSION = "1.89.59"', "整合升版後應為 1.89.56");
+  has(versionTs, 'VERSION = "1.89.60"', "整合升版後應為 1.89.56");
   lacks(tabTs, "GroupsPage.tsx", "B1 不應改 GroupsPage.tsx（頁籤攔截由整合接手）");
   has(tabTs, "GroupsPage 層級", "應註明頁籤切換攔截屬 GroupsPage 層級");
 });

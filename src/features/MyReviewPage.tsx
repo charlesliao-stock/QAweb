@@ -50,6 +50,7 @@ import {
 } from "../lib/orgStructure";
 import {
   diffGuidelineDoc,
+  fitSignatureDimensions,
   loadGuidelineDocVersionSnapshot,
   loadGuidelineDocs,
   nextDocumentVersion,
@@ -85,6 +86,7 @@ import {
   type ReviewCasePublicSignature,
   type ReviewCaseReplyTargetKind,
   type ReviewFormChecklistItemState,
+  type ReviewFormSignatureState,
 } from "../lib/reviewCases";
 import {
   computeWizardProgress,
@@ -105,8 +107,18 @@ import {
  * professionalReviewComplete 已視為完成，不會卡死。
  */
 
-/** 手寫簽名板（民眾簽名用，打字／手寫擇一；簽屬日一律以送出當日自動帶入）。 */
-function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () => void }) {
+/** 手寫簽名板（民眾簽名用，打字／手寫擇一；簽屬日一律以送出當日自動帶入）。
+ * onCapture 有傳時，每畫完一筆回傳降解析度後的 PNG data URL（最寬 480px，
+ * v1.89.60 列級簽名欄存圖用），清除時回傳 ""；未傳時行為與舊版相同。 */
+function SignaturePad({
+  onDrawn,
+  onClear,
+  onCapture,
+}: {
+  onDrawn: () => void;
+  onClear: () => void;
+  onCapture?: (dataUrl: string) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
   const lastRef = useRef<{ x: number; y: number } | null>(null);
@@ -121,12 +133,35 @@ function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () =
       y: (event.clientY - rect.top) * (canvas.height / rect.height),
     };
   };
+  /** 取手寫圖（等比降解析度至最寬 480px 再存，避免 Firestore 單筆過大）。 */
+  const capture = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !drawnRef.current) return;
+    const target = fitSignatureDimensions(canvas.width, canvas.height, 480);
+    if (target.width === canvas.width) {
+      onCapture?.(canvas.toDataURL("image/png"));
+      return;
+    }
+    const off = document.createElement("canvas");
+    off.width = target.width;
+    off.height = target.height;
+    const ctx = off.getContext("2d");
+    if (!ctx) {
+      onCapture?.(canvas.toDataURL("image/png"));
+      return;
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, off.width, off.height);
+    ctx.drawImage(canvas, 0, 0, off.width, off.height);
+    onCapture?.(off.toDataURL("image/png"));
+  };
   const clear = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     drawnRef.current = false;
     onClear();
+    onCapture?.("");
   };
   return (
     <div>
@@ -163,6 +198,7 @@ function SignaturePad({ onDrawn, onClear }: { onDrawn: () => void; onClear: () =
         }}
         onPointerUp={() => {
           drawingRef.current = false;
+          capture();
         }}
         onPointerCancel={() => {
           drawingRef.current = false;
@@ -228,6 +264,10 @@ export function MyReviewPage({
   // 審核表 wizard（展開檢視用，一次只顯示一關；草稿為展開中案件的本地編輯態）。
   const [wizardStep, setWizardStep] = useState(0);
   const [checklistDraft, setChecklistDraft] = useState<ReviewFormChecklistItemState[]>([]);
+  // 列級簽名欄草稿（v1.89.60）：以簽名欄 id 為鍵，簽名圖＋簽名人姓名＋簽署日。
+  const [sigFieldDraft, setSigFieldDraft] = useState<ReviewFormSignatureState[]>([]);
+  // 列級簽名欄改簽中（有已存圖者按「改簽」後顯示手寫板，舊圖保留至新圖畫好）。
+  const [sigFieldEditing, setSigFieldEditing] = useState<string[]>([]);
   // 申請內容編輯草稿（第 1 關提交後編輯用，五欄全開，D1 預設值）。
   const [submissionDraft, setSubmissionDraft] = useState({
     revisionContent: "",
@@ -274,6 +314,8 @@ export function MyReviewPage({
     setExpandedId(item.id);
     setWizardStep(0);
     setChecklistDraft([...item.formChecklist]);
+    setSigFieldDraft([...item.formSignatures]);
+    setSigFieldEditing([]);
     setSubmissionDraft({
       revisionContent: item.revisionContent,
       submitNote: item.submitNote,
@@ -1074,6 +1116,25 @@ export function MyReviewPage({
     });
   };
 
+  /** 列級簽名欄草稿更新（v1.89.60）：以簽名欄 id 為鍵；無該筆時新增一筆空骨架。 */
+  const updateSigField = (fieldId: string, patch: Partial<ReviewFormSignatureState>) => {
+    setSigFieldDraft((current) => {
+      const row = current.find((entry) => entry.fieldId === fieldId);
+      if (!row) {
+        return [...current, { fieldId, signerName: "", signedAt: "", imageDataUrl: "", ...patch }];
+      }
+      return current.map((entry) =>
+        entry.fieldId === fieldId ? { ...entry, ...patch } : entry,
+      );
+    });
+  };
+
+  /** 列級簽名欄清除（v1.89.60）：整筆移除（進度退回未完成；儲存時不寫入該筆）。 */
+  const clearSigField = (fieldId: string) => {
+    setSigFieldDraft((current) => current.filter((entry) => entry.fieldId !== fieldId));
+    setSigFieldEditing((current) => current.filter((id) => id !== fieldId));
+  };
+
   /**
    * 儲存申請內容（提交後編輯，第 1 關，D1 五欄全開／D2 沿用 canEditForm）。
    * 修訂 diff 處理（C1）：核准生效時 applyEffect 會以「文件主檔最新內容」與
@@ -1149,9 +1210,20 @@ export function MyReviewPage({
   };
 
   const saveChecklist = async (item: ReviewCase) => {
+    // 列級簽名欄（v1.89.60）：有圖者須填簽名人姓名，否則擋下（模型層亦擋）。
+    const { fields: wizardFields } = wizardContextFor(item);
+    for (const field of wizardFields) {
+      for (const sigField of field.signatureFields ?? []) {
+        const state = sigFieldDraft.find((entry) => entry.fieldId === sigField.id);
+        if (state && state.imageDataUrl.trim() && !state.signerName.trim()) {
+          setError(`「${sigField.title}」已有簽名圖，請填寫簽名人姓名後再儲存。`);
+          return;
+        }
+      }
+    }
     const result = updateReviewFormState(
       item,
-      { formChecklist: checklistDraft },
+      { formChecklist: checklistDraft, formSignatures: sigFieldDraft },
       { id: actorId, name: actorName },
     );
     if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
@@ -1262,6 +1334,7 @@ export function MyReviewPage({
       fields,
       checklist: checklistDraft,
       publicSignature: publicSigDraft,
+      formSignatures: sigFieldDraft,
       subCategory,
     });
     // 送組長判定（Q1）：適用內容關皆 100% 才算完成；廢止案只看廢止理由。
@@ -1294,6 +1367,7 @@ export function MyReviewPage({
       return step.pct >= 100 ? "✓ 已完成" : `${step.pct}%・${step.detail}`;
     };
     const draftById = new Map(checklistDraft.map((row) => [row.id, row]));
+    const sigFieldById = new Map(sigFieldDraft.map((row) => [row.fieldId, row]));
     const checklistGroups: { group: string; items: ReviewFormCheckItem[] }[] = [];
     for (const field of fields) {
       const found = checklistGroups.find((entry) => entry.group === field.group);
@@ -2183,6 +2257,8 @@ export function MyReviewPage({
             （衛教教材的內容多一項民眾表面效度）。只列出與本文件類別相關的確認項目，
             全部勾選完才算完成（未完成無法送組長，可先暫存）。
             {isV4 && " 新流程 v4：非必要項目可勾「不適用」；必要項目（內容正確、簡潔、流暢；衛教教材民眾表面效度）不可勾不適用。"}
+            列級簽名欄為民眾手寫簽名（必填、計進度，手寫圖存檔），與下方「民眾簽名」
+            案級簽名分開計算。
           </p>
           {!canEditForm && (
             <p className="capa-warning-inline">
@@ -2274,6 +2350,113 @@ export function MyReviewPage({
                             >
                               {subNotApplicable ? "取消不適用" : "不適用"}
                             </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {/* 簽名欄（v1.89.60，Q3–Q6）：每列可掛多個民眾手寫簽名欄，
+                        各算一個進度單位（必填、沒簽不算完成）；手寫圖存檔，
+                        與下方案級「民眾簽名」分開計算、不互相覆蓋；
+                        父項勾不適用時整列含簽名欄一起算不適用。 */}
+                    {(field.signatureFields ?? []).map((sigField) => {
+                      const saved = sigFieldById.get(sigField.id);
+                      const hasImage = Boolean(saved?.imageDataUrl);
+                      const editing = sigFieldEditing.includes(sigField.id);
+                      return (
+                        <div key={sigField.id} className="review-wizard-sig-field">
+                          <p className="review-wizard-group-title">
+                            {sigField.title}（民眾簽名・必填）
+                            {notApplicable ? "（父項不適用）" : hasImage ? "・✓ 已簽名" : "・尚未簽名"}
+                          </p>
+                          {hasImage && !editing ? (
+                            <>
+                              <img
+                                className="review-wizard-sig-image"
+                                src={saved?.imageDataUrl}
+                                alt={`${sigField.title}手寫簽名`}
+                              />
+                              <p className="settings-note">
+                                簽名人：
+                                {saved?.signerName ? maskName(saved.signerName) : "（未填姓名）"}
+                                ・簽屬日 {saved?.signedAt || "—"}
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <label className="form-field">
+                                簽名人姓名（民眾）
+                                <input
+                                  className="text-input"
+                                  value={saved?.signerName ?? ""}
+                                  onChange={(event) =>
+                                    updateSigField(sigField.id, {
+                                      signerName: event.target.value,
+                                    })
+                                  }
+                                  disabled={!canEditForm}
+                                  placeholder="請輸入民眾姓名"
+                                />
+                              </label>
+                              {canEditForm ? (
+                                <SignaturePad
+                                  onDrawn={() => {}}
+                                  onClear={() =>
+                                    updateSigField(sigField.id, { imageDataUrl: "" })
+                                  }
+                                  onCapture={(dataUrl) =>
+                                    updateSigField(sigField.id, {
+                                      imageDataUrl: dataUrl,
+                                      signedAt: new Date().toISOString().slice(0, 10),
+                                    })
+                                  }
+                                />
+                              ) : (
+                                <span className="muted-text">
+                                  手寫簽名欄（僅提出人或管理員可填寫）。
+                                </span>
+                              )}
+                              <p className="review-wizard-sign-note">
+                                以滑鼠或手指在上方簽名；簽屬日為儲存當日，自動帶入。
+                                簽名圖會存檔（已降解析度），清除後進度退回未完成。
+                              </p>
+                            </>
+                          )}
+                          {canEditForm && (
+                            <div className="capa-action-bar">
+                              {hasImage && !editing && (
+                                <button
+                                  type="button"
+                                  className="button button-outline"
+                                  onClick={() =>
+                                    setSigFieldEditing((current) => [...current, sigField.id])
+                                  }
+                                >
+                                  改簽
+                                </button>
+                              )}
+                              {editing && (
+                                <button
+                                  type="button"
+                                  className="button button-outline"
+                                  onClick={() =>
+                                    setSigFieldEditing((current) =>
+                                      current.filter((id) => id !== sigField.id),
+                                    )
+                                  }
+                                >
+                                  取消改簽
+                                </button>
+                              )}
+                              {hasImage && (
+                                <button
+                                  type="button"
+                                  className="button button-outline"
+                                  onClick={() => clearSigField(sigField.id)}
+                                >
+                                  清除簽名
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       );

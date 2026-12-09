@@ -475,9 +475,9 @@ check("UI：關卡編輯器 v4 白名單含副召集人；設定頁套用 v4 公
 
 check("版號：v1.89.58", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.59"', "src/version.ts 應為 1.89.56");
+  has(version, '"1.89.60"', "src/version.ts 應為 1.89.56");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.59", "package.json 應為 1.89.56");
+  assert(pkg.version === "1.89.60", "package.json 應為 1.89.56");
 });
 
 console.log(`\nPASS ${pass} checks`);

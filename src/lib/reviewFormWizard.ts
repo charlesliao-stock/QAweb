@@ -38,6 +38,7 @@ import {
   REVIEW_FORM_FLOW_KINDS,
   documentCategoryTarget,
   normalizeReviewFormCheckSubItems,
+  normalizeReviewFormSignatureFields,
   resolveReviewFormItems,
   resolveReviewFormMatrixItems,
   type DocumentApprovalSettings,
@@ -46,8 +47,9 @@ import {
   type ReviewFormCheckSubItem,
   type ReviewFormFieldSettings,
   type ReviewFormMatrixItem,
+  type ReviewFormSignatureField,
 } from "./documents";
-import type { ReviewCase } from "./reviewCases";
+import type { ReviewCase, ReviewFormSignatureState } from "./reviewCases";
 
 /** 六關 id（示意圖順序；v4 以 professional1／professional2 取代 public／professional）。 */
 export type WizardStepId =
@@ -105,6 +107,13 @@ export interface ReviewFormCheckItem {
    * 建案快照跟著父項存，舊案無此欄位時視為無子項目（相容）。
    */
   subItems?: ReviewFormCheckSubItem[];
+  /**
+   * 簽名欄（v1.89.60，Q3–Q6）：掛在確認項目下的民眾手寫簽名欄，可多個；
+   * 建案快照跟著父項存，舊案無此欄位時視為無簽名欄（相容）。
+   * 每個簽名欄算一個進度單位，必填、沒簽不算完成；本身不可勾不適用，
+   * 父項勾不適用時整列含簽名欄一起算不適用。
+   */
+  signatureFields?: ReviewFormSignatureField[];
 }
 
 export interface ReviewFormTemplate {
@@ -597,6 +606,7 @@ export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
       : [];
     const locked = REQUIRED_CHECK_ITEM_IDS.includes(id);
     const subItems = normalizeReviewFormCheckSubItems(row.subItems);
+    const signatureFields = normalizeReviewFormSignatureFields(row.signatureFields);
     out.push({
       id,
       group,
@@ -605,6 +615,7 @@ export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
       ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
       canBeNotApplicable: locked ? false : row.canBeNotApplicable !== false,
       ...(subItems.length > 0 ? { subItems } : {}),
+      ...(signatureFields.length > 0 ? { signatureFields } : {}),
     });
   }
   return out;
@@ -614,11 +625,18 @@ export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
  * 確認事項進度計算單位（v1.89.58）：父項＋其子項目各算一單位，
  * 一律以 id 識別（群組改名不影響進度；子項目繼承父項適用範圍，
  * 計進度、可勾不適用）。
+ * v1.89.60：每個簽名欄亦算一單位（kind="signature"，parentId 為所屬父項 id）；
+ * 簽名欄本身不可勾不適用（canBeNotApplicable=false、required 預設 true），
+ * 父項勾不適用時整列含簽名欄一起算不適用（見 confirmStepProgress）。
  */
 export interface ConfirmProgressUnit {
   id: string;
   canBeNotApplicable: boolean;
   required: boolean;
+  /** 簽名欄所屬父項 id（僅 kind="signature" 有值）。 */
+  parentId?: string;
+  /** "check"＝父項／子項目勾選單位；"signature"＝簽名欄單位。 */
+  kind: "check" | "signature";
 }
 
 export function flattenConfirmProgressUnits(
@@ -630,16 +648,39 @@ export function flattenConfirmProgressUnits(
       id: field.id,
       canBeNotApplicable: field.canBeNotApplicable !== false,
       required: REQUIRED_CHECK_ITEM_IDS.includes(field.id),
+      kind: "check",
     });
     for (const sub of field.subItems ?? []) {
       units.push({
         id: sub.id,
         canBeNotApplicable: sub.canBeNotApplicable !== false,
         required: false,
+        kind: "check",
+      });
+    }
+    for (const sig of field.signatureFields ?? []) {
+      units.push({
+        id: sig.id,
+        canBeNotApplicable: false,
+        required: sig.required !== false,
+        parentId: field.id,
+        kind: "signature",
       });
     }
   }
   return units;
+}
+
+/**
+ * 簽名欄是否算完成（v1.89.60，Q6 A）：
+ * 手寫圖＋簽名人姓名皆有才算簽了；圖或姓名任一為空即未完成。
+ * 與案級 publicSignature 分開算（不同 id、不同單位，不重複計算、不互相覆蓋）。
+ */
+export function isReviewFormSignatureDone(
+  state: ReviewFormSignatureState | undefined,
+): boolean {
+  if (!state) return false;
+  return isFilled(state.imageDataUrl ?? "") && isFilled(state.signerName ?? "");
 }
 
 /**
@@ -771,9 +812,12 @@ function confirmStepProgress(
     flowVersion?: string;
     template?: ReviewFormTemplate;
     publicSignature?: PublicSignatureState | null;
+    /** 列級簽名欄狀態（v1.89.60；與案級 publicSignature 分開算）。 */
+    formSignatures?: ReviewFormSignatureState[];
   },
 ): WizardStepProgress {
   const stateById = new Map(checklist.map((row) => [row.id, row]));
+  const sigById = new Map((opts?.formSignatures ?? []).map((sig) => [sig.fieldId, sig]));
   // v4（Q1／Q2 規格第 2 關）：非指定項目可勾不適用——勾不適用即算完成，
   // 但必要項目（內容正確、簡潔、流暢；衛教教材表面效度）不可勾不適用，
   // 勾了也不算完成。民眾簽名併入本關：衛教教材另計 1 項（簽名完成才算）。
@@ -782,6 +826,23 @@ function confirmStepProgress(
   if (opts?.flowVersion === "v4") {
     const units = flattenConfirmProgressUnits(fields);
     const isDone = (unit: ConfirmProgressUnit): boolean => {
+      // v1.89.60：簽名欄單位——簽了（圖＋姓名皆有）算完成；父項勾不適用時
+      // 整列含簽名欄一起算不適用（必要父項不可勾，勾了也不算）。
+      if (unit.kind === "signature") {
+        if (isReviewFormSignatureDone(sigById.get(unit.id))) return true;
+        if (unit.parentId) {
+          const parentRow = stateById.get(unit.parentId);
+          const parentUnit = units.find((entry) => entry.id === unit.parentId);
+          if (
+            parentRow?.notApplicable === true &&
+            parentUnit &&
+            !parentUnit.required &&
+            parentUnit.canBeNotApplicable !== false
+          )
+            return true;
+        }
+        return false;
+      }
       const row = stateById.get(unit.id);
       if (row?.checked === true) return true;
       // v1.89.56：逐項不適用開關（設定／快照的 canBeNotApplicable）與必要項目
@@ -817,9 +878,14 @@ function confirmStepProgress(
   // v1.89.47：只計顯示的適用項目（fields 已由 resolveWizardCheckItems 依子類
   // 篩選）；不再有「不適用」分母排除，舊 notApplicable 標記不採計。
   // v1.89.58：子項目同樣計入分母（無子項目的舊案不受影響）。
+  // v1.89.60：簽名欄同樣計入分母（簽了才算完成；舊案無簽名欄不受影響）。
   const units = flattenConfirmProgressUnits(fields);
   const total = units.length;
-  const done = units.filter((unit) => stateById.get(unit.id)?.checked === true).length;
+  const done = units.filter((unit) =>
+    unit.kind === "signature"
+      ? isReviewFormSignatureDone(sigById.get(unit.id))
+      : stateById.get(unit.id)?.checked === true,
+  ).length;
   const pct = total === 0 ? 100 : Math.round((done / total) * 100);
   return {
     id: "confirm",
@@ -924,6 +990,7 @@ export function isReviewFormReadyForLeader(
     fields: opts.fields,
     checklist: reviewCase.formChecklist,
     publicSignature: reviewCase.publicSignature,
+    formSignatures: reviewCase.formSignatures,
     subCategory: opts.subCategory,
   });
   if (reviewCase.kind === "廢止") {
@@ -961,15 +1028,18 @@ export function computeWizardProgress(args: {
   fields: ReviewFormCheckItem[];
   checklist: ReviewFormChecklistState[];
   publicSignature?: PublicSignatureState | null;
+  /** 列級簽名欄狀態（v1.89.60；未傳視為無簽名）。 */
+  formSignatures?: ReviewFormSignatureState[];
   subCategory: string;
 }): WizardProgress {
-  const { reviewCase, template, fields, checklist, publicSignature } = args;
+  const { reviewCase, template, fields, checklist, publicSignature, formSignatures } = args;
   const isV4 = (reviewCase.flowVersion ?? "v1") === "v4";
   const apply = applyStepProgress(reviewCase);
   const confirm = confirmStepProgress(fields, checklist, {
     flowVersion: reviewCase.flowVersion ?? "v1",
     template,
     publicSignature,
+    formSignatures,
   });
   const pub = publicStepProgress(template, publicSignature, reviewCase.flowVersion ?? "v1");
   if (isV4) {

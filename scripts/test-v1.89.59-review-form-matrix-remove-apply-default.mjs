@@ -124,8 +124,8 @@ check("4. 其他頁的套用功能不受影響：審核設定頁「套用公版�
 
 /* ---------- 5. 版號 ---------- */
 check("版號：v1.89.59（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.59"'), "src/version.ts 應為 1.89.59");
-  assert(pkg.version === "1.89.59", "package.json 應為 1.89.59");
+  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.60");
+  assert(pkg.version === "1.89.60", "package.json 應為 1.89.60");
 });
 
 console.log(`\nPASS ${pass} checks`);

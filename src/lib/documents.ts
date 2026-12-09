@@ -274,6 +274,79 @@ export interface ReviewCheckItemSetting {
   canBeNotApplicable: boolean;
   /** 子項目（v1.89.58）：確認內容的子確認項目，適用類別／流程繼承父項。 */
   subItems?: ReviewFormCheckSubItem[];
+  /** 簽名欄（v1.89.60，Q3–Q6）：掛在確認項目下的民眾手寫簽名欄，可多個；
+   * 適用類別／流程繼承父項；預設必填、計進度、手寫圖存檔。 */
+  signatureFields?: ReviewFormSignatureField[];
+}
+
+/**
+ * 列級簽名欄（v1.89.60，Q3–Q6）：
+ * - 一列可掛多個（Q3 B：像子項目一樣可一直新增，不是每列固定一個）；
+ * - 簽名人為民眾（Q4 A）；手寫板簽署，手寫圖存檔（Q5 B）；
+ * - 必填、計進度（Q6 A）：每個簽名欄算一個進度單位，沒簽不算完成；
+ * - 本身不可勾不適用（Q2 A 精神）；父項可勾不適用且被勾時，整列含簽名欄
+ *   一起算不適用（見 reviewFormWizard.flattenConfirmProgressUnits）。
+ * - id 全域唯一（設定頁產生時以父項 id 為前綴），進度／簽名狀態一律以 id 識別。
+ */
+export interface ReviewFormSignatureField {
+  id: string;
+  /** 簽名欄標題（設定頁可編輯，預設「簽名欄 1、2…」；wizard 以此標題顯示，
+   * 與案級「民眾簽名」區分）。 */
+  title: string;
+  /** 是否必填（預設 true；必填者未簽不算完成）。 */
+  required: boolean;
+}
+
+/** 正規化簽名欄陣列：空標題／重複 id 者捨棄，必填預設 true。 */
+export function normalizeReviewFormSignatureFields(raw: unknown): ReviewFormSignatureField[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReviewFormSignatureField[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const title = typeof row.title === "string" ? row.title.trim() : "";
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, title, required: row.required !== false });
+  }
+  return out;
+}
+
+/** 同一父項內簽名欄上下移動（v1.89.60，Q7 A：只在同一父項內調換，不可跨父項）。 */
+export function moveReviewFormSignatureField(
+  signatureFields: ReviewFormSignatureField[],
+  fromIndex: number,
+  toIndex: number,
+): ReviewFormSignatureField[] {
+  return moveReviewFormListItem(signatureFields, fromIndex, toIndex);
+}
+
+/**
+ * 列級簽名欄手寫圖上限（v1.89.60，Q5 B）：
+ * 單張手寫圖 data URL 以 200KB 為上限；wizard 端儲存前先降解析度再存，
+ * 模型層（reviewCases.updateReviewFormState）超限擋下，避免 Firestore 單筆過大。
+ */
+export const REVIEW_SIGNATURE_IMAGE_MAX_BYTES = 200_000;
+
+/** 手寫圖 data URL 的位元組數（base64 長度換算；非 base64 圖片 data URL 回 0）。 */
+export function signatureImageByteSize(dataUrl: string): number {
+  const match = /^data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) return 0;
+  const body = match[1].replace(/=+$/, "");
+  return Math.floor((body.length * 3) / 4);
+}
+
+/** 簽名圖降解析度目標尺寸（等比縮放至 maxWidth；已夠小者回原尺寸）。 */
+export function fitSignatureDimensions(
+  width: number,
+  height: number,
+  maxWidth: number,
+): { width: number; height: number } {
+  if (width <= maxWidth || width <= 0 || height <= 0) return { width, height };
+  const scale = maxWidth / width;
+  return { width: maxWidth, height: Math.max(1, Math.round(height * scale)) };
 }
 
 /**
@@ -324,6 +397,7 @@ export function normalizeReviewCheckItemSetting(raw: unknown): ReviewCheckItemSe
     : [];
   const locked = (REQUIRED_REVIEW_CHECK_ITEM_IDS as readonly string[]).includes(id);
   const subItems = normalizeReviewFormCheckSubItems(data.subItems);
+  const signatureFields = normalizeReviewFormSignatureFields(data.signatureFields);
   return {
     id,
     group,
@@ -332,6 +406,7 @@ export function normalizeReviewCheckItemSetting(raw: unknown): ReviewCheckItemSe
     ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
     canBeNotApplicable: locked ? false : data.canBeNotApplicable !== false,
     ...(subItems.length > 0 ? { subItems } : {}),
+    ...(signatureFields.length > 0 ? { signatureFields } : {}),
   };
 }
 
@@ -389,6 +464,8 @@ export interface ReviewFormMatrixItem {
   canBeNotApplicable: boolean;
   /** 子項目（v1.89.58，適用類別／流程繼承父項）。 */
   subItems?: ReviewFormCheckSubItem[];
+  /** 簽名欄（v1.89.60，Q3–Q6：民眾手寫簽名欄，可多個，適用類別／流程繼承父項）。 */
+  signatureFields?: ReviewFormSignatureField[];
 }
 
 /** 審核表矩陣「共通項目」選項（kind=common 的列；非文件類別標籤）。 */
@@ -457,6 +534,7 @@ export function normalizeReviewFormMatrixItem(raw: unknown): ReviewFormMatrixIte
     appliesToFlows: flows,
     canBeNotApplicable: base.canBeNotApplicable,
     ...(base.subItems?.length ? { subItems: base.subItems } : {}),
+    ...(base.signatureFields?.length ? { signatureFields: base.signatureFields } : {}),
   };
 }
 
@@ -518,6 +596,9 @@ export function migrateLegacyReviewFormItemsToMatrix(
     appliesToCategories: [...row.appliesToCategories],
     appliesToFlows: [...row.appliesToFlows],
     ...(row.subItems?.length ? { subItems: row.subItems.map((sub) => ({ ...sub })) } : {}),
+    ...(row.signatureFields?.length
+      ? { signatureFields: row.signatureFields.map((sig) => ({ ...sig })) }
+      : {}),
   }));
   const findRow = (id: string, text: string): ReviewFormMatrixItem | undefined =>
     out.find((row) => row.id === id && row.text === text);
@@ -562,6 +643,9 @@ export function migrateLegacyReviewFormItemsToMatrix(
         appliesToFlows: [...REVIEW_FORM_FLOW_KINDS],
         canBeNotApplicable: locked ? false : item.canBeNotApplicable !== false,
         ...(item.subItems?.length ? { subItems: item.subItems.map((sub) => ({ ...sub })) } : {}),
+        ...(item.signatureFields?.length
+          ? { signatureFields: item.signatureFields.map((sig) => ({ ...sig })) }
+          : {}),
       });
     }
   }
@@ -617,6 +701,9 @@ export function resolveReviewFormMatrixItems(
       canBeNotApplicable: row.canBeNotApplicable,
       ...(row.subItems?.length
         ? { subItems: row.subItems.map((sub) => ({ ...sub })) }
+        : {}),
+      ...(row.signatureFields?.length
+        ? { signatureFields: row.signatureFields.map((sig) => ({ ...sig })) }
         : {}),
     });
   }
@@ -689,6 +776,37 @@ export function moveReviewFormMatrixRow(
   const [moved] = out.splice(fromIndex, 1);
   out.splice(toIndex, 0, moved);
   return out;
+}
+
+/**
+ * 同一父項內的元素上下移動（v1.89.60，Q7 A）：
+ * 子項目與簽名欄皆以「同一父項內的陣列」為單位移動，不可跨父項——
+ * 呼叫端只傳該父項自己的陣列，跨父項交換在結構上不可能發生。
+ * fromIndex／toIndex 為該陣列下標；越界或原地回傳原陣列。
+ */
+export function moveReviewFormListItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length
+  ) {
+    return items;
+  }
+  const out = [...items];
+  const [moved] = out.splice(fromIndex, 1);
+  out.splice(toIndex, 0, moved);
+  return out;
+}
+
+/** 同一父項內子項目上下移動（v1.89.60，Q7 A）。 */
+export function moveReviewFormSubItem(
+  subItems: ReviewFormCheckSubItem[],
+  fromIndex: number,
+  toIndex: number,
+): ReviewFormCheckSubItem[] {
+  return moveReviewFormListItem(subItems, fromIndex, toIndex);
 }
 
 /**

@@ -480,6 +480,10 @@
     "scripts/test-v1.89.59-review-form-matrix-remove-apply-default.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.60-review-form-signature-and-relax.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

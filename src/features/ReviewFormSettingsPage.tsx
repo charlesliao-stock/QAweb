@@ -17,7 +17,10 @@
  *     已刪除的類別標籤保留在列內並標示，不靜默消失。
  * (4) 確認內容：Word 2024 審查表文字，可編輯、可新增／刪除（Q4）；
  *     可掛子項目（子確認項目，適用類別／流程繼承父項，設定頁與送審
- *     呈現皆往右偏 4 個字元）。
+ *     呈現皆往右偏 4 個字元）與簽名欄（v1.89.60，Q3–Q6：民眾手寫簽名欄，
+ *     可多個，標題可編輯、必填、計進度、手寫圖存檔，同一父項內可上下移）。
+ *     v1.89.60（Q1 A）：必要項目刪除已放寬（內容與衛教表面效度皆可刪），
+ *     不適用鎖不動。
  * (5) 是否可不適用：逐項勾選（可勾不適用），必要項目（內容正確、簡潔、流暢；
  *     衛教表面效度）鎖定不可勾。
  * 每列（父項＋子項目一整塊）可上下移動（Q3），跨群組移動允許；
@@ -40,6 +43,8 @@ import {
   filterReviewFormMatrixRows,
   loadApprovalSettings,
   moveReviewFormMatrixRow,
+  moveReviewFormSignatureField,
+  moveReviewFormSubItem,
   resolveReviewFormMatrixCategoryLabels,
   resolveReviewFormMatrixDefaultLabels,
   updateApprovalSettings,
@@ -48,6 +53,7 @@ import {
   type ReviewFormFlowKind,
   type ReviewFormMatrixFilter,
   type ReviewFormMatrixItem,
+  type ReviewFormSignatureField,
 } from "../lib/documents";
 import { buildDefaultReviewFormMatrix } from "../lib/reviewFormWizard";
 import { toErrorMessage } from "../lib/errors";
@@ -58,6 +64,9 @@ function cloneMatrix(rows: ReviewFormMatrixItem[]): ReviewFormMatrixItem[] {
     appliesToCategories: [...row.appliesToCategories],
     appliesToFlows: [...row.appliesToFlows],
     ...(row.subItems?.length ? { subItems: row.subItems.map((sub) => ({ ...sub })) } : {}),
+    ...(row.signatureFields?.length
+      ? { signatureFields: row.signatureFields.map((sig) => ({ ...sig })) }
+      : {}),
   }));
 }
 
@@ -119,6 +128,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
   const [filterCategories, setFilterCategories] = useState<string[]>([]);
   const customCounter = useRef(0);
   const subCounter = useRef(0);
+  const sigCounter = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,9 +208,11 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     updateRow(index, { appliesToCategories: next });
   };
 
+  /** v1.89.60（Q1 A）：必要項目刪除已放寬——內容與衛教表面效度皆可刪；
+   * 不適用鎖不動（isRequiredRow 仍管 N/A 勾選框停用與儲存強制 false）。 */
   const deleteRow = (index: number) => {
     const row = draft[index];
-    if (!row || isRequiredRow(row)) return;
+    if (!row) return;
     setDraft((current) => current.filter((_, i) => i !== index));
   };
 
@@ -243,6 +255,65 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     if (!row) return;
     updateRow(index, {
       subItems: (row.subItems ?? []).filter((sub) => sub.id !== subId),
+    });
+  };
+
+  /** 子項目上下移動（v1.89.60，Q7 A）：只在同一父項內調換，不可跨父項；
+   * 第一／最後一個子項目對應按鈕停用。 */
+  const moveSubItem = (index: number, subPosition: number, direction: -1 | 1) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      subItems: moveReviewFormSubItem(row.subItems ?? [], subPosition, subPosition + direction),
+    });
+  };
+
+  /** 簽名欄（v1.89.60，Q3–Q6）：民眾手寫簽名欄，可重複新增多個；
+   * 標題預設「簽名欄 1、2…」（可編輯）、必填、計進度、手寫圖存檔。 */
+  const addSignatureField = (index: number) => {
+    const row = draft[index];
+    if (!row) return;
+    sigCounter.current += 1;
+    const sig: ReviewFormSignatureField = {
+      id: `${row.id}-sig-${Date.now().toString(36)}-${sigCounter.current}`,
+      title: `簽名欄 ${(row.signatureFields ?? []).length + 1}`,
+      required: true,
+    };
+    updateRow(index, { signatureFields: [...(row.signatureFields ?? []), sig] });
+  };
+
+  const updateSignatureField = (
+    index: number,
+    sigId: string,
+    patch: Partial<ReviewFormSignatureField>,
+  ) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      signatureFields: (row.signatureFields ?? []).map((sig) =>
+        sig.id === sigId ? { ...sig, ...patch } : sig,
+      ),
+    });
+  };
+
+  const deleteSignatureField = (index: number, sigId: string) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      signatureFields: (row.signatureFields ?? []).filter((sig) => sig.id !== sigId),
+    });
+  };
+
+  /** 簽名欄上下移動（v1.89.60，Q7 A）：只在同一父項內調換，不可跨父項。 */
+  const moveSignatureField = (index: number, sigPosition: number, direction: -1 | 1) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      signatureFields: moveReviewFormSignatureField(
+        row.signatureFields ?? [],
+        sigPosition,
+        sigPosition + direction,
+      ),
     });
   };
 
@@ -302,6 +373,12 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
           return;
         }
       }
+      for (const sig of row.signatureFields ?? []) {
+        if (!sig.title.trim()) {
+          setError(`第 ${i + 1} 列的簽名欄標題不可為空，請補齊或刪除後再儲存。`);
+          return;
+        }
+      }
       // 共通項目列自動適用全部類別，不需勾選；類別專屬列至少勾選一類。
       if (row.kind !== "common" && row.appliesToCategories.length === 0) {
         setError(`第 ${i + 1} 列「${row.text.trim().slice(0, 20)}…」未勾選任何適用文件類別或指標，請至少勾選一類（或勾「共通項目」改為自動適用全部類別）。`);
@@ -329,6 +406,15 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                   subItems: row.subItems.map((sub) => ({
                     ...sub,
                     text: sub.text.trim(),
+                  })),
+                }
+              : {}),
+            ...(row.signatureFields?.length
+              ? {
+                  signatureFields: row.signatureFields.map((sig) => ({
+                    ...sig,
+                    title: sig.title.trim(),
+                    required: sig.required !== false,
                   })),
                 }
               : {}),
@@ -386,8 +472,8 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
             <>
               <p className="settings-note">
                 一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
-                2024 審查表文字，可編輯、可新增／刪除，可掛子項目）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
-                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；頂部篩選可同時編輯與調整上下。
+                2024 審查表文字，可編輯、可新增／刪除，可掛子項目與簽名欄）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾，但刪除已放寬：必要項目也可刪除，刪除後該類別＋流程不再出現；若某類別＋流程被刪到一列不剩，建案時改走 Word 2024 預設）。簽名欄為民眾手寫簽名（可多個，標題可編輯、必填、計進度、手寫圖存檔；本身不可勾不適用，父項勾不適用時整列含簽名欄一起算不適用）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
+                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；子項目可在同一父項內上下移動，不可跨父項；頂部篩選可同時編輯與調整上下。
               </p>
               <section className="panel">
                 <h2>
@@ -514,11 +600,11 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                               />
                               <div className="subcat-flow-meta">
                                 {row.kind === "specific" ? "類別專屬" : "共通項目"}
-                                {required ? "（必要項目，不可勾不適用、不可刪除）" : ""}
+                                {required ? "（必要項目，不可勾不適用；刪除已放寬）" : ""}
                               </div>
                               {(row.subItems ?? []).length > 0 && (
                                 <div className="matrix-subitems">
-                                  {(row.subItems ?? []).map((sub) => (
+                                  {(row.subItems ?? []).map((sub, subPosition) => (
                                     <div key={sub.id} className="matrix-subitem-row">
                                       <input
                                         className="text-input matrix-sub-text"
@@ -547,6 +633,24 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                       <button
                                         type="button"
                                         className="button button-outline button-sm"
+                                        disabled={subPosition === 0}
+                                        onClick={() => moveSubItem(draftIndex, subPosition, -1)}
+                                        aria-label={`子項目上移（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        上移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
+                                        disabled={subPosition === (row.subItems ?? []).length - 1}
+                                        onClick={() => moveSubItem(draftIndex, subPosition, 1)}
+                                        aria-label={`子項目下移（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        下移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
                                         onClick={() => deleteSubItem(draftIndex, sub.id)}
                                         aria-label={`刪除子項目（第 ${draftIndex + 1} 列）`}
                                       >
@@ -562,6 +666,62 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                 onClick={() => addSubItem(draftIndex)}
                               >
                                 ＋新增子項目
+                              </button>
+                              {/* 簽名欄（v1.89.60，Q3–Q6）：民眾手寫簽名欄，可重複新增多個；
+                                  標題可編輯、必填、計進度、手寫圖存檔；同一父項內可上下移；
+                                  本身不可勾不適用，父項勾不適用時整列含簽名欄一起算不適用。 */}
+                              {(row.signatureFields ?? []).length > 0 && (
+                                <div className="matrix-subitems">
+                                  {(row.signatureFields ?? []).map((sig, sigPosition) => (
+                                    <div key={sig.id} className="matrix-subitem-row">
+                                      <input
+                                        className="text-input matrix-sub-text"
+                                        value={sig.title}
+                                        onChange={(event) =>
+                                          updateSignatureField(draftIndex, sig.id, {
+                                            title: event.target.value,
+                                          })
+                                        }
+                                        aria-label={`簽名欄標題（第 ${draftIndex + 1} 列）`}
+                                        placeholder="簽名欄標題"
+                                      />
+                                      <span className="subcat-flow-meta">民眾簽名・必填・計進度</span>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
+                                        disabled={sigPosition === 0}
+                                        onClick={() => moveSignatureField(draftIndex, sigPosition, -1)}
+                                        aria-label={`簽名欄上移（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        上移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
+                                        disabled={sigPosition === (row.signatureFields ?? []).length - 1}
+                                        onClick={() => moveSignatureField(draftIndex, sigPosition, 1)}
+                                        aria-label={`簽名欄下移（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        下移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
+                                        onClick={() => deleteSignatureField(draftIndex, sig.id)}
+                                        aria-label={`刪除簽名欄（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        刪除
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                onClick={() => addSignatureField(draftIndex)}
+                              >
+                                ＋新增簽名欄
                               </button>
                             </td>
                             <td>
@@ -598,7 +758,6 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                 <button
                                   type="button"
                                   className="button button-outline button-sm"
-                                  disabled={required}
                                   onClick={() => deleteRow(draftIndex)}
                                 >
                                   刪除

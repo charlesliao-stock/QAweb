@@ -392,14 +392,19 @@ check("9. 確認項目新增／刪除／改寫／不適用鎖定", () => {
   };
   const items = lib.resolveEffectiveReviewCheckItems(rewritten, "照護標準", "專科", "修訂");
   assert(items.find((i) => i.id === "format-size").text === "改寫後的字型大小文字。", "改寫後新案應顯示新文字");
-  // 必要項目鎖定：正規化強制 false；頁面刪除鈕對必要列停用。
+  // 必要項目鎖定（v1.89.60 Q2 A：不適用鎖不動，正規化仍強制 false；
+  // Q1 A：刪除已放寬，頁面刪除鈕對必要列不再停用）。
   const locked = lib.normalizeReviewFormMatrix([
     { id: "content", group: "內容", kind: "common", text: "x", appliesToCategories: ["專科照護標準"], appliesToFlows: ["制定"], canBeNotApplicable: true },
     { id: "public-validity", group: "衛教表面效度", kind: "common", text: "y", appliesToCategories: ["衛教教材"], appliesToFlows: ["制定"], canBeNotApplicable: true },
   ]);
   assert(locked.every((r) => r.canBeNotApplicable === false), "必要項目 content／public-validity 正規化時應鎖定不可不適用");
-  has(reviewFormSettingsPage, "disabled={required}", "頁面必要列的刪除／不適用控制應停用");
-  has(reviewFormSettingsPage, "必要項目，不可勾不適用、不可刪除", "頁面應標示必要項目不可勾不適用、不可刪除");
+  has(reviewFormSettingsPage, "disabled={required}", "頁面必要列的不適用勾選框應仍停用");
+  has(reviewFormSettingsPage, "（必要項目，不可勾不適用；刪除已放寬）", "頁面應標示必要項目不可勾不適用、刪除已放寬");
+  lacks(reviewFormSettingsPage, "必要項目，不可勾不適用、不可刪除", "頁面不應再寫必要項目不可刪除（v1.89.60 Q1 A 已放寬）");
+  // 刪除鈕不再以 required 停用：刪除按鈕區塊內不應有 disabled。
+  const deleteBtn = reviewFormSettingsPage.slice(reviewFormSettingsPage.indexOf("onClick={() => deleteRow(draftIndex)}"));
+  assert(!deleteBtn.slice(0, 200).includes("disabled"), "頁面必要列的刪除鈕不應再停用");
 });
 
 /* ---------- 10. 關卡沿用現行解析 ---------- */
@@ -429,8 +434,8 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡仍走
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.59"'), "src/version.ts 應為 1.89.59");
-  assert(pkg.version === "1.89.59", "package.json 應為 1.89.58");
+  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.60");
+  assert(pkg.version === "1.89.60", "package.json 應為 1.89.58");
 });
 
 console.log(`\nPASS ${pass} checks`);
