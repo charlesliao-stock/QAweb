@@ -126,8 +126,8 @@ check("雙流程資料結構：每類 { createReviseSteps, abolishSteps }，正�
       abolishSteps: lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS),
     },
   });
-  eq(out["護理指標"].createReviseSteps.length, 8, "制定／修訂流程應為 8 關");
-  eq(out["護理指標"].abolishSteps.length, 4, "廢止流程應為 4 關");
+  eq(out["護理指標"].createReviseSteps.length, 10, "制定／修訂流程應為 10 關");
+  eq(out["護理指標"].abolishSteps.length, 5, "廢止流程應為 5 關");
   eq(lib.normalizeCategoryFlows(undefined), {}, "未存過為空物件");
   const normalized = lib.normalizeDocumentApprovalSettings({
     categoryFlows: {
@@ -178,7 +178,7 @@ check("彈窗兩個流程區：制定／修訂區與廢止區各自有挑選器�
 check("各類獨立：改 A 類制定流程不影響 B 類，改制定流程不影響廢止流程", () => {
   const customCreateRevise = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS);
   customCreateRevise[0] = { ...customCreateRevise[0], name: "專家審查（甲）" };
-  customCreateRevise.splice(7, 1); // 刪公告關，剩 7 關（仍通過解析，檢核另擋）
+  customCreateRevise.splice(9, 1); // 刪公告關，剩 9 關（仍通過解析，檢核另擋）
   const customAbolish = lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS).slice(0, 3);
   const settings = {
     categoryFlows: {
@@ -194,23 +194,23 @@ check("各類獨立：改 A 類制定流程不影響 B 類，改制定流程不�
     reviewFlowTemplates: lib.cloneReviewFlowTemplates(lib.DEFAULT_REVIEW_FLOW_TEMPLATES),
     publicTemplates: null,
   };
-  // A 類制定／修訂走自訂 7 關，廢止走自訂 3 關，互不影響。
+  // A 類制定／修訂走自訂 9 關，廢止走自訂 3 關，互不影響。
   const aCreate = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "制定");
-  eq(aCreate.length, 7, "A 類制定應取自訂制定／修訂流程 7 關");
+  eq(aCreate.length, 9, "A 類制定應取自訂制定／修訂流程 9 關");
   eq(aCreate[0].name, "專家審查（甲）", "A 類制定應保留自訂關卡名稱");
   const aRevise = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
-  eq(aRevise.length, 7, "A 類修訂應走同一制定／修訂流程 7 關");
+  eq(aRevise.length, 9, "A 類修訂應走同一制定／修訂流程 9 關");
   const aAbolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
   eq(aAbolish.length, 3, "A 類廢止應取自訂廢止流程 3 關（不受制定流程改動影響）");
   // B 類不受 A 類影響。
   const bCreate = lib.resolveCategoryFlowSteps(settings, "衛教教材", "", "制定");
-  eq(bCreate.length, 8, "B 類制定應為自己的 8 關，不受 A 類影響");
+  eq(bCreate.length, 10, "B 類制定應為自己的 10 關，不受 A 類影響");
   assert(bCreate[0].name === undefined, "B 類制定不應有 A 類的自訂關卡名稱");
   const bAbolish = lib.resolveCategoryFlowSteps(settings, "衛教教材", "", "廢止");
-  eq(bAbolish.length, 4, "B 類廢止未設定時應退回廢止流程模板 4 關");
+  eq(bAbolish.length, 5, "B 類廢止未設定時應退回廢止流程模板 5 關");
   // 指標子類先找「類別／子類」，找不到再找類別 key。
   const aSub = lib.resolveCategoryFlowSteps(settings, "護理指標", "結構類", "修訂");
-  eq(aSub.length, 7, "指標子類修訂應退回類別 key「護理指標」的制定／修訂流程");
+  eq(aSub.length, 9, "指標子類修訂應退回類別 key「護理指標」的制定／修訂流程");
 });
 
 /* ---------------- 5. 建案解析：制定走制定流程、廢止走廢止流程 ---------------- */
@@ -233,13 +233,13 @@ check("建案解析：制定走制定流程、廢止走廢止流程；未設定�
   );
   eq(
     lib.resolveCategoryFlowSteps(settings, "照護標準", "專科", "廢止").map((s) => s.role),
-    ["組長", "品管組副召集人", "品管組召集人", "公告"],
-    "廢止應走該類廢止流程（行政鏈 4 關）",
+    ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"],
+    "廢止應走該類廢止流程（行政鏈 5 關）",
   );
   eq(
     lib.resolveCategoryFlowSteps(settings, "照護標準", "專科", "審閱").length,
-    8,
-    "審閱應走制定／修訂流程 8 關",
+    5,
+    "審閱應走獨立審閱流程 5 關（同廢止、不走專家，v1.89.70）",
   );
   const noCategoryFlow = {
     categoryFlows: {},
@@ -248,24 +248,24 @@ check("建案解析：制定走制定流程、廢止走廢止流程；未設定�
   };
   eq(
     lib.resolveCategoryFlowSteps(noCategoryFlow, "衛教教材", "", "制定").length,
-    8,
-    "未設定時制定應退回制定流程模板 8 關",
+    10,
+    "未設定時制定應退回制定流程模板 10 關",
   );
   eq(
     lib.resolveCategoryFlowSteps(noCategoryFlow, "衛教教材", "", "廢止").length,
-    4,
-    "未設定時廢止應退回廢止流程模板 4 關",
+    5,
+    "未設定時廢止應退回廢止流程模板 5 關",
   );
   const noTemplates = { categoryFlows: {}, reviewFlowTemplates: [], publicTemplates: null };
   eq(
     lib.resolveCategoryFlowSteps(noTemplates, "衛教教材", "", "制定").length,
-    8,
-    "模板刪光時制定應退回公版 8 關",
+    10,
+    "模板刪光時制定應退回公版 10 關",
   );
   eq(
     lib.resolveCategoryFlowSteps(noTemplates, "衛教教材", "", "廢止").length,
-    4,
-    "模板刪光時廢止應退回公版 4 關",
+    5,
+    "模板刪光時廢止應退回公版 5 關",
   );
   // 只設定其中一流程時，另一流程退回模板，不互相牽連。
   const onlyCreate = {
@@ -280,7 +280,7 @@ check("建案解析：制定走制定流程、廢止走廢止流程；未設定�
   };
   eq(
     lib.resolveCategoryFlowSteps(onlyCreate, "護理技術", "", "廢止").length,
-    4,
+    5,
     "只設定制定／修訂流程時，廢止應退回廢止流程模板",
   );
 });
@@ -308,8 +308,8 @@ check("指標分開設定舊存值保留在資料裡、解析不再讀取", () =
     templatesByGroup: { g1: lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS) },
     templatesBySubCategory: { 結構類: lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS) },
   });
-  eq(stored.templatesByGroup.g1.length, 8, "舊分開設定存值應保留（不刪除使用者已存的值）");
-  eq(stored.templatesBySubCategory["結構類"].length, 8, "舊依子類存值應保留");
+  eq(stored.templatesByGroup.g1.length, 10, "舊分開設定存值應保留（不刪除使用者已存的值）");
+  eq(stored.templatesBySubCategory["結構類"].length, 10, "舊依子類存值應保留");
   const settings = {
     categoryFlows: {},
     reviewFlowTemplates: undefined,
@@ -317,13 +317,13 @@ check("指標分開設定舊存值保留在資料裡、解析不再讀取", () =
     indicator: stored,
   };
   const resolved = lib.resolveCategoryFlowSteps(settings, "護理指標", "結構類", "修訂");
-  eq(resolved.length, 8, "解析應走流程模板，不讀舊分開設定存值");
+  eq(resolved.length, 10, "解析應走流程模板，不讀舊分開設定存值");
 });
 
 /* ---------------- 7. 版號 ---------------- */
 
-check("版號 v1.89.69", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
+check("版號 v1.89.70", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
   has(versionTs, 'BUILD_DATE = "2026-12-09"', "BUILD_DATE 應為 2026-12-09");
 });
 

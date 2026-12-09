@@ -479,7 +479,7 @@ check("決定閘門 v2：廢止案無專業段，行政關可直接審（不被�
   const started = lib.startAbolishAdminReview(sent, { id: "1004", name: "張組長" });
   assert(started.ok, `廢止案應可進審核中：${started.reason}`);
   const scope = scopeOf(makeDoc());
-  const gate = lib.canDecideCaseStep(started.reviewCase, 0, actorOf("1013", { roles: ["品管組執行幹事"] }), scope);
+  const gate = lib.canDecideCaseStep(started.reviewCase, 0, actorOf("1005", { roles: ["品管組執行幹事"] }), scope);
   assert(gate.ok, `廢止案第一關（執行幹事）應可審：${gate.reason}`);
 });
 
@@ -516,7 +516,7 @@ check("v2 全程走完：修訂案五關核准→核准生效＋revision effect"
   current = first.reviewCase;
   const steps = [
     [1, actorOf("1002", { title: "督導" })],
-    [2, actorOf("1013", { roles: ["品管組執行幹事"] })],
+    [2, actorOf("1005", { roles: ["品管組執行幹事"] })],
     [3, actorOf("1001")],
     [4, actorOf("1003", { title: "副主任" })],
   ];
@@ -538,7 +538,7 @@ check("v2 全程走完：廢止案三關核准→核准生效＋abolish effect",
   let current = lib.startAbolishAdminReview(sent, { id: "1004", name: "張組長" }).reviewCase;
   const scope = scopeOf(makeDoc());
   const steps = [
-    [0, actorOf("1013", { roles: ["品管組執行幹事"] })],
+    [0, actorOf("1005", { roles: ["品管組執行幹事"] })],
     [1, actorOf("1001")],
     [2, actorOf("1003", { title: "副主任" })],
   ];
@@ -562,7 +562,7 @@ check("v2 全程走完：制定案五關核准→核准生效＋create effect、
   current = first.reviewCase;
   const steps = [
     [1, actorOf("1002", { title: "督導" })],
-    [2, actorOf("1013", { roles: ["品管組執行幹事"] })],
+    [2, actorOf("1005", { roles: ["品管組執行幹事"] })],
     [3, actorOf("1001")],
     [4, actorOf("1003", { title: "副主任" })],
   ];
@@ -616,7 +616,7 @@ check("v1 全程走完仍照舊六關：待指派→指派→六關核准→核�
   const steps = [
     [1, actorOf("1002", { title: "督導" })],
     [2, actorOf("1004")],
-    [3, actorOf("1013", { roles: ["品管組執行幹事"] })],
+    [3, actorOf("1005", { roles: ["品管組執行幹事"] })],
     [4, actorOf("1001")],
     [5, actorOf("1003", { title: "副主任" })],
   ];

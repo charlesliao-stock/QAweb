@@ -40,6 +40,7 @@ import { toErrorMessage } from "../lib/errors";
 import { parseMemberships } from "../lib/roleIdentity";
 import {
   buildApprovalScope,
+  canBatchCompleteReview,
   findExpertCandidates,
   resolveStepAssigneeDefaults,
   type ApprovalScope,
@@ -169,6 +170,13 @@ export function IndicatorOverviewPage({
   const roles = user?.roles ?? [];
   // 寫入規則只放行品管組執行幹事與系統管理員；前端同口徑收斂按鈕（同文件管理頁）。
   const canEdit = isAdmin || roles.includes("品管組執行幹事");
+  // v1.89.70（規格 6）：批次完成審閱的執行者為品管組內執行幹事級以上
+  // （執行幹事、副召集人、召集人）或管理員。
+  const canBatchReview = canBatchCompleteReview({
+    roles,
+    title: user?.title ?? "",
+    isAdmin,
+  });
   const actorId = user?.staffId ?? "demo";
   const actorName = user?.name ?? "展示使用者";
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -1223,7 +1231,7 @@ export function IndicatorOverviewPage({
   // v1.89.51：批次審閱——所選指標的審閱日期一次寫入指定日期（標記為已審閱；
   // 與內頁 IndicatorsPage 同款，不是送出多筆審閱申請）。
   const confirmBatchReview = async () => {
-    if (!user || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
+    if (!user || !canBatchReview || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
     setBatchBusy(true);
     try {
       const db = getFirebaseDb();
@@ -1443,7 +1451,7 @@ export function IndicatorOverviewPage({
           {canEdit && (
             <div className="doc-batch-bar">
               <span>已選取 {selectedIds.size} 筆</span>
-              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => setBatchReviewOpen(true)}>批次審閱</button>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy || !canBatchReview} onClick={() => setBatchReviewOpen(true)} title={canBatchReview ? "" : "批次審閱須由品管組內執行幹事級以上人員執行"}>批次審閱</button>
               <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
               {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
             </div>
@@ -1938,7 +1946,7 @@ export function IndicatorOverviewPage({
           {selectedIndicators.length > 0 && <p><small>{selectedIndicators.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setBatchReviewOpen(false)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || !canBatchReview || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
           </div>
         </Modal>
       )}

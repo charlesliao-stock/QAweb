@@ -1,7 +1,7 @@
 /**
  * QI v1.89.63 提案視窗當場填完整審核表＋專家數與路由（工人 A）：
  *
- * 1. 制定 2 位專家（Q2 B）：制定公版 8 關、已存 7 關公版讀取時升級、
+ * 1. 制定 2 位專家（Q2 B）：制定公版 10 關（v1.89.70）、已存 7 關公版讀取時升級、
  *    依案由裁切不再砍制定專家；submitCaseToLeader 制定亦要求 2 位。
  * 2. 提案 Modal 當場填審核表（Q1 A）：制定／修訂提案時確認事項狀態
  *    （formChecklist／formSignatures／publicSignature）一併寫入案件，
@@ -161,28 +161,33 @@ function submitReady(reviewCase, checkItems, category, subCategory = "") {
 
 /* ---------------- 1. 制定 2 位專家（Q2 B） ---------------- */
 
-check("制定公版 8 關、2 位專家；已存 7 關公版讀取時升級；裁切不再砍制定", () => {
+check("制定公版 10 關、2 位專家；已存 7 關公版讀取時升級；裁切不再砍制定", () => {
   assert(
-    lib.V4_CREATE_TEMPLATE_STEPS.length === 8,
-    `制定公版應為 8 關，實為 ${lib.V4_CREATE_TEMPLATE_STEPS.length}`,
+    lib.V4_CREATE_TEMPLATE_STEPS.length === 10,
+    `制定公版應為 10 關，實為 ${lib.V4_CREATE_TEMPLATE_STEPS.length}`,
   );
   assert(
     lib.V4_CREATE_TEMPLATE_STEPS.filter((s) => s.role === "專家").length === 2,
     "制定公版應有 2 位專家",
   );
+  // 已存舊 7 關制定公版（只有 1 位專家，v1.89.63 Q2 B 之前）。
   const stored7 = {
-    create: lib.V4_CREATE_TEMPLATE_STEPS.filter((_, i) => i !== 1),
+    create: ["專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"].map((role, i) => ({
+      phase: i < 3 ? "專業審查" : "行政審查",
+      role,
+      enabled: true,
+    })),
     revise: null,
     abolish: null,
   };
   const normalized = lib.normalizePublicApprovalTemplates(stored7);
-  assert(normalized.create.length === 8, `已存 7 關應升級為 8 關，實為 ${normalized.create.length}`);
+  assert(normalized.create.length === 10, `已存 7 關應升級為 10 關，實為 ${normalized.create.length}`);
   assert(
     normalized.create.filter((s) => s.role === "專家").length === 2,
     "升級後應有 2 位專家",
   );
   const cut = lib.v4TemplateStepsForKind(lib.V4_CREATE_TEMPLATE_STEPS, "制定");
-  assert(cut.length === 8, "裁切不應再砍制定專家");
+  assert(cut.length === 10, "裁切不應再砍制定專家");
   const resolved = lib.resolveV4TemplateSteps({}, "照護標準", "", "制定", null);
   assert(
     resolved.filter((s) => s.role === "專家").length === 2,

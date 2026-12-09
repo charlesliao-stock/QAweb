@@ -83,6 +83,7 @@ import { parseMemberships } from "../lib/roleIdentity";
 import {
   autoReviewGroupForDoc,
   buildApprovalScope,
+  canBatchCompleteReview,
   findExpertCandidates,
   resolveStepAssigneeDefaults,
   topLevelGroups,
@@ -212,6 +213,13 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
   // 寫入規則只放行品管組執行幹事與系統管理員；前端同口徑收斂按鈕，
   // 後端規則仍是最後一道防線（非幹事寫入會被規則擋下並顯示錯誤）。
   const canEdit = isAdmin || roles.includes("品管組執行幹事");
+  // v1.89.70（規格 6）：批次完成審閱的執行者為品管組內執行幹事級以上
+  // （執行幹事、副召集人、召集人，含品管組-前綴的角色／職稱）或管理員。
+  const canBatchReview = canBatchCompleteReview({
+    roles,
+    title: user?.title ?? "",
+    isAdmin,
+  });
   const canSeeAll = canEdit;
   const actorId = user?.staffId ?? "demo";
   const actorName = user?.name ?? "展示使用者";
@@ -1423,13 +1431,13 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
 
   // v1.89.30：批次處理（勾選）——批次審閱／批次刪除。
   const openBatchReview = () => {
-    if (selectedDocs.length === 0 || !canEdit) return;
+    if (selectedDocs.length === 0 || !canBatchReview) return;
     setBatchReviewDate(new Date().toISOString().slice(0, 10));
     setBatchReviewOpen(true);
   };
 
   const confirmBatchReview = async () => {
-    if (!canEdit || !batchReviewDate) return;
+    if (!canBatchReview || !batchReviewDate) return;
     const { creatable, skipped } = planBatchReview(selectedDocs, reviewCases);
     if (creatable.length === 0) { setError("所選文件皆無法建立定期審閱案（非正式文件或已有進行中的每年審閱案）。"); return; }
     setBatchBusy(true);
@@ -1846,7 +1854,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           {hasSearched && (
             <div className="doc-batch-bar">
               <span>已選取 {selectedIds.size} 筆</span>
-              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchReview}>批次審閱</button>
+              <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || !canBatchReview || batchBusy} onClick={openBatchReview} title={canBatchReview ? "" : "批次審閱須由品管組內執行幹事級以上人員執行"}>批次審閱</button>
               <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || !canEdit || batchBusy} onClick={openBatchDelete}>批次刪除</button>
               {canEdit && selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的文件。</small>}
               {!canEdit && <small className="muted-text">批次處理限系統管理員／品管組執行幹事。</small>}

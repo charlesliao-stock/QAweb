@@ -71,8 +71,8 @@ check("流程設定頁：兩張卡並排（制定／修訂共用、廢止獨立�
   );
   has(
     reviewFlowPage,
-    "模板更新不會自動改動已帶入各類的流程；既有送審案件維持原流程。",
-    "底部提示應說明模板更新不影響已帶入流程",
+    "模板改成 10 關／5 關後，各類已設好的舊流程直接更換為新流程（測試用）",
+    "底部提示應說明模板改 10／5 關後各類舊流程直接更換（v1.89.70）",
   );
   has(reviewFlowPage, "＋ 新增流程模板", "右下角應有新增流程模板按鈕");
   has(reviewFlowPage, "共 {template.steps.length} 關", "其他模板列表仍顯示關卡數");
@@ -104,8 +104,8 @@ check("緊湊列顯示順序、名稱、負責人員摘要；完整編輯區只�
   has(stepsEditor, "{formatTemplateStepName(step, index)}", "緊湊列應顯示關卡名稱");
   has(
     stepsEditor,
-    '`${effectiveStepNoun(step)} · ${step.role}`',
-    "緊湊列摘要應含名詞與負責角色（v1.89.68：摘要改顯示流程名詞）",
+    '`${effectiveStepNoun(step)} · ${expertDisplayRole(step)} · ${effectiveStepWork(step)}`',
+    "緊湊列摘要應含名詞、負責角色與工作（v1.89.70：摘要改顯示名詞・負責人・工作）",
   );
   has(stepsEditor, "{isOpen && (", "完整編輯區只在該關展開時渲染");
   has(stepsEditor, "approval-step-detail", "展開的編輯區應有獨立區塊");
@@ -113,7 +113,7 @@ check("緊湊列顯示順序、名稱、負責人員摘要；完整編輯區只�
   // 展開區內仍有全部編輯欄位（v1.89.68 起兩版式共用 stepDetailFields，欄位本身不動，只改出現時機）。
   const detail = stepsEditor.slice(stepsEditor.indexOf("const stepDetailFields"));
   has(detail, "關卡名稱", "展開區應有可編關卡名稱");
-  has(detail, "負責人員（流程維護區）", "展開區應有負責人員下拉（v1.89.68：改由維護區選）");
+  has(detail, "負責人員（組織角色／職稱）", "展開區應有負責人員下拉（v1.89.70：改讀組織角色／職稱清單）");
   has(detail, "專家角色", "展開區專家關應有專家角色");
   has(detail, "專家來源", "展開區專家關應有專家來源");
   has(detail, "開啟", "展開區應有開啟勾選");
@@ -178,11 +178,11 @@ check("緊湊列樣式存在：切換鈕與展開編輯區有對應 CSS", () => 
   has(capaCss, ".approval-step-detail", "展開編輯區應有樣式");
 });
 
-/* ---------------- 5. 版號 1.89.69 ---------------- */
+/* ---------------- 5. 版號 1.89.70 ---------------- */
 
-check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
-  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
+check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

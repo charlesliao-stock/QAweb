@@ -7,18 +7,21 @@
  *   （品管組內的角色，下拉選角色，不手填姓名），可上下調整順序；專家關
  *   的角色包含醫療科主治醫師、教育部部定教職者、此領域照護護理師，
  *   可標示系統內或系統外。
- * - 現有的三個公版保留為模板選項（制定流程、修訂流程皆 8 關、廢止流程 4 關；
- *   制定自 Q2 B 起為 2 位專家，與修訂鏈相同），未存過設定時自動帶入，可選用、可改、可刪。
+ * - 現有的三個公版保留為模板選項（制定／修訂共用流程 10 關、廢止流程 5 關；
+ *   審閱流程 5 關、同廢止；制定自 Q2 B 起為 2 位專家，與修訂鏈相同），
+ *   未存過設定時自動帶入，可選用、可改、可刪。
  * - 各類帶入流程是複製一份到各類自己改（Q6 A：模板改了不影響已帶入的；
  *   管理者手動同步各類，不做自動連動；帶入入口在設定負責小組內）。
- * - Q7 B：舊的每類別流程設定不遷移，各類須重新帶入模板設定；進行中的
- *   案件照建案時快照走完，不受影響。
+ * - v1.89.70（使用者 2026-12-09 定案，Q11 B／Q14，測試用）：模板改成
+ *   10 關／5 關後，各類已設好的舊流程（8 關／4 關）直接更換為新流程
+ *   （建案時以新流程為準，舊流程不遷移）；進行中的申請案請管理者直接
+ *   刪除重測（系統不自動刪庫）。
  * v1.89.64：模板列表緊湊收合——一次只展開一個模板編輯（編輯中卡片顯示
  * 「編輯中」、其餘卡片的編輯鈕停用、編輯區頂部有收合鈕）；關卡改由
  * ApprovalStepsEditor 緊湊列＋單關展開。收合是 UI 狀態，不進資料結構。
  * （v1.89.67 起緊湊版式只用於設定負責小組內各類流程編輯，本頁改左右兩欄。）
- * v1.89.67：照示意圖重做——兩張公版卡並排（制定／修訂共用流程 8 關、
- * 廢止流程 4 關，流程圖編號圓圈加箭頭、專業／行政審查徽章），編輯頁為
+ * v1.89.67：照示意圖重做——兩張公版卡並排（制定／修訂共用流程 10 關、
+ * 廢止流程 5 關，流程圖編號圓圈加箭頭、專業／行政審查徽章），編輯頁為
  * 左右兩欄（左關卡順序列表＋右第 N 關設定，見 ApprovalStepsEditor
  * layout="split"）；制定與修訂共用同一份關卡，儲存時同步寫回兩個模板
  * （見 documents.applySharedFlowSteps），其餘邏輯（帶入複製語義、模板更新
@@ -27,6 +30,11 @@
  * 編輯頁加流程維護區（FlowVocabularyEditor：流程名詞＋負責人，與關卡列表
  * 分開），維護區跟模板同一筆設定一起存；新增關卡時關卡名稱與負責人員
  * 皆從維護區自由選（白名單已放寬，見 documents.validateTemplateSteps）。
+ * v1.89.70（使用者 2026-12-09 定案）：關卡三欄——關卡名稱＋負責人＋工作
+ * （派工／審核／公告，每關一種，公告只能是最後一關）；負責人維護區整個
+ * 拿掉，負責人（專家除外）直接讀組織人員管理的角色／職稱清單；關卡名稱
+ * 維護區只留一列名詞；制定／修訂共用流程 10 關、廢止 5 關、審閱 5 關；
+ * 新增關卡的負責人下拉給預設值（不再一直灰掉），關卡數不設硬上限。
  */
 import { useEffect, useMemo, useState } from "react";
 import { PageHeading } from "../components/ui";
@@ -250,7 +258,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
         setSettings(next);
         closeEditor();
         onAction(
-          "制定／修訂共用流程已儲存（已帶入各類的流程不受影響，須由管理者手動同步）",
+          "制定／修訂共用流程已儲存（各類已設好的舊流程直接更換為新流程；進行中的申請案請直接刪除重測）",
         );
       } catch (cause) {
         setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
@@ -318,7 +326,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
       onAction(
         editingId === ""
           ? `審核流程模板「${name}」已新增（各類可在設定負責小組內帶入此模板）`
-          : `審核流程模板「${name}」已儲存（已帶入各類的流程不受影響，須由管理者手動同步）`,
+          : `審核流程模板「${name}」已儲存（各類已設好的舊流程直接更換為新流程；進行中的申請案請直接刪除重測）`,
       );
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
@@ -348,7 +356,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
       );
       setSettings(next);
       if (editingId === template.id) closeEditor();
-      onAction(`審核流程模板「${template.name}」已刪除（已帶入各類的流程不受影響）`);
+      onAction(`審核流程模板「${template.name}」已刪除（各類已設好的舊流程直接更換為新流程）`);
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
     } finally {
@@ -469,8 +477,8 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
               )}
               <div className="flow-settings-foot">
                 <p className="settings-note">
-                  模板更新不會自動改動已帶入各類的流程；既有送審案件維持原流程。
-                  已帶入各類的流程不受影響，須由管理者手動同步。
+                  模板改成 10 關／5 關後，各類已設好的舊流程直接更換為新流程（測試用）；
+                  其餘自訂修改仍須管理者到各類手動同步。進行中的申請案請直接刪除重測。
                 </p>
                 <button type="button" className="button button-primary" onClick={openCreate}>
                   ＋ 新增流程模板
@@ -491,11 +499,11 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                 {draftShared && <span className="flow-badge">制定／修訂共用</span>}
               </div>
               <p className="settings-note">
-                關卡順序即審核順序，可上下調整；關卡名稱與負責人員由下方「流程維護區」的名詞與負責人名單選取（可自由增減，不限預設 8 關／4 關）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
+                關卡順序即審核順序，可上下調整；關卡名稱由上方「流程維護區」的名詞選取（可自由增減，不限預設 10 關／5 關），負責人員直接讀組織人員管理的角色／職稱清單；每關另選一種工作（派工／審核／公告，公告只能是最後一關）。專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
                 {draftShared
-                  ? "儲存後同時寫回制定與修訂兩個模板；已帶入各類的流程不受影響，須由管理者到各類手動同步。"
+                  ? "儲存後同時寫回制定與修訂兩個模板；各類已設好的舊流程直接更換為新流程。"
                   : editingId !== "" &&
-                    "儲存後只改這個模板，已帶入各類的流程不受影響，須由管理者到各類手動同步。"}
+                    "儲存後只改這個模板，各類已設好的舊流程直接更換為新流程。"}
               </p>
               <div className="capa-form-grid two">
                 <label className="form-field">
@@ -526,9 +534,9 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                       }}
                       aria-label="流程類別"
                     >
-                      <option value="制定">制定（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
-                      <option value="修訂">修訂（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
-                      <option value="廢止">廢止（預設 4 關：行政鏈 only）</option>
+                      <option value="制定">制定（預設 10 關：專家 2 位＋督導＋組長派工＋組員審核＋行政鏈＋公告）</option>
+                      <option value="修訂">修訂（預設 10 關：專家 2 位＋督導＋組長派工＋組員審核＋行政鏈＋公告）</option>
+                      <option value="廢止">廢止（預設 5 關：行政鏈＋公告）</option>
                     </select>
                   </label>
                 ) : (
@@ -541,7 +549,6 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                 vocabulary={draftVocabulary}
                 onChange={setDraftVocabulary}
                 steps={draftSteps}
-                orgSuggestions={orgAssigneeSuggestions}
                 label={draftName.trim() || "流程模板"}
               />
               <ApprovalStepsEditor
@@ -552,6 +559,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                 onChange={setDraftSteps}
                 layout="split"
                 vocabulary={draftVocabulary}
+                assigneeOptions={orgAssigneeSuggestions}
               />
               <div className="capa-action-bar flow-editor-actions">
                 <button type="button" className="button button-secondary" onClick={closeEditor}>

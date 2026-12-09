@@ -5,7 +5,7 @@
  *    刪除，每個模板可設定關卡順序、關卡名稱、負責人員（品管組內的角色，下拉選取），
  *    可上下調整順序；專家關的角色包含醫療科主治醫師、教育部部定教職者、
  *    此領域照護護理師，可標示系統內或系統外。現有的三個公版保留為模板選項
- *    （制定／修訂皆 8 關、廢止 4 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同）。
+ *    （制定／修訂皆 10 關、廢止 5 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同；v1.89.70 起審閱另為 5 關短流程）。
  * 2. 設定負責小組內每類卡片加「審核流程設定」（v1.89.66 更名，原「帶入審核流程」）：
  *    從模板複製一份到該類自己的流程
  *    （深拷貝，Q6 A：模板改了不影響已帶入的），再於當中增減關卡、改順序、改名稱、
@@ -95,18 +95,18 @@ const typesTs = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
 const permissionsTs = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
 const uiTsx = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
 
-/* ---------------- 1. 預設模板：7／8／4 關三個公版原樣保留 ---------------- */
+/* ---------------- 1. 預設模板：10／10／5 關三個公版原樣保留 ---------------- */
 
-check("未存過設定時補三個預設模板（制定／修訂皆 8 關、廢止 4 關）", () => {
+check("未存過設定時補三個預設模板（制定／修訂皆 10 關、廢止 5 關）", () => {
   const templates = lib.normalizeReviewFlowTemplates(undefined);
   eq(
     templates.map((t) => [t.id, t.name, t.kind, t.steps.length]),
     [
-      ["create", "制定流程", "制定", 8],
-      ["revise", "修訂流程", "修訂", 8],
-      ["abolish", "廢止流程", "廢止", 4],
+      ["create", "制定流程", "制定", 10],
+      ["revise", "修訂流程", "修訂", 10],
+      ["abolish", "廢止流程", "廢止", 5],
     ],
-    "預設模板清單應為制定 8 關、修訂 8 關、廢止 4 關",
+    "預設模板清單應為制定 10 關、修訂 10 關、廢止 5 關",
   );
   eq(
     lib.v4TemplateStepsForKind(
@@ -147,7 +147,7 @@ check("已存為空陣列時保持空陣列（管理員刪光不默默還原）"
     name: t.name,
     kind: t.kind,
     steps: t.steps,
-    // v1.89.68：預設模板亦含維護區（名詞兩段預設、負責人專家＋關卡角色）。
+    // v1.89.68：預設模板亦含維護區；v1.89.70 起維護區只留關卡名稱（負責人維護區已拿掉）。
     vocabulary: t.vocabulary,
   })), "非陣列應補預設模板");
 });
@@ -177,8 +177,8 @@ check("關卡名稱與專家角色／來源可設定且正規化保留", () => {
   );
   eq(
     lib.formatTemplateStepName(templates[0].steps[2], 2),
-    "第 3 關 · 專業審查 · 督導",
-    "無自訂名稱時顯示預設「第 N 關 · 段別 · 角色」",
+    "第 3 關 · 專業審查 · 督導 · 審核",
+    "無自訂名稱時顯示預設「第 N 關 · 段別 · 角色 · 工作」",
   );
 });
 
@@ -220,9 +220,9 @@ check("上下移交換順序、刪關卡、改負責人員（純函式層模擬�
   const oneExpert = moved.filter((_, idx) => idx !== 0);
   const blocked = lib.validateReviewFlowTemplateSteps({ kind: "修訂", steps: oneExpert });
   assert(!blocked.ok, "修訂流程只剩 1 位專家時應擋下");
-  // 改負責人員：組員審核關改為組長（組長已有一關，應由編輯器名額擋下；此處驗 lib 檢核仍通過，名額由 UI 層擋）。
+  // 改負責人員：組員關改為督導（督導已有一關，應由編輯器名額擋下；此處驗 lib 檢核仍通過，名額由 UI 層擋）。
   const renamed = moved.map((step) =>
-    step.role === "組員審核" ? { ...step, role: "督導" } : step,
+    step.role === "組員" ? { ...step, role: "督導" } : step,
   );
   assert(
     lib.validateTemplateSteps(renamed, "v4").ok === false ||
@@ -251,14 +251,14 @@ check("帶入是深拷貝：模板改了不影響已帶入的流程", () => {
   templateSteps[0] = { ...templateSteps[0], name: "模板改名後" };
   templateSteps.splice(1, 1);
   [templateSteps[0], templateSteps[1]] = [templateSteps[1], templateSteps[0]];
-  eq(imported.length, 8, "已帶入的流程仍為 8 關");
+  eq(imported.length, 10, "已帶入的流程仍為 10 關");
   assert(
     imported[0].name === undefined,
     "已帶入的流程不應被模板改名影響",
   );
   eq(
     imported.map((s) => s.role),
-    ["專家", "專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"],
+    ["專家", "專家", "督導", "組長", "組員", "組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"],
     "已帶入的流程順序與關卡應保持原樣",
   );
 });
@@ -275,12 +275,12 @@ check("resolveCategoryFlowSteps：有帶入用帶入的流程，依案由取對�
     publicTemplates: null,
   };
   const revise = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
-  eq(revise.length, 8, "修訂應取帶入的制定／修訂流程 8 關");
+  eq(revise.length, 10, "修訂應取帶入的制定／修訂流程 10 關");
   const abolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
   eq(
     abolish.map((s) => s.role),
-    ["組長", "品管組副召集人", "品管組召集人", "公告"],
-    "廢止應取帶入的廢止流程 4 關（不再由制定／修訂流程裁切）",
+    ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"],
+    "廢止應取帶入的廢止流程 5 關（不再由制定／修訂流程裁切）",
   );
   const create = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "制定");
   eq(
@@ -289,7 +289,7 @@ check("resolveCategoryFlowSteps：有帶入用帶入的流程，依案由取對�
     "制定自 Q2 B 起維持 2 位專家，不再裁切為 1 位",
   );
   const review = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "審閱");
-  eq(review.length, 8, "審閱應走制定／修訂流程 8 關");
+  eq(review.length, 5, "審閱應走獨立審閱流程 5 關（同廢止、不走專家，v1.89.70）");
 });
 
 check("resolveCategoryFlowSteps：未帶入時退回對應流程模板，模板刪光退回 V4 常數", () => {
@@ -300,19 +300,19 @@ check("resolveCategoryFlowSteps：未帶入時退回對應流程模板，模板�
   };
   eq(
     lib.resolveCategoryFlowSteps(withTemplates, "衛教教材", "", "修訂").length,
-    8,
-    "未帶入時修訂應退回修訂流程模板 8 關",
+    10,
+    "未帶入時修訂應退回修訂流程模板 10 關",
   );
   eq(
     lib.resolveCategoryFlowSteps(withTemplates, "衛教教材", "", "廢止").length,
-    4,
-    "未帶入時廢止應退回廢止流程模板 4 關",
+    5,
+    "未帶入時廢止應退回廢止流程模板 5 關",
   );
   const noTemplates = { categoryFlows: {}, reviewFlowTemplates: [], publicTemplates: null };
   eq(
     lib.resolveCategoryFlowSteps(noTemplates, "衛教教材", "", "修訂").length,
-    8,
-    "模板刪光時修訂應退回 V4 常數 8 關",
+    10,
+    "模板刪光時修訂應退回 V4 常數 10 關",
   );
   eq(
     lib.reviewFlowTemplateIdForKind("制定"),
@@ -344,7 +344,7 @@ check("舊 templates 有值時不遷移進 categoryFlows（正規化只認新欄
   eq(normalized.categoryFlows, {}, "舊 templates 不應遷移進 categoryFlows");
   eq(
     normalized.templates["護理指標"].length,
-    8,
+    10,
     "舊 templates 欄位本身保留（不刪除舊值，僅不再由新 UI 讀取）",
   );
   eq(
@@ -353,7 +353,7 @@ check("舊 templates 有值時不遷移進 categoryFlows（正規化只認新欄
     "未存過 reviewFlowTemplates 時補三個預設模板",
   );
   const resolved = lib.resolveCategoryFlowSteps(normalized, "護理指標", "", "修訂");
-  eq(resolved.length, 8, "未帶入時解析走流程模板，不讀舊 templates");
+  eq(resolved.length, 10, "未帶入時解析走流程模板，不讀舊 templates");
 });
 
 check("normalizeCategoryFlows 只認 categoryFlows 欄位本身（v1.89.66 雙流程形狀）", () => {
@@ -370,19 +370,19 @@ check("normalizeCategoryFlows 只認 categoryFlows 欄位本身（v1.89.66 雙�
   };
   const out = lib.normalizeCategoryFlows(flows);
   eq(Object.keys(out), ["護理指標"], "空 key 應捨棄");
-  eq(out["護理指標"].createReviseSteps.length, 8, "制定／修訂流程應保留 8 關");
-  eq(out["護理指標"].abolishSteps.length, 4, "廢止流程應保留 4 關");
+  eq(out["護理指標"].createReviseSteps.length, 10, "制定／修訂流程應保留 10 關");
+  eq(out["護理指標"].abolishSteps.length, 5, "廢止流程應保留 5 關");
   // 舊單一陣列存值（v1.89.63／64）正規化時拆開：含專業審查關者→制定／修訂流程。
   const legacy = lib.normalizeCategoryFlows({
     "衛教教材": lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
   });
-  eq(legacy["衛教教材"].createReviseSteps.length, 8, "舊單一陣列應拆為制定／修訂流程 8 關");
+  eq(legacy["衛教教材"].createReviseSteps.length, 10, "舊單一陣列應拆為制定／修訂流程 10 關");
   eq(legacy["衛教教材"].abolishSteps.length, 0, "舊單一陣列的廢止流程應為空（退回廢止模板）");
   // 舊純行政鏈陣列→廢止流程。
   const legacyAbolish = lib.normalizeCategoryFlows({
     "衛教教材": lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS),
   });
-  eq(legacyAbolish["衛教教材"].abolishSteps.length, 4, "舊純行政鏈陣列應拆為廢止流程 4 關");
+  eq(legacyAbolish["衛教教材"].abolishSteps.length, 5, "舊純行政鏈陣列應拆為廢止流程 5 關");
   eq(legacyAbolish["衛教教材"].createReviseSteps.length, 0, "舊純行政鏈陣列的制定／修訂流程應為空");
 });
 
@@ -453,7 +453,8 @@ check("獨立審核流程設定頁：模板增刪改、關卡名稱／負責人�
 
 check("關卡編輯器：關卡名稱可編、負責人員下拉選角色、專家角色與來源", () => {
   has(stepsEditor, "關卡名稱", "每關應可編關卡名稱");
-  has(stepsEditor, "負責人員（流程維護區）", "每關應可改負責人員（維護區下拉，v1.89.68）");
+  has(stepsEditor, "負責人員（組織角色／職稱）", "每關應可改負責人員（組織角色／職稱下拉，v1.89.70）");
+  has(stepsEditor, "assigneeOptions", "負責人員應讀組織角色／職稱清單（v1.89.70）");
   has(stepsEditor, "專家角色", "專家關應可選專家角色");
   has(stepsEditor, "專家來源", "專家關應可標示來源");
   has(stepsEditor, "醫療科主治醫師", "專家角色應含醫療科主治醫師");

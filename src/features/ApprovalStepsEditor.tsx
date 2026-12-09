@@ -27,20 +27,32 @@
  * 最多 2 關，其餘最多 1 關）；想加第二位督導時，改用不同名詞即可
  * （例 初審－督導）。刪除關卡至少留 1 關，刪到 0 關在編輯器即擋下
  * （儲存檢核亦擋）。段別（phase）仍是引擎判定依據，名詞只影響顯示。
+ * v1.89.70（使用者 2026-12-09 定案）：關卡組成改三欄——關卡名稱＋負責人＋
+ * 工作（派工／審核／公告，每關一種，公告只能是最後一關）；負責人維護區
+ * 整個拿掉，負責人（專家除外）直接讀組織人員管理的角色／職稱清單
+ * （呼叫端以 assigneeOptions 傳入）；關卡名稱維護區只留一列名詞。
+ * 三元組去重改含工作（段別／名詞／負責人／工作），同一負責人可同時出現在
+ * 不同工作的關卡（例 組長派工關＋組長審核關、召集人審核關＋召集人公告關）。
+ * 新增關卡的負責人下拉像名詞下拉一樣給預設值（第一個可選負責人），
+ * 不再因負責人未選就一直灰掉；關卡數不設硬上限。
  */
 import { useState } from "react";
 import {
   EXPERT_KINDS,
   EXPERT_SCOPES,
+  STEP_WORKS,
   V3_APPROVAL_TEMPLATE_STEPS,
   V4_APPROVAL_TEMPLATE_STEPS,
   cloneTemplateSteps,
   effectiveStepNoun,
+  effectiveStepWork,
+  expertDisplayRole,
   formatTemplateStepName,
   type ApprovalPhase,
   type DocumentApprovalTemplateStep,
   type FlowPhaseNoun,
   type FlowTemplateVocabulary,
+  type StepWork,
 } from "../lib/documents";
 
 
@@ -53,9 +65,12 @@ export function ApprovalStepsEditor({
   /** 版式：compact＝緊湊收合列（預設，各類流程編輯用）；split＝左右兩欄
    * （左關卡順序列表＋右第 N 關設定，審核流程設定頁模板編輯用，示意圖 4）。 */
   layout = "compact",
-  /** 流程維護區（v1.89.68，必填）：流程名詞＋負責人名單，決定新增／改關
-   * 的下拉選項；舊版寫死白名單已不再使用。 */
+  /** 流程維護區（v1.89.68，必填）：流程名詞，決定新增／改關的關卡名稱
+   * 下拉選項；舊版寫死白名單已不再使用。 */
   vocabulary,
+  /** 負責人選項（v1.89.70）：專家＋組織人員管理的角色／職稱清單，
+   * 由呼叫端傳入；未傳時退回維護區 assignees（舊呼叫端相容）。 */
+  assigneeOptions,
 }: {
   steps: DocumentApprovalTemplateStep[];
   onChange: (next: DocumentApprovalTemplateStep[]) => void;
@@ -66,7 +81,11 @@ export function ApprovalStepsEditor({
   defaultSteps?: DocumentApprovalTemplateStep[];
   layout?: "compact" | "split";
   vocabulary: FlowTemplateVocabulary;
+  assigneeOptions?: string[];
 }) {
+  /** v1.89.70：負責人下拉來源——組織角色／職稱清單（呼叫端傳入），
+   * 未傳時退回維護區名單（舊呼叫端相容）。 */
+  const assigneeList = assigneeOptions ?? vocabulary.assignees;
   /** v1.89.68：新增關卡的兩個下拉（關卡名稱＋負責人員），預設第一個名詞。 */
   const [addNoun, setAddNoun] = useState("");
   const [addAssignee, setAddAssignee] = useState("");
@@ -85,11 +104,14 @@ export function ApprovalStepsEditor({
   /** 維護區名詞查表（名稱→名詞；名詞決定段別）。 */
   const nounFor = (name: string): FlowPhaseNoun | undefined =>
     vocabulary.phaseNames.find((item) => item.name === name);
-  /** 某三元組（段別／名詞／負責人）在關卡中的筆數（排除指定索引者）。 */
+  /** 某四元組（段別／名詞／負責人／工作）在關卡中的筆數（排除指定索引者）。
+   * v1.89.70：去重含工作——同一負責人可同時出現在不同工作的關卡
+   * （組長派工＋組長審核、召集人審核＋召集人公告）。 */
   const tripleCount = (
     phase: ApprovalPhase,
     nounName: string,
     role: string,
+    work: StepWork,
     excludeIndex = -1,
   ): number =>
     steps.filter(
@@ -97,28 +119,33 @@ export function ApprovalStepsEditor({
         idx !== excludeIndex &&
         step.phase === phase &&
         effectiveStepNoun(step) === nounName &&
-        step.role === role,
+        step.role === role &&
+        effectiveStepWork(step) === work,
     ).length;
-  /** 某三元組是否還能用（專家同組最多 2 關，其餘最多 1 關）。 */
+  /** 某四元組是否還能用（專家同組最多 2 關，其餘最多 1 關）。 */
   const canUseTriple = (
     phase: ApprovalPhase,
     nounName: string,
     role: string,
+    work: StepWork,
     excludeIndex = -1,
   ): boolean =>
-    tripleCount(phase, nounName, role, excludeIndex) < (role === "專家" ? 2 : 1);
+    tripleCount(phase, nounName, role, work, excludeIndex) < (role === "專家" ? 2 : 1);
 
-  /** 新增關卡可選的負責人（已選名詞下、尚未用滿的三元組）。 */
-  const addableAssigneesFor = (nounName: string): string[] => {
+  /** 新增關卡可選的負責人（已選名詞下、尚未用滿的四元組；新關預設工作為審核）。 */
+  const addableAssigneesFor = (nounName: string, work: StepWork = "審核"): string[] => {
     const noun = nounFor(nounName);
     if (!noun) return [];
-    return vocabulary.assignees.filter((role) =>
-      canUseTriple(noun.segment, noun.name, role),
+    return assigneeList.filter((role) =>
+      canUseTriple(noun.segment, noun.name, role, work),
     );
   };
   /** 新增關卡下拉的預設名詞（未選時取第一個名詞）。 */
   const effectiveAddNoun = addNoun || vocabulary.phaseNames[0]?.name || "";
   const addableAssignees = addableAssigneesFor(effectiveAddNoun);
+  /** v1.89.70（bug 修復）：新增關卡的負責人下拉像名詞下拉一樣給預設值
+   * （第一個可選負責人），不再因負責人未選就一直灰掉。 */
+  const effectiveAddAssignee = addAssignee || addableAssignees[0] || "";
 
   const fallbackSteps =
     defaultSteps ??
@@ -153,10 +180,10 @@ export function ApprovalStepsEditor({
     onChange(steps.filter((_, idx) => idx !== index));
   };
 
-  /** 關卡負責人員摘要（名詞・負責人／專家角色／來源／開關；緊湊列與 split 列表共用）。 */
+  /** 關卡負責人員摘要（名詞・負責人・工作／專家角色／來源／開關；緊湊列與 split 列表共用）。 */
   const stepSummary = (step: DocumentApprovalTemplateStep): string =>
     [
-      `${effectiveStepNoun(step)} · ${step.role}`,
+      `${effectiveStepNoun(step)} · ${expertDisplayRole(step)} · ${effectiveStepWork(step)}`,
       step.role === "專家" && step.expertKind ? step.expertKind : null,
       step.role === "專家" && step.expertScope ? step.expertScope : null,
       step.enabled ? "開啟" : "關閉（送審時不列入）",
@@ -202,8 +229,8 @@ export function ApprovalStepsEditor({
     if (!noun) return;
     const current = steps[index];
     if (!current) return;
-    // 三元組去重（不含本關自己）：同組已用滿時不改。
-    if (!canUseTriple(noun.segment, noun.name, current.role, index)) return;
+    // 四元組去重（不含本關自己）：同組已用滿時不改。
+    if (!canUseTriple(noun.segment, noun.name, current.role, effectiveStepWork(current), index)) return;
     if (noun.name === noun.segment) {
       updateStep(index, { phase: noun.segment, clearPhaseName: true });
     } else {
@@ -211,12 +238,12 @@ export function ApprovalStepsEditor({
     }
   };
 
-  /** 改某關的負責人員（負責人名單下拉；三元組去重，專家同組最多 2 關）。 */
+  /** 改某關的負責人員（組織角色／職稱下拉；四元組去重，專家同組最多 2 關）。 */
   const changeStepRole = (index: number, role: string) => {
     const current = steps[index];
     if (!current) return;
-    if (!vocabulary.assignees.includes(role)) return;
-    if (!canUseTriple(current.phase, effectiveStepNoun(current), role, index)) return;
+    if (!assigneeList.includes(role)) return;
+    if (!canUseTriple(current.phase, effectiveStepNoun(current), role, effectiveStepWork(current), index)) return;
     if (role !== "專家") {
       updateStep(index, { role, clearExpertKind: true, clearExpertScope: true });
     } else {
@@ -224,13 +251,13 @@ export function ApprovalStepsEditor({
     }
   };
 
-  /** 某關可改成的負責人員選項（本關現值＋未用滿的維護區負責人）。 */
+  /** 某關可改成的負責人員選項（本關現值＋未用滿的組織角色／職稱）。 */
   const roleOptionsFor = (index: number): string[] => {
     const current = steps[index];
     if (!current) return [];
-    return vocabulary.assignees.filter((role) => {
+    return assigneeList.filter((role) => {
       if (role === current.role) return true;
-      return canUseTriple(current.phase, effectiveStepNoun(current), role, index);
+      return canUseTriple(current.phase, effectiveStepNoun(current), role, effectiveStepWork(current), index);
     });
   };
 
@@ -240,20 +267,30 @@ export function ApprovalStepsEditor({
     if (!current) return [];
     return vocabulary.phaseNames.filter((noun) => {
       if (noun.name === effectiveStepNoun(current)) return true;
-      return canUseTriple(noun.segment, noun.name, current.role, index);
+      return canUseTriple(noun.segment, noun.name, current.role, effectiveStepWork(current), index);
     });
   };
 
   const addStep = () => {
     const noun = nounFor(effectiveAddNoun);
-    if (!noun || !addAssignee) return;
-    if (!canUseTriple(noun.segment, noun.name, addAssignee)) return;
+    if (!noun || !effectiveAddAssignee) return;
+    if (!canUseTriple(noun.segment, noun.name, effectiveAddAssignee, "審核")) return;
+    // 專家關自動補序號（專家1／專家2）：以現有關卡中同名詞專家關的筆數＋1。
+    const expertSlot =
+      effectiveAddAssignee === "專家"
+        ? ((steps.filter(
+            (step) =>
+              step.role === "專家" && effectiveStepNoun(step) === noun.name,
+          ).length + 1) as 1 | 2)
+        : undefined;
     onChange([
       ...steps,
       {
         phase: noun.segment,
         ...(noun.name !== noun.segment ? { phaseName: noun.name } : {}),
-        role: addAssignee,
+        role: effectiveAddAssignee,
+        work: "審核" as const,
+        ...(expertSlot ? { expertSlot } : {}),
         enabled: true,
       },
     ]);
@@ -311,7 +348,7 @@ export function ApprovalStepsEditor({
       </select>
       <select
         className="text-input"
-        value={addAssignee}
+        value={effectiveAddAssignee}
         onChange={(event) => setAddAssignee(event.target.value)}
         disabled={!effectiveAddNoun}
         aria-label={`新增關卡負責人員（${label}）`}
@@ -327,7 +364,7 @@ export function ApprovalStepsEditor({
         type="button"
         className="button button-outline button-sm"
         onClick={addStep}
-        disabled={!effectiveAddNoun || !addAssignee}
+        disabled={!effectiveAddNoun || !effectiveAddAssignee}
       >
         新增關卡
       </button>
@@ -392,9 +429,9 @@ export function ApprovalStepsEditor({
             aria-label={`第 ${index + 1} 關自訂顯示名稱`}
           />
         </label>
-        {/* v1.89.68：負責人員為維護區負責人名單（下拉選取）。 */}
+        {/* v1.89.70：負責人員直接讀組織人員管理的角色／職稱清單（專家除外）。 */}
         <label className="form-field">
-          負責人員（流程維護區）
+          負責人員（組織角色／職稱）
           <select
             className="text-input"
             value={step.role}
@@ -412,6 +449,35 @@ export function ApprovalStepsEditor({
               </option>
             )}
           </select>
+        </label>
+        {/* v1.89.70：工作——每關只能選一種（派工／審核／公告），公告只能是最後一關。 */}
+        <label className="form-field">
+          工作
+          <select
+            className="text-input"
+            value={effectiveStepWork(step)}
+            onChange={(event) => {
+              const work = event.target.value as StepWork;
+              // 公告只能是最後一關：非最後一關選公告時不改（由儲存檢核再擋一次）。
+              if (work === "公告" && index !== steps.length - 1) return;
+              updateStep(index, { work });
+            }}
+            aria-label={`第 ${index + 1} 關工作`}
+          >
+            {STEP_WORKS.map((work) => (
+              <option
+                key={work}
+                value={work}
+                disabled={work === "公告" && index !== steps.length - 1}
+              >
+                {work}
+                {work === "公告" && index !== steps.length - 1 ? "（僅最後一關）" : ""}
+              </option>
+            ))}
+          </select>
+          <span className="settings-note">
+            派工：負責人指派下一關審核人；審核：負責人審核；公告：最後一關，召集人按公告按鈕。
+          </span>
         </label>
         {/* v1.89.63：專家關的專家角色與來源（可為系統內或系統外的人）。 */}
         {step.role === "專家" && (

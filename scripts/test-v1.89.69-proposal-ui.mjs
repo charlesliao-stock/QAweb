@@ -198,11 +198,11 @@ check("審核作業側不受影響：MyReviewPage 仍用同一組 class，非 wi
   has(capaCss, ".my-review-page .review-case-highlight", "待我審核頁專屬醒目框仍保留 .my-review-page 作用域");
 });
 
-/* ---------------- 7. 版號升為 1.89.69 ---------------- */
+/* ---------------- 7. 版號升為 1.89.70 ---------------- */
 
-check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
-  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
+check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

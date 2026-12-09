@@ -197,16 +197,16 @@ check("4. 關卡編輯：類別模板優先於公版；未設定沿用公版；�
   const resolvedCustom = lib.resolveV4TemplateSteps(settings.templates, "照護標準", "", "修訂", settings.publicTemplates);
   assert(eq(resolvedCustom.map((s) => s.role), ["督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"]), "類別自訂模板應優先於公版");
   const resolvedDefault = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "修訂", settings.publicTemplates);
-  assert(resolvedDefault.length === 8 && resolvedDefault[0].role === "專家", "未設定類別應沿用公版修訂鏈 8 關");
+  assert(resolvedDefault.length === 10 && resolvedDefault[0].role === "專家", "未設定類別應沿用公版修訂鏈 10 關");
   const resolvedCreate = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "制定", settings.publicTemplates);
-  assert(resolvedCreate.length === 8 && resolvedCreate.filter((s) => s.role === "專家").length === 2, "未設定類別制定應沿用公版 8 關（專家 2 位，v1.89.63 Q2 B）");
+  assert(resolvedCreate.length === 10 && resolvedCreate.filter((s) => s.role === "專家").length === 2, "未設定類別制定應沿用公版 10 關（專家 2 位，v1.89.63 Q2 B）");
   const resolvedAbolish = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "廢止", settings.publicTemplates);
-  assert(eq(resolvedAbolish.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "未設定類別廢止應沿用公版 4 關行政鏈");
+  assert(eq(resolvedAbolish.map((s) => s.role), ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"]), "未設定類別廢止應沿用公版 5 關行政鏈");
   // v1.89.66：指標分開設定舊存值不再由解析器讀取，指標一律走各類審核流程設定。
   const split = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
-  assert(split.length === 8 && split[0].role === "專家", "指標分開設定舊存值不應再被讀到，應退回修訂流程模板 8 關");
+  assert(split.length === 10 && split[0].role === "專家", "指標分開設定舊存值不應再被讀到，應退回修訂流程模板 10 關");
   const splitAbolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
-  assert(splitAbolish.length === 4, "指標廢止應退回廢止流程模板 4 關");
+  assert(splitAbolish.length === 5, "指標廢止應退回廢止流程模板 5 關");
 });
 
 /* ---------- 5. 公版編輯 ---------- */
@@ -254,7 +254,7 @@ check("5. 公版編輯：未自訂類別跟著變；已自訂類別不變；已�
   assert(built.ok && built.reviewCase.approvalSteps.length === 9, "建案時應快照當下公版（9 關）");
   const editedAgain = lib.normalizePublicApprovalTemplates({});
   const afterReEdit = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "修訂", editedAgain);
-  assert(afterReEdit.length === 8, "公版改回後新案應為 8 關");
+  assert(afterReEdit.length === 10, "公版改回後新案應為 10 關");
   assert(built.reviewCase.approvalSteps.length === 9, "已送審案件快照仍為 9 關，不受公版再改影響");
 });
 
@@ -495,7 +495,7 @@ check("13. Word 差異點：專家資格分位、衛教多出兩項保留、品�
   const qc = lib.WORD_REVIEW_FORM_TEMPLATES["作業標準"].items.find((i) => i.id === "outline-qc");
   assert(qc && qc.text.startsWith("品管類："), "品管類大綱應收錄於作業標準模板");
   // 行政鏈以公版新定案為準，不得拿 Word 鏈覆蓋。
-  assert(eq(lib.V4_ABOLISH_TEMPLATE_STEPS.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "廢止公版應為組員→組長→副召集人→召集人→公告體系的行政鏈（非 Word 標準組審查人員→召集人→副主任）");
+  assert(eq(lib.V4_ABOLISH_TEMPLATE_STEPS.map((s) => s.role), ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"]), "廢止公版應為組長→執行幹事→副召集人→召集人→公告體系的行政鏈（非 Word 標準組審查人員→召集人→副主任）");
   assert(!lib.V4_REVISION_TEMPLATE_STEPS.some((s) => s.role === "副主任"), "修訂公版預設鏈不應含副主任（範本仍可選）");
 });
 
@@ -508,8 +508,8 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 
 /* ---------- 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
-  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
+  assert(versionTs.includes('VERSION = "1.89.70"'), "src/version.ts 應為 1.89.70");
+  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
 });
 
 console.log(`\nPASS ${pass} checks`);

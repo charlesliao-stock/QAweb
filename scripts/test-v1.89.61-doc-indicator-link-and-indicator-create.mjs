@@ -11,7 +11,7 @@
  * Q4 A：文件或指標的制定、修訂、廢止都要走審查表。缺的是指標制定——解開
  *   buildReviewCaseForIndicator 的制定阻擋，總覽頁操作選單＋指標內頁按鈕
  *   皆有「提出制定」入口；指標制定專家數沿用公版制定鏈（V4_CREATE_TEMPLATE_STEPS，
- *   v1.89.63 Q2 B 起為 8 關、專家 2 位），類別自訂模板存在時用模板（不再裁切）；
+ *   v1.89.63 Q2 B 起為 8 關、專家 2 位；v1.89.70 起改 10 關），類別自訂模板存在時用模板（不再裁切）；
  *   核准後指標列為啟用、制定日期＝核准日。
  *
  * 1. 上限與檢核：常數 2；0–2 支通過、3 支擋下並說明；去重、去空白。
@@ -21,7 +21,7 @@
  * 5. 指標制定建案：草稿可建（kind 制定、targetKind 指標、v4、專家 2 位）；
  *   非草稿擋下；已有進行中案件擋下；修訂／審閱／廢止仍可建。
  * 6. 指標制定生效：create effect → 啟用＋制定日期＝核准日；審閱／修訂／廢止不動。
- * 7. 模板：無自訂時用公版制定鏈（8 關、專家 2 位）；類別自訂模板存在時
+ * 7. 模板：無自訂時用公版制定鏈（10 關、專家 2 位）；類別自訂模板存在時
  *   用模板（不再裁切）；修訂仍維持 2 位專家。
  * 8. 審核表矩陣解析不變：只看類別／子類／流程，不看 linkedIndicatorIds；
  *   制定／修訂／廢止皆解析得出確認項目。
@@ -308,9 +308,9 @@ check("6. 指標制定生效：create effect → 啟用＋制定日期＝核准�
 });
 
 /* ---------- 7. 模板 ---------- */
-check("7. 模板：無自訂用公版制定鏈（8 關、專家 2 位）；自訂模板不再裁切；修訂維持 2 位", () => {
+check("7. 模板：無自訂用公版制定鏈（10 關、專家 2 位）；自訂模板不再裁切；修訂維持 2 位", () => {
   const pub = lib.resolveCategoryFlowSteps(null, "護理指標", "", "制定");
-  assert(pub.length === 8, `公版制定鏈應為 8 關，實際 ${pub.length} 關`);
+  assert(pub.length === 10, `公版制定鏈應為 10 關，實際 ${pub.length} 關`);
   assert(expertCount(pub) === 2, "公版制定鏈專家應為 2 位");
   assert(
     eq(pub, lib.V4_CREATE_TEMPLATE_STEPS),
@@ -406,8 +406,8 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
 
 /* ---------- 10. 版號不動 ---------- */
 check("10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
-  assert(versionTs.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
-  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
+  assert(versionTs.includes('VERSION = "1.89.70"'), "src/version.ts 應為 1.89.70");
+  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
 });
 
 console.log(`\nPASS ${pass} checks`);

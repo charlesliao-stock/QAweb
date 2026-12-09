@@ -2,8 +2,9 @@
  * 審查流程改版 v4 斷言測試（2026-12-09，Q1–Q12 定案；檔名 v1.89.55）：
  * 需求檔 goals/goal/hidden_files/review_flow_v4_20261209.md。
  *
- * 1. v4 公版（Q1／Q7／Q10）：修訂 8 關＝專家→專家→督導→組員審核→組長→
- *    品管組副召集人→品管組召集人→公告；制定 8 關（專家 2 位，v1.89.63 Q2 B）；廢止 4 關
+ * 1. v4 公版（Q1／Q7／Q10；v1.89.70 改 10 關／5 關）：修訂 10 關＝專家1→專家2→
+ *    督導→組長派工→組員審核→組長→執行幹事→品管組副召集人→品管組召集人→公告；
+ *    制定 10 關（專家 2 位，v1.89.63 Q2 B）；廢止 5 關（組長→執行幹事→副召集人→召集人→公告）
  *    （行政鏈 only）；白名單含副召集人、仍可選副主任（副主任不在預設鏈）。
  * 2. 公版解析（Q8 B）：類別自訂模板優先於公版；未自訂依案由取公版。
  * 3. 指標分開設定不再由解析器讀取（v1.89.66，已移除）：
@@ -76,6 +77,7 @@ const actor = { id: "9999", name: "提出人" };
 const users = [
   { staffId: "1001", name: "陳召集", unitCode: "9A", title: "", memberships: [{ groupId: "g-ward", roles: ["品管組召集人"] }] },
   { staffId: "1015", name: "林副召集", unitCode: "9A", title: "", memberships: [{ groupId: "g-ward", roles: ["品管組副召集人"] }] },
+  { staffId: "1016", name: "王幹事", unitCode: "9A", title: "", memberships: [{ groupId: "g-ward", roles: ["品管組執行幹事"] }] },
   { staffId: "1002", name: "王督導", unitCode: "9B", title: "督導", memberships: [] },
   { staffId: "1014", name: "他單位督導", unitCode: "9A", title: "督導", memberships: [] },
   { staffId: "1003", name: "李副主任", unitCode: "9A", title: "副主任", memberships: [] },
@@ -112,14 +114,17 @@ function makeDoc(over = {}) {
   };
 }
 
-/** v4 修訂鏈預設承接人（與 V4 修訂模板同順序對齊；督導為同單位配對 1002）。 */
+/** v4 修訂鏈預設承接人（與 V4 修訂模板同順序對齊；督導為同單位配對 1002；
+ * 派工關為組長 1004；組員關不預填（派工才鎖定）；執行幹事 1016）。 */
 function v4Defaults() {
   return [
     { assigneeId: "1008", assigneeName: "吳醫師" },
     { assigneeId: "1009", assigneeName: "鄭教授" },
     { assigneeId: "1002", assigneeName: "王督導" },
+    { assigneeId: "1004", assigneeName: "張組長" },
     { assigneeId: "", assigneeName: "" },
     { assigneeId: "1004", assigneeName: "張組長" },
+    { assigneeId: "1016", assigneeName: "王幹事" },
     { assigneeId: "1015", assigneeName: "林副召集" },
     { assigneeId: "1001", assigneeName: "陳召集" },
     { assigneeId: "1001", assigneeName: "陳召集" },
@@ -176,17 +181,18 @@ function decide(reviewCase, index, actorId, over = {}, note = "同意") {
 
 /* ---------------- 1. v4 公版與白名單 ---------------- */
 
-check("v4 公版：修訂 8 關行政鏈為組員→組長→副召集人→召集人→公告（副主任不在預設鏈）", () => {
+check("v4 公版：修訂 10 關＝專家1→專家2→督導→組長派工→組員→組長→執行幹事→副召集人→召集人→公告（副主任不在預設鏈）", () => {
   assert(eq(lib.V4_REVISION_TEMPLATE_STEPS.map((s) => `${s.phase}／${s.role}`), [
     "專業審查／專家", "專業審查／專家", "專業審查／督導",
-    "行政審查／組員審核", "行政審查／組長", "行政審查／品管組副召集人",
-    "行政審查／品管組召集人", "行政審查／公告",
+    "行政審查／組長", "行政審查／組員", "行政審查／組長",
+    "行政審查／執行幹事", "行政審查／品管組副召集人",
+    "行政審查／品管組召集人", "行政審查／品管組召集人",
   ]), "v4 修訂鏈順序不符");
   assert(!lib.V4_REVISION_TEMPLATE_STEPS.some((s) => s.role === "副主任"), "v4 預設鏈不應含副主任");
   assert(lib.V4_APPROVAL_TEMPLATE_STEP_KEYS.includes("行政審查／品管組副召集人"), "v4 白名單應含副召集人");
   assert(lib.V4_APPROVAL_TEMPLATE_STEP_KEYS.includes("行政審查／副主任"), "v4 範本仍可選副主任");
-  assert(eq(lib.V4_CREATE_TEMPLATE_STEPS.map((s) => s.role), ["專家", "專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"]), "制定應為 8 關、專家 2 位（v1.89.63 Q2 B）");
-  assert(eq(lib.V4_ABOLISH_TEMPLATE_STEPS.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "廢止應為行政鏈 only 4 關");
+  assert(eq(lib.V4_CREATE_TEMPLATE_STEPS.map((s) => s.role), ["專家", "專家", "督導", "組長", "組員", "組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"]), "制定應為 10 關、專家 2 位（v1.89.63 Q2 B）");
+  assert(eq(lib.V4_ABOLISH_TEMPLATE_STEPS.map((s) => s.role), ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"]), "廢止應為行政鏈 only 5 關");
 });
 
 check("v4 檢核：缺副召集人／缺第 2 位專家擋下；廢止路徑通過", () => {
@@ -195,8 +201,8 @@ check("v4 檢核：缺副召集人／缺第 2 位專家擋下；廢止路徑通�
   assert(!lib.validateSubCategoryFlowSteps(noVice, { flowVersion: "v4" }).ok, "缺副召集人關應擋下");
   const oneExpert = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS).map((s, i) => ({ ...s, enabled: i !== 1 }));
   assert(!lib.validateSubCategoryFlowSteps(oneExpert, { flowVersion: "v4" }).ok, "專家只剩一關應擋下");
-  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS), { flowVersion: "v4", kind: "廢止", abolishPath: true }).ok, "廢止 4 關應通過廢止路徑檢核");
-  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS), { flowVersion: "v4", kind: "制定" }).ok, "制定 8 關應通過制定檢核");
+  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS), { flowVersion: "v4", kind: "廢止", abolishPath: true }).ok, "廢止 5 關應通過廢止路徑檢核");
+  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS), { flowVersion: "v4", kind: "制定" }).ok, "制定 10 關應通過制定檢核");
 });
 
 /* ---------------- 2. 公版解析（Q8 B） ---------------- */
@@ -205,10 +211,10 @@ check("Q8 B：類別自訂模板優先於公版；未自訂依案由取公版", 
   const custom = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS);
   custom.splice(5, 0, { phase: "行政審查", role: "副主任", enabled: true });
   const resolved = lib.resolveV4TemplateSteps({ "照護標準": custom }, "照護標準", "", "修訂");
-  assert(resolved.length === 9 && resolved[5].role === "副主任", "類別自訂（公版＋副主任）應優先於公版");
-  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "修訂").length === 8, "未自訂修訂應取公版 8 關");
-  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "制定").length === 8, "未自訂制定應取公版 8 關");
-  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "廢止").length === 4, "未自訂廢止應取公版 4 關");
+  assert(resolved.length === 11 && resolved[5].role === "副主任", "類別自訂（公版＋副主任）應優先於公版");
+  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "修訂").length === 10, "未自訂修訂應取公版 10 關");
+  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "制定").length === 10, "未自訂制定應取公版 10 關");
+  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "廢止").length === 5, "未自訂廢止應取公版 5 關");
   assert(eq(lib.deriveCategoryTemplateFromPublic("修訂").map((s) => s.role), lib.V4_REVISION_TEMPLATE_STEPS.map((s) => s.role)), "套用公版應複製修訂鏈");
 });
 
@@ -229,9 +235,9 @@ check("指標分開設定不再由解析器讀取：舊存值保留，走各類�
     },
   };
   const resolved = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
-  assert(resolved.length === 8 && !resolved.some((s) => s.role === "副主任"), "分開設定＋依品管組的自訂模板不應再被讀到，應退回修訂流程模板 8 關");
+  assert(resolved.length === 10 && !resolved.some((s) => s.role === "副主任"), "分開設定＋依品管組的自訂模板不應再被讀到，應退回修訂流程模板 10 關");
   const abolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
-  assert(abolish.length === 4, "廢止應退回廢止流程模板 4 關");
+  assert(abolish.length === 5, "廢止應退回廢止流程模板 5 關");
 });
 
 /* ---------------- 4. Q2 影響範圍刪除 ---------------- */
@@ -341,7 +347,9 @@ check("Q11 A：督導同單位配對——同單位＞同品管組＞全院＞�
   const scope = scopeOf(makeDoc());
   const defaults = lib.resolveStepAssigneeDefaults(steps, { scope, reviewGroupId: "g-ward", reviewWorkGroupId: "g-ward-w1", users, applicant });
   assert(defaults[2].assigneeId === "1002", "督導關預設承接人應為同單位配對的 1002");
-  assert(defaults[5].assigneeId === "1015", "副召集人關預設承接人應為該品管組副召集人 1015");
+  assert(defaults[7].assigneeId === "1015", "副召集人關預設承接人應為該品管組副召集人 1015");
+  assert(defaults[6].assigneeId === "1016", "執行幹事關預設承接人應為該品管組執行幹事 1016");
+  assert(!defaults[4].assigneeId, "組員關不預填承接人（派工才鎖定）");
 });
 
 /* ---------------- 10. Wizard v4 五關 ---------------- */
@@ -380,7 +388,7 @@ check("Wizard v4 五關：無民眾簽名獨立關；專業拆 1／2；確認事
 
 /* ---------------- 11. 全程 v4 ---------------- */
 
-check("全程 v4：專家×2→督導→派工→組員→組長→副召集人→召集人→公告，核准生效", () => {
+check("全程 v4：專家×2→督導→派工→組員→組長→執行幹事→副召集人→召集人→公告，核准生效", () => {
   let item = lib.submitCaseToLeader(attachOne(fillContent(makeCaseV4("修訂").reviewCase)), actor).reviewCase;
   assert(item.status === "審核中", "送出後應為審核中");
   item = decide(item, 0, "1008");
@@ -390,15 +398,18 @@ check("全程 v4：專家×2→督導→派工→組員→組長→副召集人�
   const assigned = lib.assignCaseReviewer(item, { id: "1004", name: "張組長" }, { id: "1006", name: "趙組員" }, users);
   assert(assigned.ok, `派工應成功：${assigned.reason}`);
   item = assigned.reviewCase;
-  item = decide(item, 3, "1006");
-  item = decide(item, 4, "1004");
+  assert(item.approvalSteps[3].decision === "核准", "派工關應已記核准（v1.89.70 派工關執行）");
+  assert(item.approvalSteps[4].assigneeId === "1006", "組員關應鎖定被指派者");
+  item = decide(item, 4, "1006");
+  item = decide(item, 5, "1004");
+  item = decide(item, 6, "1016");
   // 副召集人關：只認該品管組副召集人 1015；召集人 1001 不可代審。
   const scope = scopeOf(makeDoc());
-  const wrongVice = lib.canDecideCaseStep(item, 5, actorOf("1001"), scope);
+  const wrongVice = lib.canDecideCaseStep(item, 7, actorOf("1001"), scope);
   assert(!wrongVice.ok, "召集人不可代審副召集人關");
-  item = decide(item, 5, "1015");
-  item = decide(item, 6, "1001");
-  const announced = lib.decideCaseStep(item, 7, actorOf("1001"), "核准", "", scope, undefined, users);
+  item = decide(item, 7, "1015");
+  item = decide(item, 8, "1001");
+  const announced = lib.decideCaseStep(item, 9, actorOf("1001"), "核准", "", scope, undefined, users);
   assert(announced.ok, `公告關核准應成功：${announced.reason}`);
   item = announced.reviewCase;
   assert(item.status === "核准生效" && item.announceStatus === "已公告", "公告關核准後應核准生效＋已公告");
@@ -421,7 +432,7 @@ check("舊行為釘住：未傳 flowVersion 仍為 v3；v3 八關解析不變；
   assert(v3.ok && v3.reviewCase.flowVersion === "v3" && v3.reviewCase.approvalSteps.length === 8, "未傳 flowVersion 的新案仍應為 v3 八關");
   assert(lib.resolveApprovalTemplateSteps({}, "照護標準", "").length === 8, "預設解析仍為 v3 八關");
   const { reviewCase } = makeCaseV4("廢止");
-  assert(eq(reviewCase.approvalSteps.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "v4 廢止應為 4 關行政鏈");
+  assert(eq(reviewCase.approvalSteps.map((s) => s.role), ["組長", "執行幹事", "品管組副召集人", "品管組召集人", "品管組召集人"]), "v4 廢止應為 5 關行政鏈");
   const sent = lib.submitCaseToLeader({ ...reviewCase, abolishReason: "廢止理由" }, actor);
   assert(sent.ok && sent.reviewCase.status === "待組長分派", "v4 廢止送出後應待組長分派");
   const started = lib.startAbolishAdminReview(sent.reviewCase, { id: "1004", name: "張組長" });
@@ -477,11 +488,11 @@ check("UI：關卡編輯器 v4 白名單含副召集人；獨立流程設定頁�
   lacks(indSettings, "V4_APPROVAL_TEMPLATE_STEPS", "v1.89.56：指標設定頁不應再有審核關卡編輯（已搬至審核設定）");
 });
 
-check("版號：v1.89.58", () => {
+check("版號：v1.89.70", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.69"', "src/version.ts 應為 1.89.69");
+  has(version, '"1.89.70"', "src/version.ts 應為 1.89.70");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
+  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
 });
 
 console.log(`\nPASS ${pass} checks`);

@@ -52,6 +52,8 @@ import {
   diffGuidelineDoc,
   fitSignatureDimensions,
   formatCaseStepName,
+  isAnnounceStep,
+  isDispatchStep,
   loadGuidelineDocVersionSnapshot,
   loadGuidelineDocs,
   nextDocumentVersion,
@@ -574,7 +576,8 @@ export function MyReviewPage({
       if (effect.type === "review") return `審閱核准生效：審閱日期已更新為 ${effect.approvedAt}`;
       if (effect.type === "abolish") return "廢止核准生效：指標狀態已改停用（歷史區間資料保留查詢）";
       if (effect.type === "create") return `制定核准生效：指標已列為啟用，制定日期 ${effect.approvedAt}`;
-      return `修訂核准生效：修訂日期已更新為 ${effect.approvedAt}`;
+      // v1.89.70（規格 11）：修訂案公告時，修訂日與審閱日同時改成公告日。
+      return `修訂核准生效：修訂日期與審閱日期已更新為 ${effect.approvedAt}`;
     }
     const target = docs.find((item) => item.id === effect.targetId);
     if (!target) return "找不到目標文件，生效套用未完成，請管理員手動處理。";
@@ -634,17 +637,19 @@ export function MyReviewPage({
       version: approvedVersion,
       revisionOfVersion: "",
       lastRevisionDate: effect.approvedAt,
+      // v1.89.70（規格 11）：修訂案公告時，修訂日與審閱日同時改成公告日。
+      lastReviewDate: effect.approvedAt,
       revisionDiff: diff.length > 0 ? diff : ["本次修訂無欄位變動（僅重新送審）。"],
       ...announceDocPatch(target, reviewCase),
       history: [
         ...target.history,
-        { at: new Date().toISOString(), actorId, actorName, action: `修訂核准，版次 ${effect.revisionOfVersion} → ${approvedVersion}，列為正式文件`, note: "" },
+        { at: new Date().toISOString(), actorId, actorName, action: `修訂核准，版次 ${effect.revisionOfVersion} → ${approvedVersion}，列為正式文件`, note: `修訂日期與審閱日期更新為 ${effect.approvedAt}` },
       ],
     };
     await saveGuidelineDocVersionSnapshot(next, "修訂核准", { id: actorId, name: actorName });
     await saveGuidelineDoc(next, { id: actorId, name: actorName }, "修訂核准生效", `${target.code}｜版次 ${effect.revisionOfVersion} → ${approvedVersion}`);
     updateDocLocal(next);
-    return `修訂核准生效：版次 ${effect.revisionOfVersion} → ${approvedVersion}，已列為正式文件`;
+    return `修訂核准生效：版次 ${effect.revisionOfVersion} → ${approvedVersion}，已列為正式文件，修訂日期與審閱日期已更新為 ${effect.approvedAt}`;
   };
 
   /** 退回後恢復文件／指標狀態（修訂退回草稿、審閱／廢止退回提出前狀態）。 */
@@ -686,12 +691,8 @@ export function MyReviewPage({
     const index = currentCaseStepIndex(item);
     if (index < 0) { setError("目前無待審關卡。"); return; }
     const step = item.approvalSteps[index];
-    // v1.89.47（新需求 3／Q5 A）：審核意見通過與要求修改都要留——核准時
-    // 亦須填寫審核意見（公告關是公告動作，不要求意見）。
-    if (decision === "核准" && step.role !== "公告" && !decisionNote.trim()) {
-      setError("核准時請填寫審核意見（通過與要求修改皆須留下審核意見）。");
-      return;
-    }
+    // v1.89.70（規格 8）：審核通過時意見非必填（退回時必填，由 decideCaseStep
+    // 擋下）；公告關是公告動作，不要求意見。
     // 簽名模式（舊案專家關無指派，無法指定人員）：打字簽名，送出日期即簽屬日期。
     // v1.89.55 Q4（專業審查1）：院外專家代寫改由申請人代寫，打字或手寫簽名皆可。
     const signMode = decision === "核准" && reviewAuthMode(step) === "sign";
@@ -807,7 +808,7 @@ export function MyReviewPage({
 
   /** 目前待審關夾帶檔案的動作標籤（v3 附件契約建議值；未列者沿用關卡角色名）。 */
   const attachActionFor = (step: { role: string }): string => {
-    if (step.role === "組員審核" || step.role === "審查員") return "組員審核";
+    if (step.role === "組員" || step.role === "組員審核" || step.role === "審查員") return "組員審核";
     if (step.role === "組長") return "組長上呈";
     if (step.role === "品管組召集人") return "召集人上呈";
     if (step.role === "專家") return "專家審查";
@@ -1002,17 +1003,31 @@ export function MyReviewPage({
   const assignReviewer = async (item: ReviewCase) => {
     const member = users.find((user) => user.staffId === assignMemberId);
     if (!member) { setError("請先選一位組員。"); return; }
+    // v1.89.70：目前待審關為派工關時，assignCaseReviewer 走派工關執行
+    // （派工關記核准、下一關組員關鎖定被指派者，直接進下一關）。
+    const isDispatch = isDispatchStep(item.approvalSteps[currentCaseStepIndex(item)]);
     const result = assignCaseReviewer(item, { id: actorId, name: actorName }, { id: member.staffId, name: member.name }, users);
     if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
     setSaving(true);
     setError("");
     try {
-      await saveReviewCase(result.reviewCase, { id: actorId, name: actorName }, "組長指派審查員", `${item.targetCode}｜指派 ${member.name}（${member.staffId}），案件進入審核中`);
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        isDispatch ? "組長派工" : "組長指派審查員",
+        isDispatch
+          ? `${item.targetCode}｜派工給 ${member.name}（${member.staffId}），組員審核關已鎖定該人`
+          : `${item.targetCode}｜指派 ${member.name}（${member.staffId}），案件進入審核中`,
+      );
       updateCaseLocal(result.reviewCase);
       setAssignMemberId("");
       // A2：派工後回到列表，不自動跳下一件（由列表處點選另一件）。
       setExpandedId("");
-      onAction(`已指派審查員 ${member.name}，案件進入審核中`);
+      onAction(
+        isDispatch
+          ? `已完成派工：指派 ${member.name} 為組員審核，進下一關`
+          : `已指派審查員 ${member.name}，案件進入審核中`,
+      );
     } catch (cause) {
       setError(toErrorMessage(cause, "指派儲存失敗，請確認權限與資料庫連線。"));
     } finally {
@@ -1560,7 +1575,47 @@ export function MyReviewPage({
                   </div>
                 </>
               )}
-              {gate?.ok ? (
+              {isDispatchStep(currentStep) && gate?.ok ? (
+                <>
+                  {/* v1.89.70（規格 7）：派工關——負責人（組長）從該類負責工作
+                   * 小組的全部成員中選一人，儲存後完成派工、直接進下一關；
+                   * 下一關組員審核關的負責人鎖定派工指定的那一人，不能再換。
+                   * 派工關不需留意見、不需夾帶檔案。 */}
+                  <p className="settings-note">
+                    派工關：請從負責工作小組的全部成員中選一位組員，儲存後完成派工、
+                    直接進下一關（組員審核關）。下一關的負責人鎖定為被指派者，不能再換。
+                  </p>
+                  {members.length === 0 ? (
+                    <p className="capa-warning-inline">
+                      此案未綁定工作小組或小組尚無組員，請先到文件管理補綁定負責審核工作小組。
+                    </p>
+                  ) : (
+                    <div className="approval-actions">
+                      <select
+                        className="text-input"
+                        value={assignMemberId}
+                        onChange={(event) => setAssignMemberId(event.target.value)}
+                        aria-label="派工：選被派工人員"
+                      >
+                        <option value="">（請選被派工人員）</option>
+                        {members.map((member) => (
+                          <option key={member.staffId} value={member.staffId}>
+                            {member.name}（{member.staffId}）
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => void assignReviewer(item)}
+                        disabled={saving || !assignMemberId}
+                      >
+                        完成派工
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : gate?.ok ? (
                 <>
                   {reviewAuthMode(currentStep) === "sign" && (
                     <>
@@ -1610,15 +1665,15 @@ export function MyReviewPage({
                     </div>
                   )}
                   <label className="form-field">
-                    審核意見（通過與要求修改皆須填寫）
+                    審核意見（通過時非必填、退回時必填）
                     <textarea
                       className="text-input"
                       value={decisionNote}
                       onChange={(event) => setDecisionNote(event.target.value)}
-                      placeholder="請填寫審核意見：通過請寫通過理由；要求修改請寫具體修改項目（即要求修改原因）；退回／退回上一關時請填寫具體原因"
+                      placeholder="請填寫審核意見：通過可不填；要求修改請寫具體修改項目（即要求修改原因）；退回／退回上一關時請填寫具體原因"
                     />
                   </label>
-                  {currentStep.role !== "公告" && (
+                  {!isAnnounceStep(currentStep) && (
                     <label className="form-field">
                       <input
                         type="checkbox"
@@ -1653,15 +1708,15 @@ export function MyReviewPage({
                     >
                       退回修改
                     </button>
-                    {(approveChecked || currentStep.role === "公告") && (
+                    {(approveChecked || isAnnounceStep(currentStep)) && (
                       <button
                         type="button"
                         className="button button-primary"
                         onClick={() => void decide(item, "核准")}
-                        disabled={saving || (currentStep.role !== "公告" && !decisionNote.trim())}
-                        title={currentStep.role === "公告" ? "" : "請先勾選「審核通過」並填寫審核意見"}
+                        disabled={saving}
+                        title={isAnnounceStep(currentStep) ? "" : "請先勾選「審核通過」"}
                       >
-                        {currentStep.role === "公告"
+                        {isAnnounceStep(currentStep)
                           ? "公告（最後一關：公告並生效）"
                           : index === item.approvalSteps.length - 1
                             ? "核准（最後一關：核准生效）"
@@ -1670,7 +1725,7 @@ export function MyReviewPage({
                     )}
                   </div>
                   {!approveChecked &&
-                    currentStep.role !== "公告" &&
+                    !isAnnounceStep(currentStep) &&
                     REPLY_TARGETS_BY_ROLE[currentStep.role] && (
                       <div>
                         <label className="form-field">
@@ -1703,12 +1758,8 @@ export function MyReviewPage({
                         </div>
                         <p className="settings-note">
                           未勾選「審核通過」時走要求修改／回覆流程：上方審核意見即為要求修改原因，
-                          送出後案件改為「待回覆」，被指定者回覆後回到重審關；原關卡決定不變、不計整案退回。
-                          {currentStep.role === "組長" ||
-                          currentStep.role === "品管組召集人" ||
-                          currentStep.role === "副主任"
-                            ? "組長／召集人／副主任要求時，回覆後回到組員審核關。"
-                            : "專家／督導／組員審核要求時，回覆後回到要求的那一關。"}
+                          送出後案件改為「待回覆」，被指定者回覆後回到同一關、同一負責人重審
+                          （專家1退回回專家1，餘類推）；原關卡決定不變、不計整案退回。
                         </p>
                       </div>
                     )}

@@ -885,6 +885,45 @@ export function emptyReviewForm(): DocumentReviewForm {
 export type ApprovalPhase = "專業審查" | "行政審查";
 export type ApprovalDecision = "待審核" | "核准" | "退回";
 
+/**
+ * 關卡工作（v1.89.70，使用者 2026-12-09 定案）：每關只能選一種——
+ * 派工（負責人指派下一關審核人）、審核（負責人審核）、公告（最後一關，
+ * 召集人按公告按鈕）。關卡組成＝關卡名稱＋負責人＋工作。
+ */
+export type StepWork = "派工" | "審核" | "公告";
+export const STEP_WORKS: StepWork[] = ["派工", "審核", "公告"];
+
+/** 關卡實際的工作：未填時舊資料以角色推導（公告角色＝公告，其餘＝審核）。 */
+export function effectiveStepWork(
+  step: Pick<DocumentApprovalTemplateStep, "role" | "work">,
+): StepWork {
+  return step.work ?? (step.role === "公告" ? "公告" : "審核");
+}
+
+/** 是否為派工關（工作＝派工）。 */
+export function isDispatchStep(
+  step: Pick<DocumentApprovalTemplateStep, "role" | "work">,
+): boolean {
+  return effectiveStepWork(step) === "派工";
+}
+
+/** 是否為公告關（工作＝公告；舊版公告角色亦算）。 */
+export function isAnnounceStep(
+  step: Pick<DocumentApprovalTemplateStep, "role" | "work">,
+): boolean {
+  return effectiveStepWork(step) === "公告";
+}
+
+/** 是否為組員審核關（新版角色「組員」與舊版「組員審核」皆算）。 */
+export function isMemberStepRole(role: string): boolean {
+  return role === "組員" || role === "組員審核";
+}
+
+/** 專家序號顯示名（專家1／專家2；未填序號時只顯示「專家」）。 */
+export function expertDisplayRole(step: { role: string; expertSlot?: 1 | 2 }): string {
+  return step.role === "專家" && step.expertSlot ? `專家${step.expertSlot}` : step.role;
+}
+
 /** 單一關卡（寫進文件主檔，隨文件走；退回後整鏈重置重跑，見 T2）。 */
 export interface DocumentApprovalStep {
   phase: ApprovalPhase;
@@ -899,6 +938,13 @@ export interface DocumentApprovalStep {
    * 舊版「只可用固定清單」已放寬，v4 只擋已取消的審查員關）。
    */
   role: string;
+  /**
+   * 關卡工作（v1.89.70）：派工／審核／公告，每關一種；未填＝舊資料，
+   * 以 effectiveStepWork 推導（公告角色＝公告，其餘＝審核）。
+   */
+  work?: StepWork;
+  /** 專家序號（v1.89.70）：專家1＝1、專家2＝2；非專家關不填。 */
+  expertSlot?: 1 | 2;
   /** 具名指派（審查員須由組長指定；未指定時依角色／職稱判斷）。 */
   assigneeId?: string;
   assigneeName?: string;
@@ -929,6 +975,10 @@ export interface DocumentApprovalStep {
 export interface DocumentApprovalTemplateStep {
   phase: ApprovalPhase;
   role: string;
+  /** 關卡工作（v1.89.70）：派工／審核／公告，每關一種；未填＝審核（舊資料相容）。 */
+  work?: StepWork;
+  /** 專家序號（v1.89.70）：專家1＝1、專家2＝2；非專家關不填。 */
+  expertSlot?: 1 | 2;
   enabled: boolean;
   defaultAssigneeId?: string;
   defaultAssigneeName?: string;
@@ -977,15 +1027,15 @@ export function formatTemplateStepName(
 ): string {
   const custom = (step.name ?? "").trim();
   if (custom) return custom;
-  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${step.role}`;
+  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${expertDisplayRole(step)} · ${effectiveStepWork(step)}`;
 }
 
 /** 建案快照關卡顯示名稱（案件本身的關卡無自訂名稱欄，一律用名詞顯示）。 */
 export function formatCaseStepName(
-  step: Pick<DocumentApprovalStep, "phase" | "phaseName" | "role">,
+  step: Pick<DocumentApprovalStep, "phase" | "phaseName" | "role" | "work" | "expertSlot">,
   index: number,
 ): string {
-  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${step.role}`;
+  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${expertDisplayRole(step)} · ${effectiveStepWork(step)}`;
 }
 
 /** 各關預設承接人（建案時快照進 DocumentApprovalStep）。院外專家無職編時
@@ -1044,47 +1094,59 @@ export const V3_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
 ];
 
 /**
- * 公版（v4，2026-12-09，Q1／Q7／Q10 定案；新案預設走 v4，舊案 v1／v2／v3
- * 以案內快照走完舊流程）：
- * - 修訂走五關呈現（申請單位填寫→確認事項→專業審查1→專業審查2→行政審查），
- *   決定關 8 關＝專家→專家→督導（專業審查1／2）→組員審核→組長→
- *   品管組副召集人→品管組召集人→公告（行政審查）；預設行政鏈依 Q10 使用者
- *   提議：組員→組長→副召集人→召集人→公告，副主任不放進預設鏈，
- *   但範本白名單仍可選副主任（見 V4_APPROVAL_TEMPLATE_STEP_KEYS）。
- * - 制定（新增）另有流程：專家 2 位＋督導＋行政鏈（8 關，v1.89.63 Q2 B：
- *   制定由 1 位改為 2 位專家，與修訂鏈相同）。
- * - 廢止另有流程：行政鏈 only（組長→副召集人→召集人→公告，4 關），
- *   跳過專家／督導／組員審核。
- * - 審閱沿用修訂鏈（同 8 關；無修訂內容必填，見 reviewCases）。
+ * 公版（v4；v1.89.70 起制定／修訂 10 關、廢止／審閱 5 關，見下方常數。
+ * 舊版 v4 為 8／4 關，舊流程直接更換為新流程（測試用，見
+ * upgradeLegacyV4FlowSteps）；舊案 v1／v2／v3 以案內快照走完舊流程）。
  * 公版是各類別的起點：挑完公版後各類別還可再調整關卡（Q8 B）——類別
  * 自訂模板存於 settings.templates，解析時類別模板優先於公版
  * （見 resolveV4TemplateSteps）。
  */
+/**
+ * 公版（v1.89.70，使用者 2026-12-09 定案 Q2）：制定／修訂共用 10 關——
+ * 專家1審核→專家2審核→督導審核→組長派工→組員審核→組長審核→
+ * 執行幹事審核→品管組副召集人審核→品管組召集人審核→品管組召集人公告。
+ * 派工關在組員審核關之前（組長先派工指定組員，下一關組員審核鎖定該人）。
+ * 廢止／審閱另走 5 關短流程（同廢止：組長審核→執行幹事審核→
+ * 品管組副召集人審核→品管組召集人審核→品管組召集人公告，不走專家、不派工）。
+ */
 export const V4_REVISION_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
-  { phase: "專業審查", role: "專家", enabled: true },
-  { phase: "專業審查", role: "專家", enabled: true },
-  { phase: "專業審查", role: "督導", enabled: true },
-  { phase: "行政審查", role: "組員審核", enabled: true },
-  { phase: "行政審查", role: "組長", enabled: true },
-  { phase: "行政審查", role: "品管組副召集人", enabled: true },
-  { phase: "行政審查", role: "品管組召集人", enabled: true },
-  { phase: "行政審查", role: "公告", enabled: true },
+  { phase: "專業審查", role: "專家", work: "審核", expertSlot: 1, enabled: true },
+  { phase: "專業審查", role: "專家", work: "審核", expertSlot: 2, enabled: true },
+  { phase: "專業審查", role: "督導", work: "審核", enabled: true },
+  { phase: "行政審查", role: "組長", work: "派工", enabled: true },
+  { phase: "行政審查", role: "組員", work: "審核", enabled: true },
+  { phase: "行政審查", role: "組長", work: "審核", enabled: true },
+  { phase: "行政審查", role: "執行幹事", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組副召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "公告", enabled: true },
 ];
 export const V4_CREATE_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
-  { phase: "專業審查", role: "專家", enabled: true },
-  { phase: "專業審查", role: "專家", enabled: true },
-  { phase: "專業審查", role: "督導", enabled: true },
-  { phase: "行政審查", role: "組員審核", enabled: true },
-  { phase: "行政審查", role: "組長", enabled: true },
-  { phase: "行政審查", role: "品管組副召集人", enabled: true },
-  { phase: "行政審查", role: "品管組召集人", enabled: true },
-  { phase: "行政審查", role: "公告", enabled: true },
+  { phase: "專業審查", role: "專家", work: "審核", expertSlot: 1, enabled: true },
+  { phase: "專業審查", role: "專家", work: "審核", expertSlot: 2, enabled: true },
+  { phase: "專業審查", role: "督導", work: "審核", enabled: true },
+  { phase: "行政審查", role: "組長", work: "派工", enabled: true },
+  { phase: "行政審查", role: "組員", work: "審核", enabled: true },
+  { phase: "行政審查", role: "組長", work: "審核", enabled: true },
+  { phase: "行政審查", role: "執行幹事", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組副召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "公告", enabled: true },
 ];
 export const V4_ABOLISH_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
-  { phase: "行政審查", role: "組長", enabled: true },
-  { phase: "行政審查", role: "品管組副召集人", enabled: true },
-  { phase: "行政審查", role: "品管組召集人", enabled: true },
-  { phase: "行政審查", role: "公告", enabled: true },
+  { phase: "行政審查", role: "組長", work: "審核", enabled: true },
+  { phase: "行政審查", role: "執行幹事", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組副召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "公告", enabled: true },
+];
+/** 審閱短流程（v1.89.70，Q10 B／Q13：不走專家，關卡同廢止 5 關）。 */
+export const V4_REVIEW_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
+  { phase: "行政審查", role: "組長", work: "審核", enabled: true },
+  { phase: "行政審查", role: "執行幹事", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組副召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "審核", enabled: true },
+  { phase: "行政審查", role: "品管組召集人", work: "公告", enabled: true },
 ];
 /** v4 公版預設（修訂鏈；制定／廢止見上方各別常數）。 */
 export const V4_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] =
@@ -1097,46 +1159,71 @@ export const V4_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] =
  * 已自訂的類別不變，已送審案件不受影響（案內快照）。
  */
 export interface PublicApprovalTemplates {
-  /** 制定（新增）公版，預設 8 關（專家 2 位＋督導＋行政鏈，v1.89.63 Q2 B）。 */
+  /** 制定（新增）公版，預設 10 關（v1.89.70）。 */
   create: DocumentApprovalTemplateStep[];
-  /** 修訂／審閱公版，預設 8 關。 */
+  /** 修訂公版，預設 10 關（v1.89.70）。 */
   revise: DocumentApprovalTemplateStep[];
-  /** 廢止公版，預設 4 關（行政鏈 only）。 */
+  /** 廢止公版，預設 5 關（行政鏈 only，v1.89.70）。 */
   abolish: DocumentApprovalTemplateStep[];
+  /** 審閱公版，預設 5 關（同廢止，不走專家，v1.89.70 Q10 B／Q13）。 */
+  review?: DocumentApprovalTemplateStep[];
 }
 
 export const DEFAULT_PUBLIC_APPROVAL_TEMPLATES: PublicApprovalTemplates = {
   create: [...V4_CREATE_TEMPLATE_STEPS],
   revise: [...V4_REVISION_TEMPLATE_STEPS],
   abolish: [...V4_ABOLISH_TEMPLATE_STEPS],
+  review: [...V4_REVIEW_TEMPLATE_STEPS],
 };
 
+/**
+ * 舊版 v4 流程直接更換為新版（v1.89.70，測試用，直接更換，不做舊流程遷移）：
+ * 舊制定／修訂 8 關（專家→專家→督導→組員審核→組長→副召集人→召集人→公告）
+ * 換成新 10 關；舊廢止 4 關（組長→副召集人→召集人→公告）換成新 5 關。
+ * 只有「整份與舊預設完全相同」的流程才換；管理員自訂過的流程原樣保留。
+ */
+export function upgradeLegacyV4FlowSteps(
+  steps: DocumentApprovalTemplateStep[],
+): DocumentApprovalTemplateStep[] {
+  const roles = steps.map((step) => step.role);
+  const oldRevise = ["專家", "專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"];
+  // 更舊的 7 關制定公版（只有 1 位專家，v1.89.63 Q2 B 之前）亦直接升為新 10 關。
+  const oldCreate7 = ["專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"];
+  const oldAbolish = ["組長", "品管組副召集人", "品管組召集人", "公告"];
+  if (roles.length === oldRevise.length && roles.every((role, i) => role === oldRevise[i])) {
+    return cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS);
+  }
+  if (roles.length === oldCreate7.length && roles.every((role, i) => role === oldCreate7[i])) {
+    return cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS);
+  }
+  if (roles.length === oldAbolish.length && roles.every((role, i) => role === oldAbolish[i])) {
+    return cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS);
+  }
+  return steps;
+}
+
 /** 正規化公版（三種缺一不可，缺值／空值沿用對應常數）。
- * v1.89.63，Q2 B：已存的制定公版若仍是舊版 7 關（只有 1 位專家），
- * 讀取時在第 1 位專家後補一位專家關升級為 8 關（與新常數一致；管理員
- * 下次儲存即寫回 8 關，舊案不受影響——已建案件以案內快照走完）。 */
+ * v1.89.70：已存的舊版 v4 公版（制定 7 關／制定／修訂 8 關／廢止 4 關）
+ * 讀取時直接更換為新 10／5 關（與新常數一致；管理員下次儲存即寫回新關數，
+ * 舊案不受影響——已建案件以案內快照走完）。 */
 export function normalizePublicApprovalTemplates(raw: unknown): PublicApprovalTemplates {
   const base: PublicApprovalTemplates = {
     create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS),
     revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
     abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
+    review: cloneTemplateSteps(V4_REVIEW_TEMPLATE_STEPS),
   };
   if (!raw || typeof raw !== "object") return base;
   const data = raw as Record<string, unknown>;
   for (const kind of ["create", "revise", "abolish"] as const) {
     const steps = normalizeTemplateSteps(data[kind]);
-    if (steps) base[kind] = steps;
+    // v1.89.70：舊版 v4 8／4 關公版直接更換為新 10／5 關。
+    if (steps) base[kind] = upgradeLegacyV4FlowSteps(steps);
   }
-  if (base.create.filter((step) => step.role === "專家").length === 1) {
-    const firstExpert = base.create.findIndex((step) => step.role === "專家");
-    if (firstExpert >= 0) {
-      base.create.splice(firstExpert + 1, 0, {
-        phase: "專業審查",
-        role: "專家",
-        enabled: true,
-      });
-    }
-  }
+  const reviewSteps = normalizeTemplateSteps(data.review);
+  base.review = reviewSteps
+    ? upgradeLegacyV4FlowSteps(reviewSteps)
+    : cloneTemplateSteps(V4_REVIEW_TEMPLATE_STEPS);
   return base;
 }
 
@@ -1148,6 +1235,7 @@ export function resolvePublicTemplateSteps(
   const normalized = normalizePublicApprovalTemplates(publicTemplates ?? undefined);
   if (kind === "制定") return cloneTemplateSteps(normalized.create);
   if (kind === "廢止") return cloneTemplateSteps(normalized.abolish);
+  if (kind === "審閱") return cloneTemplateSteps(normalized.review ?? V4_REVIEW_TEMPLATE_STEPS);
   return cloneTemplateSteps(normalized.revise);
 }
 
@@ -1290,6 +1378,8 @@ export function resolveV4TemplateSteps(
   kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
   publicTemplates?: PublicApprovalTemplates | null,
 ): DocumentApprovalTemplateStep[] {
+  // v1.89.70：審閱不走制定／修訂鏈，另走 5 關短流程（同廢止，不走專家）。
+  if (kind === "審閱") return resolvePublicTemplateSteps(publicTemplates, "審閱");
   const custom = resolveApprovalTemplateSteps(templates, category, subCategory, "v4");
   const isDefault = (steps: DocumentApprovalTemplateStep[]): boolean =>
     JSON.stringify(steps) === JSON.stringify(V4_APPROVAL_TEMPLATE_STEPS);
@@ -1310,8 +1400,15 @@ export function v4TemplateStepsForKind(
   steps: DocumentApprovalTemplateStep[],
   kind: "審閱" | "修訂" | "廢止" | "制定",
 ): DocumentApprovalTemplateStep[] {
-  if (kind === "廢止") {
-    return steps.filter((step) => step.phase === "行政審查");
+  if (kind === "廢止" || kind === "審閱") {
+    // v1.89.70：廢止／審閱只留行政審查關，且不含派工關與組員關
+    // （廢止／審閱 5 關：組長審核→執行幹事→副召集人→召集人→公告）。
+    return steps.filter(
+      (step) =>
+        step.phase === "行政審查" &&
+        effectiveStepWork(step) !== "派工" &&
+        !isMemberStepRole(step.role),
+    );
   }
   return [...steps];
 }
@@ -1632,10 +1729,15 @@ export function normalizeReviewFlowTemplates(raw: unknown): ReviewFlowTemplate[]
  * 會被歸到廢止流程，符合其關卡組成）。
  */
 export interface CategoryFlowSetting {
-  /** 制定／修訂流程（制定與修訂共用，預設 8 關、2 位專家）。 */
+  /** 制定／修訂流程（制定與修訂共用，預設 10 關、2 位專家，v1.89.70）。 */
   createReviseSteps: DocumentApprovalTemplateStep[];
-  /** 廢止流程（預設 4 關、行政鏈 only、無專家）。 */
+  /** 廢止流程（預設 5 關、行政鏈 only、無專家，v1.89.70）。 */
   abolishSteps: DocumentApprovalTemplateStep[];
+  /**
+   * 審閱流程（v1.89.70，Q10 B／Q13：另走短流程，不走專家，關卡同廢止 5 關）。
+   * 未設定（空陣列）時沿用廢止流程／審閱公版，不另存。
+   */
+  reviewSteps?: DocumentApprovalTemplateStep[];
   /**
    * 該類流程維護區（v1.89.68）：流程名詞＋負責人名單，兩流程共用同一套；
    * 帶入模板時把模板的維護區聯集複製進來（複製語義）。舊各類流程無此欄時
@@ -1650,20 +1752,23 @@ function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null 
     if (!steps) return null;
     const abolishOnly = steps.length > 0 && steps.every((step) => step.phase === "行政審查");
     const setting = abolishOnly
-      ? { createReviseSteps: [], abolishSteps: steps }
-      : { createReviseSteps: steps, abolishSteps: [] };
+      ? { createReviseSteps: [], abolishSteps: steps, reviewSteps: [] }
+      : { createReviseSteps: steps, abolishSteps: [], reviewSteps: [] };
     return { ...setting, vocabulary: normalizeFlowVocabulary(undefined, steps) };
   }
   if (!raw || typeof raw !== "object") return null;
   const data = raw as Record<string, unknown>;
   const createReviseSteps = normalizeTemplateSteps(data.createReviseSteps) ?? [];
   const abolishSteps = normalizeTemplateSteps(data.abolishSteps) ?? [];
+  const reviewSteps = normalizeTemplateSteps(data.reviewSteps) ?? [];
   return {
     createReviseSteps,
     abolishSteps,
+    reviewSteps,
     vocabulary: normalizeFlowVocabulary(data.vocabulary, [
       ...createReviseSteps,
       ...abolishSteps,
+      ...reviewSteps,
     ]),
   };
 }
@@ -1706,8 +1811,20 @@ export function resolveCategoryFlowSteps(
   const pickStored = (lookupKey: string): DocumentApprovalTemplateStep[] | null => {
     const stored = settings?.categoryFlows?.[lookupKey];
     if (!stored) return null;
+    // v1.89.70：審閱走短流程——該類有設定審閱流程用它，否則沿用該類廢止流程
+    // （同 5 關）；都沒有才退回審閱公版。
+    if (kind === "審閱") {
+      if (stored.reviewSteps && stored.reviewSteps.length > 0) {
+        return cloneTemplateSteps(upgradeLegacyV4FlowSteps(stored.reviewSteps));
+      }
+      if (stored.abolishSteps && stored.abolishSteps.length > 0) {
+        return cloneTemplateSteps(upgradeLegacyV4FlowSteps(stored.abolishSteps));
+      }
+      return null;
+    }
     const steps = kind === "廢止" ? stored.abolishSteps : stored.createReviseSteps;
-    return steps && steps.length > 0 ? cloneTemplateSteps(steps) : null;
+    // v1.89.70：舊版 v4 8／4 關流程直接更換為新 10／5 關（測試用）。
+    return steps && steps.length > 0 ? cloneTemplateSteps(upgradeLegacyV4FlowSteps(steps)) : null;
   };
   const exact = pickStored(key);
   if (exact) return exact;
@@ -1761,17 +1878,31 @@ export function validateTemplateSteps(
   if (flowVersion === "v4") {
     for (const step of steps) {
       if (step.role === "審查員") {
-        return { ok: false, reason: "「審查員」關已取消，請改用「組員審核」關。" };
+        return { ok: false, reason: "「審查員」關已取消，請改用「組員」關。" };
       }
+      // v1.89.70：負責人維護區已拿掉——負責人（專家除外）直接讀組織人員管理
+      // 的角色／職稱清單，不再核對維護區名單；只核對關卡名詞。
       if (vocabulary) {
         const noun = effectiveStepNoun(step);
         if (!vocabulary.phaseNames.some((item) => item.name === noun)) {
           return { ok: false, reason: `關卡名詞「${noun}」不在流程名詞維護區，請先在維護區新增。` };
         }
-        if (!vocabulary.assignees.includes(step.role)) {
-          return { ok: false, reason: `負責人「${step.role}」不在負責人維護區，請先在維護區新增。` };
-        }
       }
+    }
+    // v1.89.70：工作檢核——公告只能是最後一關（開啟的關卡中，公告只能出現在最後一關）。
+    const enabledSteps = steps.filter((step) => step.enabled);
+    const announceIndexes = enabledSteps
+      .map((step, i) => ({ step, i }))
+      .filter(({ step }) => effectiveStepWork(step) === "公告")
+      .map(({ i }) => i);
+    if (announceIndexes.length > 1) {
+      return { ok: false, reason: "公告關只能有一關。" };
+    }
+    if (announceIndexes.length === 1 && announceIndexes[0] !== enabledSteps.length - 1) {
+      return { ok: false, reason: "公告只能是最後一關。" };
+    }
+    if (announceIndexes.length === 0) {
+      return { ok: false, reason: "最後一關必須是公告（公告只能是最後一關）。" };
     }
   } else {
     const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
@@ -1816,15 +1947,13 @@ export function validateSubCategoryFlowSteps(
     if (flowVersion === "v4") {
       for (const step of steps) {
         if (step.role === "審查員") {
-          return { ok: false, reason: "「審查員」關已取消，請改用「組員審核」關。" };
+          return { ok: false, reason: "「審查員」關已取消，請改用「組員」關。" };
         }
+        // v1.89.70：負責人維護區已拿掉，只核對關卡名詞。
         if (opts?.vocabulary) {
           const noun = effectiveStepNoun(step);
           if (!opts.vocabulary.phaseNames.some((item) => item.name === noun)) {
             return { ok: false, reason: `關卡名詞「${noun}」不在流程名詞維護區，請先在維護區新增。` };
-          }
-          if (!opts.vocabulary.assignees.includes(step.role)) {
-            return { ok: false, reason: `負責人「${step.role}」不在負責人維護區，請先在維護區新增。` };
           }
         }
       }
@@ -1861,8 +1990,11 @@ export function validateSubCategoryFlowSteps(
         return { ok: false, reason: "流程至少須保留兩關「專家」（至少二位專家審查通過），否則無法完成專業審查。" };
       }
     }
-    if (!steps.some((step) => step.enabled && step.role === "組員審核")) {
-      return { ok: false, reason: "流程至少須保留「組員審核」關，否則案件無法分派、永遠走不出待派工狀態。" };
+    if (!steps.some((step) => step.enabled && isMemberStepRole(step.role))) {
+      return { ok: false, reason: "流程至少須保留「組員」關，否則案件無法分派、永遠走不出待派工狀態。" };
+    }
+    if (!steps.some((step) => step.enabled && effectiveStepWork(step) === "派工")) {
+      return { ok: false, reason: "流程至少須保留一關「派工」（組長派工指定組員），否則組員審核關無人可審。" };
     }
     if (!steps.some((step) => step.enabled && step.role === "品管組副召集人")) {
       return { ok: false, reason: "v4 行政鏈至少須保留「品管組副召集人」關（組員→組長→副召集人→召集人→公告）。" };
@@ -2019,10 +2151,13 @@ export function buildApprovalSteps(
       const base: DocumentApprovalStep = {
         phase: step.phase,
         role: step.role,
+        // v1.89.70：工作與專家序號快照進案件（派工／審核／公告、專家1／2）。
+        ...(step.work ? { work: step.work } : {}),
+        ...(step.role === "專家" && step.expertSlot ? { expertSlot: step.expertSlot } : {}),
         decision: "待審核" as const,
         ...(step.phaseName ? { phaseName: step.phaseName } : {}),
       };
-      if (step.role === "審查員" || step.role === "組員審核") return base;
+      if (step.role === "審查員" || isMemberStepRole(step.role)) return base;
       const templateDefault =
         step.defaultAssigneeId?.trim() && step.defaultAssigneeName?.trim()
           ? { assigneeId: step.defaultAssigneeId.trim(), assigneeName: step.defaultAssigneeName.trim() }
@@ -2494,9 +2629,16 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
     )
       ? (row.expertScope as ExpertScope)
       : undefined;
+    const work =
+      row.work === "派工" || row.work === "審核" || row.work === "公告"
+        ? (row.work as StepWork)
+        : undefined;
+    const expertSlot = row.expertSlot === 1 || row.expertSlot === 2 ? row.expertSlot : undefined;
     steps.push({
       phase,
       role,
+      ...(work ? { work } : {}),
+      ...(role === "專家" && expertSlot ? { expertSlot } : {}),
       enabled: row.enabled !== false,
       ...(defaultAssigneeId && defaultAssigneeName
         ? { defaultAssigneeId, defaultAssigneeName }
@@ -2875,13 +3017,23 @@ export function canDecideStep(
           : "此關卡須由此案負責品管組的副召集人審核。",
     };
   }
-  // v3 組員審核關（Q2 A）：有綁定時只認組長指派的組員一人（具名指派已在
-  // 上方 D7 處理）；未指派時無人可審（請組長先派工）。
-  if (scope && step.role === "組員審核") {
+  // v3／v1.89.70 組員審核關（Q2 A）：有綁定時只認組長派工指派的組員一人
+  // （具名指派已在上方 D7 處理）；未指派時無人可審（請組長先派工）。
+  // 新版角色「組員」與舊版「組員審核」皆算（見 isMemberStepRole）。
+  if (scope && isMemberStepRole(step.role)) {
     return { ok: false, reason: "此案組員審核尚未指派，請組長先派工指派組員。" };
   }
-  // v3 公告關（Q5 A）：由負責品管組的召集人手動公告；無綁定舊檔時認召集人角色／職稱。
-  if (step.role === "公告") {
+  // v1.89.70 執行幹事關：該品管組有執行幹事名單時，只認該組的執行幹事
+  // （Q9 A：執行幹事／副召集人／召集人找負責工作小組所屬品管組的人）；
+  // 該組尚未指派執行幹事時退回舊行為（認角色／職稱，見下方舊分支），
+  // 舊案 v1／v2 不卡死。
+  if (scope && step.role === "執行幹事" && (scope.officerIds ?? []).length > 0) {
+    if ((scope.officerIds ?? []).includes(actor.id)) return { ok: true, reason: "" };
+    return { ok: false, reason: "此關卡須由此案負責品管組的執行幹事審核。" };
+  }
+  // v3 公告關（Q5 A）／v1.89.70 公告工作：由負責品管組的召集人手動公告；
+  // 無綁定舊檔時認召集人角色／職稱。舊版公告角色亦算（見 isAnnounceStep）。
+  if (isAnnounceStep(step)) {
     if (scope) {
       if (scope.convenerIds.includes(actor.id)) return { ok: true, reason: "" };
       return {
@@ -2899,7 +3051,7 @@ export function canDecideStep(
   }
   if (!step.assigneeId && (actor.roles.includes(step.role) || (actor.title && actor.title.includes(step.role)) ||
     // v3 組員審核關無綁定時：品管組審查員角色亦可審（與 v1／v2 審查員關同義）。
-    (step.role === "組員審核" && actor.roles.includes(ORG_ROLE_REVIEWER)))) {
+    (isMemberStepRole(step.role) && actor.roles.includes(ORG_ROLE_REVIEWER)))) {
     return { ok: true, reason: "" };
   }
   // v4：副召集人關無綁定舊檔時，認角色／職稱含「品管組副召集人」或「副召集人」者。

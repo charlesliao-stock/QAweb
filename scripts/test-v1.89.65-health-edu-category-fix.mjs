@@ -287,11 +287,11 @@ check("按鈕不寫假稽核：handler 不寫 auditLogs（批次函式簽名不�
   lacks(handler, "auditLog", "handler 不應以假身分寫稽核");
 });
 
-/* ---------------- 6. 版號：升為 1.89.69 ---------------- */
+/* ---------------- 6. 版號：升為 1.89.70 ---------------- */
 
-check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
-  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
+check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

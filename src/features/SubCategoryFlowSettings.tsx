@@ -471,6 +471,7 @@ export default function SubCategoryFlowSettings({
               steps={draft}
               onChange={setDraft}
               vocabulary={flowVocabulary}
+              assigneeOptions={orgAssigneeSuggestions}
             />
             <div className="capa-action-bar">
               <button
@@ -696,7 +697,7 @@ export default function SubCategoryFlowSettings({
             審核流程設定：{flowTarget.label}（模板 key：{flowKey}）
           </h4>
           <p className="settings-note">
-            每類兩個獨立流程：制定／修訂流程（制定與修訂共用）與廢止流程，各自從「審核流程設定」的共通模板複製一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員；模板改了不影響已帶入的流程，須由管理者手動同步。關卡名稱與負責人員由下方維護區的名詞與負責人名單選取（帶入時模板的維護區一併複製進來）。儲存後只寫入此類的兩個流程設定，新案才套用，已送審案件照建案時流程走完。
+            每類兩個獨立流程：制定／修訂流程（制定與修訂共用）與廢止流程，各自從「審核流程設定」的共通模板複製一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員、改工作；模板改成 10 關／5 關後，各類已設好的舊流程直接更換為新流程（測試用），其餘自訂修改仍須由管理者手動同步。關卡名稱由上方維護區的名詞選取（帶入時模板的維護區一併複製進來），負責人員直接讀組織人員管理的角色／職稱清單。儲存後只寫入此類的兩個流程設定，新案才套用；進行中的申請案請直接刪除重測。
           </p>
           {localError && (
             <p className="settings-note" role="alert">
@@ -707,7 +708,6 @@ export default function SubCategoryFlowSettings({
             vocabulary={flowVocabulary}
             onChange={setFlowVocabulary}
             steps={[...createReviseDraft, ...abolishDraft]}
-            orgSuggestions={orgAssigneeSuggestions}
             label={`${flowTarget.label}（${flowKey}）`}
           />
           {renderFlowSection("createRevise")}

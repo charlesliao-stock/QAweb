@@ -427,15 +427,15 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡改走
     reviewFormMatrix: lib.buildDefaultReviewFormMatrix(LABELS).slice(0, 1),
   });
   assert(after.reviewFormMatrix.length === 1, "只寫矩陣應寫入新值");
-  assert(after.templates["照護標準"].length === 8, "只寫矩陣不應動到關卡");
+  assert(after.templates["照護標準"].length === 10, "只寫矩陣不應動到關卡");
   assert(eq(after.review.remindDaysBefore, [30]), "只寫矩陣不應動到修審提醒");
   assert(eq(after.categories, ["護理指標", "專科照護標準"]), "只寫矩陣不應動到文件類別");
 });
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
-  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
+  assert(versionTs.includes('VERSION = "1.89.70"'), "src/version.ts 應為 1.89.70");
+  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
 });
 
 console.log(`\nPASS ${pass} checks`);

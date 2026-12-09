@@ -893,6 +893,8 @@ export function resolveStepAssigneeDefaults(
     switch (step.role) {
       case "審查員":
       case "組員審核":
+      case "組員":
+        // v1.89.70：組員關不推導（維持組長派工指派，派工關指定後才具名）。
         return empty;
       case "專家":
         return empty;
@@ -952,6 +954,7 @@ export function stepHasCandidate(
   switch (step.role) {
     case "審查員":
     case "組員審核":
+    case "組員":
       // 組員審核只認具名指派（組長派工）；無 scope（舊案未綁定）時退回角色制。
       return scope ? false : hasTitleOrRole("品管組審查員") || hasTitleOrRole("審查員") || hasTitleOrRole("組員審核");
     case "組長":
@@ -1153,4 +1156,28 @@ export function confirmMigration(
     orgMigrationConfirmedAt: nowISO,
     orgMigrationConfirmedBy: actorId,
   };
+}
+
+/**
+ * 批次完成審閱執行資格（v1.89.70，Q13）：由品管組內「執行幹事級以上」
+ * 人員執行——品管組執行幹事、品管組副召集人、品管組召集人（角色或職稱
+ * 含該名者皆算），或系統管理員。組長／組員不可執行批次審閱。
+ */
+export function canBatchCompleteReview(actor: {
+  isAdmin?: boolean;
+  roles?: string[];
+  title?: string;
+}): boolean {
+  if (actor.isAdmin) return true;
+  const names = [...(actor.roles ?? []), actor.title ?? ""];
+  return names.some((name) => {
+    if (!name) return false;
+    // 單位層級（單位召集人／單位執行幹事）非品管組層級，不算在內。
+    if (name.includes("單位")) return false;
+    return (
+      name.includes("執行幹事") ||
+      name.includes("副召集人") ||
+      name.includes("召集人")
+    );
+  });
 }

@@ -4,7 +4,7 @@
  * A1. 確認事項只呈現與該文件類別相關的項目（子類篩選），不呈現不適用選項；
  *     進度按顯示的適用項目計算（全部勾選完才算完成）。
  * A2. 派工／審核一次只呈現一件；完成後回到列表，不自動跳下一件。
- * A3. 審核意見通過與要求修改都要留（核准無意見擋下，公告關除外）；
+ * A3. 審核意見：v1.89.70 起通過時非必填、退回時必填（公告關除外）；
  *     要求回覆時呈現審查結果；申請人回覆說明與附件為選填。
  * B1（Q1 A）. firestore.rules：召集人可直接發站內公告（建立放寬到召集人，刪除仍限管理員）。
  * B2（Q2 A）. 院外專家代寫：專家關未具名指派時（簽名模式）幹事可代寫簽核；
@@ -222,11 +222,15 @@ check("A1：進度按顯示的適用項目計算——專科案確認分母為 9
 
 /* ---------------- A3. 審核意見必填／公告關除外／回覆選填 ---------------- */
 
-check("A3：核准時未填審核意見擋下（通過與要求修改皆須留）；填寫後放行", () => {
+check("A3：核准時審核意見非必填（v1.89.70）；退回時必填", () => {
   const item = submitV3(makeCase("修訂"));
-  const blocked = decideNote(item, 0, "1008", "");
-  assert(blocked.ok === false, "核准無審核意見應擋下");
-  assert(blocked.reason.includes("審核意見"), `擋下原因應提及審核意見，實為：${blocked.reason}`);
+  const okEmpty = decideNote(item, 0, "1008", "");
+  assert(okEmpty.ok, `核准無審核意見應放行（通過非必填）：${okEmpty.reason}`);
+  const scope = scopeOf(makeDoc());
+  const retBlocked = lib.decideCaseStep(item, 0, actorOf("1008"), "退回", "", scope, undefined, users);
+  assert(retBlocked.ok === false && retBlocked.reason.includes("退回"), `退回無原因應擋下：${retBlocked.reason}`);
+  const retOk = lib.decideCaseStep(item, 0, actorOf("1008"), "退回", "內容不完整", scope, undefined, users);
+  assert(retOk.ok, `退回填寫原因應成功：${retOk.reason}`);
   const ok = decideNote(item, 0, "1008", "同意，內容完整。");
   assert(ok.ok, `填寫審核意見後核准應成功：${ok.reason}`);
 });
@@ -322,7 +326,7 @@ check("A2／Q5／B2：審核作業頁單件檢視＋審核通過勾選＋共用�
   assert(page.includes("← 回列表"), "展開單件時應有「回列表」按鈕");
   assert(page.includes("一次只呈現一件"), "頁面應說明一次只呈現一件");
   assert(page.includes("審核通過"), "決定區應有「審核通過」勾選項（Q5 A）");
-  assert(page.includes("審核意見（通過與要求修改皆須填寫）"), "意見欄應標明通過與要求修改皆須填寫");
+  assert(page.includes("審核意見（通過時非必填、退回時必填）"), "意見欄應標明通過時非必填、退回時必填（v1.89.70）");
   assert(page.includes("手寫簽名（與打字擇一）"), "專家簽核應提供手寫簽名欄（B2 代寫）");
   assert(page.includes("院外專家無職編時，由申請人"), "代寫說明應出現在簽名欄（v1.89.55 Q4：改由申請人代寫）");
   assert(page.includes("回覆說明（選填）"), "回覆說明應標為選填（A3）");
@@ -361,9 +365,9 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
 
 check("版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.69"'), "src/version.ts 應為 1.89.69");
+  assert(version.includes('VERSION = "1.89.70"'), "src/version.ts 應為 1.89.70");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.69", "package.json 應為 1.89.69");
+  assert(pkg.version === "1.89.70", "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

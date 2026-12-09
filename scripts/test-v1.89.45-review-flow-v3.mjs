@@ -15,8 +15,9 @@
  *    派工（須等專業審查全過、目前待審為組員審核關）→組員審核→組長→召集人→
  *    副主任→公告（公告關核准才核准生效，announceStatus 已公告、管道 KM＋站內公告）。
  * 7. 回覆循環：組員審核要求修改→申請人回覆→原組員審核；組長指定回覆組員、
- *    召集人指定回覆組長時，回覆後回到組員關（中間已核准關重置）；專家需修改
- *    回到專家關；錯誤指定／非指定者回覆／重複要求皆擋下；整鏈重置退回不被復用。
+ *    召集人指定回覆組長時，v1.89.70 起回覆後回到要求的那一關（同一負責人重審，
+ *    不再回到組員關）；專家需修改回到專家關；錯誤指定／非指定者回覆／重複要求
+ *    皆擋下；整鏈重置退回不被復用。
  * 8. 附件欄位契約：加入成功、欄位齊全；無效關卡／已結案擋下。
  * 9. 待派工／待回覆待辦（isCasePendingFor／isCaseAwaitingAssignment）。
  * 10. normalize：v3 保留、缺 flowVersion 視為 v1（fallback 不動）、待回覆保留。
@@ -417,36 +418,40 @@ check("回覆循環：組員審核要求修改→申請人回覆→原組員審�
   assert(item.approvalSteps[4].role === "組長" && lib.currentCaseStepIndex(item) === 4, "組員通過後應進組長審核");
 });
 
-check("回覆循環：組長指定回覆組員、召集人指定回覆組長，回覆後皆回到組員關", () => {
-  let item = submitV3(makeCase("修訂").reviewCase);
-  item = decide(item, 0, "1008");
-  item = decide(item, 1, "1009");
-  item = decide(item, 2, "1002", { title: "督導" });
-  item = lib.assignCaseReviewer(item, { id: "1004", name: "張組長" }, { id: "1006", name: "趙組員" }, users).reviewCase;
-  item = decide(item, 3, "1006");
-  item = decide(item, 4, "1004");
+check("回覆循環：組長／召集人要求修改，回覆後回到要求的那一關（v1.89.70）", () => {
   const scope = scopeOf(makeDoc());
-  // 召集人指定回覆組長：回覆後回到組員關（組員＋組長兩關重置）。
+  const walkTo = (index) => {
+    let item = submitV3(makeCase("修訂").reviewCase);
+    item = decide(item, 0, "1008");
+    item = decide(item, 1, "1009");
+    item = decide(item, 2, "1002", { title: "督導" });
+    item = lib.assignCaseReviewer(item, { id: "1004", name: "張組長" }, { id: "1006", name: "趙組員" }, users).reviewCase;
+    item = decide(item, 3, "1006");
+    if (index >= 4) item = decide(item, 4, "1004");
+    return item;
+  };
+  // 召集人指定回覆組長：回覆後回到召集人自己的關（組員＋組長兩關維持核准，不重置）。
+  let item = walkTo(4);
   const requested = lib.requestCaseRevision(item, 5, actorOf("1001"), "組長", "請組長說明", scope);
   assert(requested.ok, `召集人指定回覆組長應成功：${requested.reason}`);
   item = requested.reviewCase;
-  assert(item.replyPending.returnStepIndex === 3, "召集人指定回覆後應回到組員審核關");
+  assert(item.replyPending.returnStepIndex === 5, "召集人指定回覆後應回到召集人自己的關");
   const replied = lib.submitCaseReply(item, { id: "1004", name: "張組長" }, "已說明");
   assert(replied.ok, `組長回覆應成功：${replied.reason}`);
   item = replied.reviewCase;
-  assert(item.approvalSteps[3].decision === "待審核" && item.approvalSteps[4].decision === "待審核", "組員＋組長兩關應重置重審");
-  assert(lib.currentCaseStepIndex(item) === 3, "回覆後目前待審應為組員審核關");
-  // 組長指定回覆組員：組員通過後輪到組長關，由組長要求修改指定回覆組員。
-  item = decide(item, 3, "1006");
+  assert(item.approvalSteps[3].decision === "核准" && item.approvalSteps[4].decision === "核准", "組員＋組長兩關應維持核准（不重置）");
+  assert(lib.currentCaseStepIndex(item) === 5, "回覆後目前待審應為召集人關");
+  // 組長指定回覆組員：回覆後回到組長自己的關（組員關維持核准）。
+  item = walkTo(3);
   const requested2 = lib.requestCaseRevision(item, 4, actorOf("1004"), "組員", "請組員補件", scope);
   assert(requested2.ok, `組長指定回覆組員應成功：${requested2.reason}`);
   item = requested2.reviewCase;
-  assert(item.replyPending.returnStepIndex === 3, "組長指定回覆組員後應回到組員審核關");
+  assert(item.replyPending.returnStepIndex === 4, "組長指定回覆組員後應回到組長自己的關");
   const replied2 = lib.submitCaseReply(item, { id: "1006", name: "趙組員" }, "已補件");
   assert(replied2.ok, `組員回覆應成功：${replied2.reason}`);
   item = replied2.reviewCase;
-  assert(item.approvalSteps[3].decision === "待審核" && item.approvalSteps[4].decision === "待審核", "組員回覆後組員關應重置、組長關維持待審核");
-  assert(lib.currentCaseStepIndex(item) === 3, "回覆後目前待審應為組員審核關");
+  assert(item.approvalSteps[3].decision === "核准" && item.approvalSteps[4].decision === "待審核", "組員關應維持核准、組長關維持待審核");
+  assert(lib.currentCaseStepIndex(item) === 4, "回覆後目前待審應為組長關");
 });
 
 check("回覆循環：專家需修改回到專家關；公告關不可要求修改", () => {

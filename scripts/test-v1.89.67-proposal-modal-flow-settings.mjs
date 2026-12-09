@@ -382,8 +382,8 @@ check("流程設定頁：兩張卡並排、流程圖編號圓圈、編輯按鈕�
   has(flowPage, "＋ 新增流程模板", "應有新增流程模板按鈕");
   has(
     flowPage,
-    "模板更新不會自動改動已帶入各類的流程；既有送審案件維持原流程。",
-    "底部應有模板更新不影響已帶入流程的提示",
+    "模板改成 10 關／5 關後，各類已設好的舊流程直接更換為新流程（測試用）",
+    "底部應有模板改 10／5 關後各類舊流程直接更換的提示（v1.89.70）",
   );
   lacks(flowPage, "帶入審核流程", "不應再有舊版「帶入審核流程」按鈕");
   has(reviewCss, ".flow-cards", "流程卡並排應有樣式");
@@ -445,11 +445,11 @@ check("審核表設定頁：底部未儲存變更提示列（取消變更／儲�
   has(reviewCss, ".matrix-na-toggle", "不適用開關應有樣式");
 });
 
-/* ---------------- 8. 版號 1.89.69 ---------------- */
+/* ---------------- 8. 版號 1.89.70 ---------------- */
 
-check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
-  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
+check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

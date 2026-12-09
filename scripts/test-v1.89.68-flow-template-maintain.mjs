@@ -18,7 +18,7 @@
  * 8. 帶入複製語義：模板維護區深拷貝、帶入時聯集複製，模板改了不影響已帶入的。
  * 9. 廢止保留自訂行政負責人：廢止裁切與建案皆以段別判定，不再用寫死角色清單。
  * 10. v4 仍擋已取消的審查員關；v2 白名單路徑不變。
- * 11. 版號 1.89.69。
+ * 11. 版號 1.89.70。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -108,7 +108,7 @@ function customSteps() {
     { phase: "專業審查", role: "專家", enabled: true },
     { phase: "專業審查", role: "督導", enabled: true },
     { phase: "行政審查", role: "組員審核", enabled: true },
-    { phase: "行政審查", role: "組長", enabled: true },
+    { phase: "行政審查", role: "組長", work: "派工", enabled: true },
     { phase: "行政審查", role: "品管組副召集人", enabled: true },
     { phase: "行政審查", role: "品管組召集人", enabled: true },
     { phase: "行政審查", role: "品管組執行秘書", enabled: true },
@@ -217,12 +217,14 @@ check("負責人增刪：自訂負責人可新增、重複不重複收、關卡�
   assert(vocab.assignees.includes("專家"), "專家應補進維護區（有已存名單時保留原順序、補在後面）");
 });
 
-check("負責人維護區 UI：新增負責人欄、組織建議 chips、刪除按鈕", () => {
-  has(vocabEditorSrc, "新增負責人，例如 品管組執行秘書", "應有新增負責人輸入框");
-  has(vocabEditorSrc, "從組織角色／職稱加入", "應有組織角色／職稱建議 chips");
-  has(vocabEditorSrc, "刪除負責人", "應有刪除負責人按鈕");
+check("負責人維護區已拿掉（v1.89.70）：無新增負責人欄、無建議 chips、無刪除按鈕", () => {
+  lacks(vocabEditorSrc, "新增負責人，例如 品管組執行秘書", "不應再有新增負責人輸入框");
+  lacks(vocabEditorSrc, "從組織角色／職稱加入", "不應再有組織角色／職稱建議 chips");
+  lacks(vocabEditorSrc, "刪除負責人", "不應再有刪除負責人按鈕");
+  has(vocabEditorSrc, "負責人不在此維護", "維護區應說明負責人改讀組織清單");
   has(flowPage, "useOrgMeta", "模板頁應讀組織角色／職稱");
   has(flowPage, "orgAssigneeSuggestions", "模板頁應組負責人建議清單");
+  has(flowPage, "assigneeOptions={orgAssigneeSuggestions}", "模板頁應把組織清單傳給編輯器");
   has(subCatFlowSrc, "useOrgMeta", "各類流程頁亦應讀組織角色／職稱");
 });
 
@@ -247,8 +249,8 @@ check("新增關卡 UI：名稱與負責人員皆為維護區下拉、不再用�
   has(flowEditorSrc, "新增關卡負責人員", "新增關卡應有負責人員下拉");
   has(flowEditorSrc, "optgroup", "關卡名稱下拉應按段別分組");
   has(flowEditorSrc, "關卡名稱（流程名詞）", "單關設定應有關卡名稱下拉");
-  has(flowEditorSrc, "負責人員（流程維護區）", "單關設定應有負責人員下拉");
-  has(flowEditorSrc, "canUseTriple", "新增／改關應以三元組去重（專家同組最多 2 關）");
+  has(flowEditorSrc, "負責人員（組織角色／職稱）", "單關設定應有負責人員下拉（v1.89.70：改讀組織清單）");
+  has(flowEditorSrc, "canUseTriple", "新增／改關應以四元組去重（含工作；專家同組最多 2 關）");
   has(documentsSrc, "只擋已取消的審查員關", "v4 解析／建案只擋審查員關");
 });
 
@@ -274,26 +276,26 @@ check("刪除使用中的名稱／負責人被擋：編輯器按鈕停用＋註�
 check("關卡增減後編號重排：顯示名稱依順序編號，刪／移後跟著重排", () => {
   const steps = customSteps();
   assert(
-    lib.formatTemplateStepName(steps[0], 0) === "第 1 關 · 初審 · 專家",
-    "第 1 關應顯示初審",
+    lib.formatTemplateStepName(steps[0], 0) === "第 1 關 · 初審 · 專家 · 審核",
+    "第 1 關應顯示初審與工作",
   );
   assert(
-    lib.formatTemplateStepName(steps[8], 8) === "第 9 關 · 行政審查 · 公告",
-    "第 9 關應顯示公告",
+    lib.formatTemplateStepName(steps[8], 8) === "第 9 關 · 行政審查 · 公告 · 公告",
+    "第 9 關應顯示公告與工作",
   );
   const removed = steps.filter((_, idx) => idx !== 0);
   assert(
-    lib.formatTemplateStepName(removed[0], 0) === "第 1 關 · 專業審查 · 專家",
+    lib.formatTemplateStepName(removed[0], 0) === "第 1 關 · 專業審查 · 專家 · 審核",
     "刪第 1 關後原第 2 關變第 1 關",
   );
   assert(
-    lib.formatTemplateStepName(removed[7], 7) === "第 8 關 · 行政審查 · 公告",
+    lib.formatTemplateStepName(removed[7], 7) === "第 8 關 · 行政審查 · 公告 · 公告",
     "刪關後總數 9 變 8，末關編號跟著變",
   );
   const moved = [...steps];
   [moved[7], moved[8]] = [moved[8], moved[7]];
   assert(
-    lib.formatTemplateStepName(moved[7], 7) === "第 8 關 · 行政審查 · 公告",
+    lib.formatTemplateStepName(moved[7], 7) === "第 8 關 · 行政審查 · 公告 · 公告",
     "上移後編號跟著重排",
   );
   assert(lib.effectiveStepNoun(steps[0]) === "初審", "有效名詞為初審");
@@ -372,7 +374,7 @@ check("各類流程帶入 UI：維護區隨流程儲存、帶入時聯集複製"
 
 check("廢止保留自訂行政負責人：裁切與建案皆以段別判定", () => {
   const cut = lib.v4TemplateStepsForKind(customSteps(), "廢止");
-  assert(cut.length === 6, `廢止應留 6 關行政段，實際 ${cut.length}`);
+  assert(cut.length === 4, `廢止應留 4 關行政段（不含組員審核關與派工關），實際 ${cut.length}`);
   assert(cut.some((s) => s.role === "品管組執行秘書"), "自訂行政負責人應保留");
   assert(cut.every((s) => s.phase === "行政審查"), "廢止只留行政段");
   has(reviewCasesSrc, "step.phase === \"行政審查\"", "廢止建案應以段別過濾");
@@ -427,11 +429,11 @@ check("v4 仍擋已取消的審查員關；v2 白名單路徑不變", () => {
   assert(!sub.ok, "廢止路徑缺組長關仍應擋下");
 });
 
-/* ---------------- 11. 版號 1.89.69 ---------------- */
+/* ---------------- 11. 版號 1.89.70 ---------------- */
 
-check("版號升為 1.89.69：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.69"', "src/version.ts 應為 1.89.69");
-  has(packageJson, '"version": "1.89.69"', "package.json 應為 1.89.69");
+check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.70"', "src/version.ts 應為 1.89.70");
+  has(packageJson, '"version": "1.89.70"', "package.json 應為 1.89.70");
 });
 
 console.log(`\n${pass} checks passed`);

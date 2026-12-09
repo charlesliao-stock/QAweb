@@ -36,6 +36,7 @@ import {
 } from "../components/ui";
 import { getFirebaseDb } from "../lib/firebase";
 import { useAuth } from "../lib/auth";
+import { canBatchCompleteReview } from "../lib/orgStructure";
 import { usePermissions } from "../lib/usePermissions";
 import {
   DEFAULT_INDICATOR_SUBCATEGORIES,
@@ -2379,7 +2380,7 @@ export function IndicatorsPage({
 
   // v1.89.50：批次審閱——所選指標的審閱日期一次寫入指定日期（標記為已審閱）。
   const confirmBatchReview = async () => {
-    if (!user || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
+    if (!user || !canBatchReview || selectedIndicators.length === 0 || !batchReviewDate || batchBusy) return;
     setBatchBusy(true);
     try {
       const db = getFirebaseDb();
@@ -2410,6 +2411,13 @@ export function IndicatorsPage({
   // v1.89.61，Q4 A：提出制定與總覽頁同一寫入權限（管理員或品管組執行幹事）。
   const canProposeReview =
     isAdmin || (user?.roles ?? []).includes("品管組執行幹事");
+  // v1.89.70（規格 6）：批次完成審閱的執行者為品管組內執行幹事級以上
+  // （執行幹事、副召集人、召集人）或管理員。
+  const canBatchReview = canBatchCompleteReview({
+    roles: user?.roles ?? [],
+    title: user?.title ?? "",
+    isAdmin,
+  });
 
   return (
     <>
@@ -2522,7 +2530,7 @@ export function IndicatorsPage({
       {view.kind === "list" && queried && (
         <div className="doc-batch-bar">
           <span>已選取 {selectedIds.size} 筆</span>
-          <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => setBatchReviewOpen(true)}>批次審閱</button>
+          <button type="button" className="button button-outline button-sm" disabled={selectedIds.size === 0 || batchBusy || !canBatchReview} onClick={() => setBatchReviewOpen(true)} title={canBatchReview ? "" : "批次審閱須由品管組內執行幹事級以上人員執行"}>批次審閱</button>
           <button type="button" className="button button-danger button-sm" disabled={selectedIds.size === 0 || batchBusy} onClick={() => void openBatchDelete()}>批次刪除</button>
           {selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的指標。</small>}
         </div>
@@ -3279,7 +3287,7 @@ export function IndicatorsPage({
           {selectedIndicators.length > 0 && <p><small>{selectedIndicators.map((item) => `${item.code} ${item.name}`).join("、")}</small></p>}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setBatchReviewOpen(false)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmBatchReview()} disabled={batchBusy || !canBatchReview || selectedIndicators.length === 0 || !batchReviewDate}>{batchBusy ? "更新中…" : `確認更新 ${selectedIndicators.length} 筆審閱日期`}</button>
           </div>
         </Modal>
       )}
