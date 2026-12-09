@@ -116,16 +116,21 @@ check("3. 排版不變：關卡名稱欄寬 150px、矩陣可橫捲、流程／�
   has(reviewFormSettingsPage, "matrix-group-text", "關卡名稱輸入框樣式應保留");
 });
 
-/* ---------- 4. 其他頁的套用功能不受影響 ---------- */
-check("4. 其他頁的套用功能不受影響：審核設定頁「套用公版」仍在", () => {
-  has(reviewSettingsPage, "套用公版", "審核設定頁的套用公版功能應保留（本次只清矩陣頁關卡名稱欄）");
-  has(reviewSettingsPage, "套用公版種類", "套用公版下拉應保留");
+/* ---------- 4. 套用公版已由獨立流程設定取代 ---------- */
+// v1.89.63：審核設定頁的公版區已移除；共通流程模板改由獨立「審核流程設定」頁
+// 維護，各類在設定負責小組內點「帶入審核流程」複製一份再個別設定。
+check("4. 套用公版已移除：改由獨立審核流程設定＋各類帶入", () => {
+  lacks(reviewSettingsPage, "套用公版", "審核設定頁不應再有套用公版功能（v1.89.63 已移除公版區）");
+  const flowSettingsPage = read("src/features/ReviewFlowSettingsPage.tsx");
+  has(flowSettingsPage, "ApprovalStepsEditor", "獨立審核流程設定頁應有 ApprovalStepsEditor");
+  const subCategoryFlowSettings = read("src/features/SubCategoryFlowSettings.tsx");
+  has(subCategoryFlowSettings, "帶入審核流程", "設定負責小組內應有「帶入審核流程」");
 });
 
 /* ---------- 5. 版號 ---------- */
-check("版號：v1.89.59（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.60");
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.60");
+check("版號：v1.89.63（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

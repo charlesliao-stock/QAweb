@@ -3,7 +3,7 @@
  * 需求檔 goals/goal/hidden_files/review_flow_v4_20261209.md。
  *
  * 1. v4 公版（Q1／Q7／Q10）：修訂 8 關＝專家→專家→督導→組員審核→組長→
- *    品管組副召集人→品管組召集人→公告；制定 7 關（專家 1 位）；廢止 4 關
+ *    品管組副召集人→品管組召集人→公告；制定 8 關（專家 2 位，v1.89.63 Q2 B）；廢止 4 關
  *    （行政鏈 only）；白名單含副召集人、仍可選副主任（副主任不在預設鏈）。
  * 2. 公版解析（Q8 B）：類別自訂模板優先於公版；未自訂依案由取公版。
  * 3. 指標分開設定生效（已知失效修復）：IndicatorOverviewPage 建案改走
@@ -185,7 +185,7 @@ check("v4 公版：修訂 8 關行政鏈為組員→組長→副召集人→召�
   assert(!lib.V4_REVISION_TEMPLATE_STEPS.some((s) => s.role === "副主任"), "v4 預設鏈不應含副主任");
   assert(lib.V4_APPROVAL_TEMPLATE_STEP_KEYS.includes("行政審查／品管組副召集人"), "v4 白名單應含副召集人");
   assert(lib.V4_APPROVAL_TEMPLATE_STEP_KEYS.includes("行政審查／副主任"), "v4 範本仍可選副主任");
-  assert(eq(lib.V4_CREATE_TEMPLATE_STEPS.map((s) => s.role), ["專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"]), "制定應為 7 關、專家 1 位");
+  assert(eq(lib.V4_CREATE_TEMPLATE_STEPS.map((s) => s.role), ["專家", "專家", "督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"]), "制定應為 8 關、專家 2 位（v1.89.63 Q2 B）");
   assert(eq(lib.V4_ABOLISH_TEMPLATE_STEPS.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "廢止應為行政鏈 only 4 關");
 });
 
@@ -196,7 +196,7 @@ check("v4 檢核：缺副召集人／缺第 2 位專家擋下；廢止路徑通�
   const oneExpert = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS).map((s, i) => ({ ...s, enabled: i !== 1 }));
   assert(!lib.validateSubCategoryFlowSteps(oneExpert, { flowVersion: "v4" }).ok, "專家只剩一關應擋下");
   assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS), { flowVersion: "v4", kind: "廢止", abolishPath: true }).ok, "廢止 4 關應通過廢止路徑檢核");
-  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS), { flowVersion: "v4", kind: "制定" }).ok, "制定 7 關應通過制定檢核");
+  assert(lib.validateSubCategoryFlowSteps(lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS), { flowVersion: "v4", kind: "制定" }).ok, "制定 8 關應通過制定檢核");
 });
 
 /* ---------------- 2. 公版解析（Q8 B） ---------------- */
@@ -207,7 +207,7 @@ check("Q8 B：類別自訂模板優先於公版；未自訂依案由取公版", 
   const resolved = lib.resolveV4TemplateSteps({ "照護標準": custom }, "照護標準", "", "修訂");
   assert(resolved.length === 9 && resolved[5].role === "副主任", "類別自訂（公版＋副主任）應優先於公版");
   assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "修訂").length === 8, "未自訂修訂應取公版 8 關");
-  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "制定").length === 7, "未自訂制定應取公版 7 關");
+  assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "制定").length === 8, "未自訂制定應取公版 8 關");
   assert(lib.resolveV4TemplateSteps({}, "照護標準", "", "廢止").length === 4, "未自訂廢止應取公版 4 關");
   assert(eq(lib.deriveCategoryTemplateFromPublic("修訂").map((s) => s.role), lib.V4_REVISION_TEMPLATE_STEPS.map((s) => s.role)), "套用公版應複製修訂鏈");
 });
@@ -443,9 +443,9 @@ check("UI：文件頁提出 Modal 修訂選填＋修訂時負責組別唯讀＋�
   has(page, "需要修改對應護理指標", "文件頁應有對應指標勾選");
 });
 
-check("UI：指標頁建案走分開設定解析＋修訂選填＋v4", () => {
+check("UI：指標頁建案走各類帶入流程解析＋修訂選填＋v4", () => {
   const page = read("src/features/IndicatorOverviewPage.tsx");
-  has(page, "resolveIndicatorApprovalTemplateSteps", "指標頁建案應走分開設定解析");
+  has(page, "resolveCategoryFlowSteps", "指標頁建案應走各類帶入流程解析（v1.89.63，未帶入退回獨立流程模板）");
   has(page, "flowVersion: \"v4\"", "指標頁建案應明確傳 v4");
   has(page, "修訂內容與理由（選填）", "指標頁修訂欄應標示選填");
   lacks(page, "setReviewFormImpact", "指標頁不應再有影響範圍 state 寫入");
@@ -459,14 +459,16 @@ check("UI：審核作業 wizard 走 v4 五關＋副召集人回覆對象＋申�
   has(page, "由申請人代寫", "院外專家代寫說明應改為申請人代寫");
 });
 
-check("UI：關卡編輯器 v4 白名單含副召集人；設定頁套用 v4 公版（v1.89.56：關卡編輯器已搬至審核設定頁）", () => {
+check("UI：關卡編輯器 v4 白名單含副召集人；獨立流程設定頁套用 v4 模板（v1.89.63：公版區已移出審核設定頁）", () => {
   const editor = read("src/features/ApprovalStepsEditor.tsx");
   has(editor, "品管組副召集人", "關卡編輯器應可新增副召集人關");
   has(editor, "V4_APPROVAL_TEMPLATE_STEPS", "關卡編輯器預設應走 v4 公版");
+  const flowSettings = read("src/features/ReviewFlowSettingsPage.tsx");
+  // v1.89.63：共通流程模板改由獨立「審核流程設定」頁維護（常數 V4_APPROVAL_TEMPLATE_STEPS 留在 documents.ts 內部）。
+  has(flowSettings, "normalizeReviewFlowTemplates", "獨立審核流程設定頁應以 v4 模板為預設（未存過補三個預設模板）");
+  has(flowSettings, "ApprovalStepsEditor", "獨立審核流程設定頁應沿用 ApprovalStepsEditor");
   const reviewSettings = read("src/features/ReviewSettingsPage.tsx");
-  // v1.89.56：審核設定頁改走 resolveV4TemplateSteps 解析公版（常數 V4_APPROVAL_TEMPLATE_STEPS 留在 documents.ts 內部）。
-  has(reviewSettings, "resolveV4TemplateSteps", "審核設定頁應以 v4 公版為預設");
-  has(reviewSettings, "審核流程公版", "審核設定頁應有審核流程公版區");
+  lacks(reviewSettings, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區（v1.89.63 已移除）");
   const docSettings = read("src/features/DocumentSettingsPage.tsx");
   lacks(docSettings, "V4_APPROVAL_TEMPLATE_STEPS", "v1.89.56：文件設定頁不應再有審核關卡編輯（已搬至審核設定）");
   const indSettings = read("src/features/IndicatorSettingsPage.tsx");
@@ -475,9 +477,9 @@ check("UI：關卡編輯器 v4 白名單含副召集人；設定頁套用 v4 公
 
 check("版號：v1.89.58", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.60"', "src/version.ts 應為 1.89.56");
+  has(version, '"1.89.63"', "src/version.ts 應為 1.89.63");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.56");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

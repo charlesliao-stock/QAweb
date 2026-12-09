@@ -554,18 +554,16 @@ check("接線：wizard 讀案內 reviewFormFields 快照（三組開關）", () 
   assert(!myReview.includes("resolveReviewFormFields"), "待我審核頁不得再用舊 wizard resolveReviewFormFields");
 });
 
-/* ---------------- 10. 提出後自動展開 wizard（修復提出修訂不跳表） ---------------- */
+/* ---------------- 10. 提出後不自動展開 wizard（v1.89.63 Q1 A：提案已填完審核表） ---------------- */
 
-check("提出後導向：文件／指標送出成功後呼叫 onGoToReview（新建案件 id）", () => {
+check("提出後導向：文件／指標送出成功後不再自動呼叫 onGoToReview（留管理頁／進度查詢）", () => {
   const docs = readFileSync(join(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   const overview = readFileSync(join(ROOT, "src/features/IndicatorOverviewPage.tsx"), "utf8");
   for (const [name, text] of [["文件管理頁", docs], ["指標總覽頁", overview]]) {
     assert(text.includes("onGoToReview?: (caseId?: string) => void"), `${name} 應宣告 onGoToReview(caseId?)`);
-    assert(text.includes("onGoToReview?.(caseToSave.id)"), `${name} 送出成功後應以新建案件 id 呼叫 onGoToReview`);
+    assert(!text.includes("onGoToReview?.(caseToSave.id)"), `${name} 送出成功後不應再以新建案件 id 呼叫 onGoToReview`);
+    assert(text.includes("審核表已在提案時完成"), `${name} 送出訊息應說明審核表已在提案時完成`);
   }
-  // 送出成功才導向：失敗分支（setError 後 return）不得出現在導向呼叫之前。
-  assert(docs.indexOf("onGoToReview?.(caseToSave.id)") > docs.indexOf("setReviewFormTarget(null)"), "文件頁應先關 modal 再導向");
-  assert(overview.indexOf("onGoToReview?.(caseToSave.id)") > overview.indexOf("setReviewFormTarget(null)"), "指標頁應先關 modal 再導向");
 });
 
 check("提出後導向：App 把 goToReview 傳給文件／指標頁，待我審核頁接 initialOpenCaseId", () => {

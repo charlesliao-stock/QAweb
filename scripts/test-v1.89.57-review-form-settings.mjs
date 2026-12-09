@@ -10,7 +10,7 @@
  * 1. 獨立項目：新 PageId review-form-settings、權限 page.admin（同審核設定，
  *    不新增權限鍵）、側邊欄審核作業區在審核設定之後、為該區最後一項、
  *    App 渲染獨立頁、頁首文案、頁內 isAdmin 再擋一次。
- * 2. 移出：審核設定頁剩五區，無第 6 區（無標題、無彈窗、無舊寫入），
+ * 2. 移出：審核設定頁剩三區，無第 6 區（無標題、無彈窗、無舊寫入），
  *    儲存改欄位級合併、不把矩陣／舊值寫回或清空。
  * 3. 表格五欄：五個欄標題皆在；刪除／新增確認項目／恢復 Word 2024 預設／
  *    儲存設定按鈕皆在；關卡名稱為八群下拉選（非自由文字，初步版不開放自訂群組名）。
@@ -144,11 +144,11 @@ check("1. 獨立項目：新 PageId＋管理員權限＋側邊欄在審核設定
   );
 });
 
-/* ---------- 2. 移出：審核設定頁剩五區 ---------- */
-check("2. 移出：審核設定頁剩五區，無第 6 區、無舊寫入", () => {
+/* ---------- 2. 移出：審核設定頁剩三區 ---------- */
+check("2. 移出：審核設定頁剩三區，無第 6 區、無舊寫入", () => {
   has(reviewSettingsPage, "負責小組", "審核設定頁應有負責小組區");
-  has(reviewSettingsPage, "審核流程公版", "審核設定頁應有審核流程公版區");
-  has(reviewSettingsPage, "每類別審核關卡", "審核設定頁應有每類別審核關卡區");
+  lacks(reviewSettingsPage, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區（v1.89.63 已移除）");
+  lacks(reviewSettingsPage, "<h2>每類別審核關卡</h2>", "審核設定頁不應再有每類別審核關卡區（v1.89.63 已移除）");
   has(reviewSettingsPage, "指標送審方式", "審核設定頁應有指標送審方式區");
   has(reviewSettingsPage, "修審提醒設定", "審核設定頁應有修審提醒單一設定區");
   lacks(reviewSettingsPage, "<h2>審核表設定</h2>", "審核設定頁不應再有審核表設定區（已移出為獨立頁）");
@@ -408,12 +408,12 @@ check("9. 確認項目新增／刪除／改寫／不適用鎖定", () => {
 });
 
 /* ---------- 10. 關卡沿用現行解析 ---------- */
-check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡仍走公版＋每類別關卡，呼叫點傳 kind", () => {
+check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡改走各類帶入流程解析，呼叫點傳 kind", () => {
   const [row] = lib.normalizeReviewFormMatrix([
     { id: "x", group: "內容", kind: "common", text: "t", appliesToCategories: ["護理指標"], appliesToFlows: ["制定"], steps: [{ phase: "專業審查", role: "專家" }] },
   ]);
   assert(!("steps" in row), "矩陣列不應帶 steps 欄位（關卡不另造一套）");
-  has(documentsPage, "resolveV4TemplateSteps(settings?.templates", "文件建案關卡仍走公版＋每類別關卡解析");
+  has(documentsPage, "resolveCategoryFlowSteps(settings, item.category, item.subCategory, kind)", "文件建案關卡改走各類帶入流程解析（v1.89.63，未帶入退回獨立流程模板）");
   has(documentsPage, "resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory, kind)", "文件建案應傳 kind 解析矩陣");
   has(indicatorOverviewPage, "resolveEffectiveReviewCheckItems(", "指標建案應呼叫矩陣解析");
   has(indicatorOverviewPage, "row.subCategory,\n      kind,", "指標建案應傳 kind 解析矩陣");
@@ -434,8 +434,8 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡仍走
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.60");
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.58");
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

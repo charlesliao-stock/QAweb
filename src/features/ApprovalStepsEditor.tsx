@@ -6,13 +6,20 @@
  * 未設定該類別時呼叫端傳入預設關卡（v4 為 V4_APPROVAL_TEMPLATE_STEPS）；儲存時
  * 呼叫端以 validateSubCategoryFlowSteps 檢核（至少一關組員審核＋兩關專家，見
  * documents.ts；廢止路徑建案時另行過濾）。
+ * v1.89.63（獨立審核流程設定）：每關可編關卡名稱（自訂名稱，未填顯示
+ * 「第 N 關 · 段別 · 角色」）、可改負責人員（品管組內的角色，下拉選取，
+ * 專家最多 2 關、其餘最多 1 關）；專家關另可選專家角色（醫療科主治醫師／
+ * 教育部部定教職者／此領域照護護理師）與來源（系統內／系統外）。
  */
 import { useState } from "react";
 import {
+  EXPERT_KINDS,
+  EXPERT_SCOPES,
   V3_APPROVAL_TEMPLATE_STEPS,
   V4_APPROVAL_TEMPLATE_STEPS,
   approvalTemplateStepKeysFor,
   cloneTemplateSteps,
+  formatTemplateStepName,
   type DocumentApprovalTemplateStep,
 } from "../lib/documents";
 
@@ -58,6 +65,67 @@ export function ApprovalStepsEditor({
     onChange(steps.filter((_, idx) => idx !== index));
   };
 
+  /** 改某關的負責人員（品管組內的角色，下拉選取；非專家關改角色時清掉專家欄位）。 */
+  const changeStepRole = (index: number, key: string) => {
+    const option = roleOptions.find((item) => `${item.phase}／${item.role}` === key);
+    if (!option) return;
+    // 名額檢查（不含本關自己）：專家最多 2 關，其餘最多 1 關。
+    const used = steps.filter(
+      (step, idx) =>
+        idx !== index && step.phase === option.phase && step.role === option.role,
+    ).length;
+    if (used >= (option.role === "專家" ? 2 : 1)) return;
+    onChange(
+      steps.map((step, idx) => {
+        if (idx !== index) return step;
+        const next: DocumentApprovalTemplateStep = {
+          ...step,
+          phase: option.phase,
+          role: option.role,
+        };
+        if (option.role !== "專家") {
+          delete next.expertKind;
+          delete next.expertScope;
+        }
+        return next;
+      }),
+    );
+  };
+
+  /** 某關可改成的負責人員選項（本關現值＋未用滿的白名單組合）。 */
+  const roleOptionsFor = (index: number): { phase: DocumentApprovalTemplateStep["phase"]; role: string }[] => {
+    const current = steps[index];
+    return roleOptions.filter((option) => {
+      if (current && option.phase === current.phase && option.role === current.role) return true;
+      const used = steps.filter(
+        (step, idx) =>
+          idx !== index && step.phase === option.phase && step.role === option.role,
+      ).length;
+      return used < (option.role === "專家" ? 2 : 1);
+    });
+  };
+
+  const updateStep = (
+    index: number,
+    patch: Partial<DocumentApprovalTemplateStep> & {
+      clearName?: boolean;
+      clearExpertKind?: boolean;
+      clearExpertScope?: boolean;
+    },
+  ) => {
+    const { clearName, clearExpertKind, clearExpertScope, ...fields } = patch;
+    onChange(
+      steps.map((step, idx) => {
+        if (idx !== index) return step;
+        const next: DocumentApprovalTemplateStep = { ...step, ...fields };
+        if (clearName) delete next.name;
+        if (clearExpertKind) delete next.expertKind;
+        if (clearExpertScope) delete next.expertScope;
+        return next;
+      }),
+    );
+  };
+
   /** 可新增的關卡：白名單內、尚未用滿的（專家最多 2 關，其餘最多 1 關）。 */
   const addable = roleOptions.filter((option) => {
     const used = steps.filter(
@@ -91,9 +159,95 @@ export function ApprovalStepsEditor({
           <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
           <div>
             <b>
-              第 {index + 1} 關 · {step.phase} · {step.role}
+              {formatTemplateStepName(step, index)}
             </b>
             <small>{step.enabled ? "開啟" : "關閉（送審時不列入）"}</small>
+            {/* v1.89.63：關卡名稱可編（留空＝顯示預設「第 N 關 · 段別 · 角色」）。 */}
+            <label className="form-field">
+              關卡名稱
+              <input
+                className="text-input"
+                value={step.name ?? ""}
+                placeholder={formatTemplateStepName({ ...step, name: undefined }, index)}
+                onChange={(event) => {
+                  const value = event.target.value.trim();
+                  if (value) updateStep(index, { name: value });
+                  else updateStep(index, { clearName: true });
+                }}
+                aria-label={`第 ${index + 1} 關名稱`}
+              />
+            </label>
+            {/* v1.89.63：負責人員為品管組內的角色（下拉選角色，不手填姓名）。 */}
+            <label className="form-field">
+              負責人員（品管組內的角色）
+              <select
+                className="text-input"
+                value={`${step.phase}／${step.role}`}
+                onChange={(event) => changeStepRole(index, event.target.value)}
+                aria-label={`第 ${index + 1} 關負責人員`}
+              >
+                {roleOptionsFor(index).map((option) => (
+                  <option key={`${option.phase}／${option.role}`} value={`${option.phase}／${option.role}`}>
+                    {option.phase} · {option.role}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {/* v1.89.63：專家關的專家角色與來源（可為系統內或系統外的人）。 */}
+            {step.role === "專家" && (
+              <>
+                <label className="form-field">
+                  專家角色
+                  <select
+                    className="text-input"
+                    value={step.expertKind ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value) {
+                        updateStep(index, {
+                          expertKind: value as DocumentApprovalTemplateStep["expertKind"],
+                        });
+                      } else {
+                        updateStep(index, { clearExpertKind: true });
+                      }
+                    }}
+                    aria-label={`第 ${index + 1} 關專家角色`}
+                  >
+                    <option value="">（未指定）</option>
+                    {EXPERT_KINDS.map((kind) => (
+                      <option key={kind} value={kind}>
+                        {kind}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  專家來源
+                  <select
+                    className="text-input"
+                    value={step.expertScope ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value) {
+                        updateStep(index, {
+                          expertScope: value as DocumentApprovalTemplateStep["expertScope"],
+                        });
+                      } else {
+                        updateStep(index, { clearExpertScope: true });
+                      }
+                    }}
+                    aria-label={`第 ${index + 1} 關專家來源`}
+                  >
+                    <option value="">（未指定）</option>
+                    {EXPERT_SCOPES.map((scope) => (
+                      <option key={scope} value={scope}>
+                        {scope}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
           </div>
           <div className="approval-actions">
             <label className="form-field">

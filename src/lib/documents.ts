@@ -905,6 +905,37 @@ export interface DocumentApprovalTemplateStep {
   enabled: boolean;
   defaultAssigneeId?: string;
   defaultAssigneeName?: string;
+  /**
+   * 自訂關卡名稱（v1.89.63，審核流程設定可編）：未填時顯示
+   * 「第 N 關 · 段別 · 角色」。建案快照沿用此欄，不影響角色解析。
+   */
+  name?: string;
+  /**
+   * 專家關的專家角色（v1.89.63，僅 role 為「專家」時有效）：
+   * 醫療科主治醫師／教育部部定教職者／此領域照護護理師。
+   */
+  expertKind?: ExpertKind;
+  /** 專家來源（v1.89.63，僅 role 為「專家」時有效）：系統內／系統外。 */
+  expertScope?: ExpertScope;
+}
+
+/**
+ * 專家關可選的專家角色（v1.89.63，使用者 2026-12-09 定案）：
+ * 專家可以是系統內或是系統外的人，角色以下拉選取、不手填姓名。
+ */
+export const EXPERT_KINDS = ["醫療科主治醫師", "教育部部定教職者", "此領域照護護理師"] as const;
+export type ExpertKind = (typeof EXPERT_KINDS)[number];
+export const EXPERT_SCOPES = ["系統內", "系統外"] as const;
+export type ExpertScope = (typeof EXPERT_SCOPES)[number];
+
+/** 關卡顯示名稱：有自訂名稱用自訂名稱，否則「第 N 關 · 段別 · 角色」。 */
+export function formatTemplateStepName(
+  step: DocumentApprovalTemplateStep,
+  index: number,
+): string {
+  const custom = (step.name ?? "").trim();
+  if (custom) return custom;
+  return `第 ${index + 1} 關 · ${step.phase} · ${step.role}`;
 }
 
 /** 各關預設承接人（建案時快照進 DocumentApprovalStep）。院外專家無職編時
@@ -970,7 +1001,8 @@ export const V3_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
  *   品管組副召集人→品管組召集人→公告（行政審查）；預設行政鏈依 Q10 使用者
  *   提議：組員→組長→副召集人→召集人→公告，副主任不放進預設鏈，
  *   但範本白名單仍可選副主任（見 V4_APPROVAL_TEMPLATE_STEP_KEYS）。
- * - 制定（新增）另有流程：專家 1 位＋督導＋行政鏈（7 關）。
+ * - 制定（新增）另有流程：專家 2 位＋督導＋行政鏈（8 關，v1.89.63 Q2 B：
+ *   制定由 1 位改為 2 位專家，與修訂鏈相同）。
  * - 廢止另有流程：行政鏈 only（組長→副召集人→召集人→公告，4 關），
  *   跳過專家／督導／組員審核。
  * - 審閱沿用修訂鏈（同 8 關；無修訂內容必填，見 reviewCases）。
@@ -989,6 +1021,7 @@ export const V4_REVISION_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
   { phase: "行政審查", role: "公告", enabled: true },
 ];
 export const V4_CREATE_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] = [
+  { phase: "專業審查", role: "專家", enabled: true },
   { phase: "專業審查", role: "專家", enabled: true },
   { phase: "專業審查", role: "督導", enabled: true },
   { phase: "行政審查", role: "組員審核", enabled: true },
@@ -1014,7 +1047,7 @@ export const V4_APPROVAL_TEMPLATE_STEPS: DocumentApprovalTemplateStep[] =
  * 已自訂的類別不變，已送審案件不受影響（案內快照）。
  */
 export interface PublicApprovalTemplates {
-  /** 制定（新增）公版，預設 7 關（專家 1 位＋督導＋行政鏈）。 */
+  /** 制定（新增）公版，預設 8 關（專家 2 位＋督導＋行政鏈，v1.89.63 Q2 B）。 */
   create: DocumentApprovalTemplateStep[];
   /** 修訂／審閱公版，預設 8 關。 */
   revise: DocumentApprovalTemplateStep[];
@@ -1028,7 +1061,10 @@ export const DEFAULT_PUBLIC_APPROVAL_TEMPLATES: PublicApprovalTemplates = {
   abolish: [...V4_ABOLISH_TEMPLATE_STEPS],
 };
 
-/** 正規化公版（三種缺一不可，缺值／空值沿用對應常數）。 */
+/** 正規化公版（三種缺一不可，缺值／空值沿用對應常數）。
+ * v1.89.63，Q2 B：已存的制定公版若仍是舊版 7 關（只有 1 位專家），
+ * 讀取時在第 1 位專家後補一位專家關升級為 8 關（與新常數一致；管理員
+ * 下次儲存即寫回 8 關，舊案不受影響——已建案件以案內快照走完）。 */
 export function normalizePublicApprovalTemplates(raw: unknown): PublicApprovalTemplates {
   const base: PublicApprovalTemplates = {
     create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS),
@@ -1040,6 +1076,16 @@ export function normalizePublicApprovalTemplates(raw: unknown): PublicApprovalTe
   for (const kind of ["create", "revise", "abolish"] as const) {
     const steps = normalizeTemplateSteps(data[kind]);
     if (steps) base[kind] = steps;
+  }
+  if (base.create.filter((step) => step.role === "專家").length === 1) {
+    const firstExpert = base.create.findIndex((step) => step.role === "專家");
+    if (firstExpert >= 0) {
+      base.create.splice(firstExpert + 1, 0, {
+        phase: "專業審查",
+        role: "專家",
+        enabled: true,
+      });
+    }
   }
   return base;
 }
@@ -1170,7 +1216,7 @@ export function resolveApprovalTemplateSteps(
 /**
  * v4 公版解析（Q8 B：公版挑完後，各類別還可以再調整關卡）：
  * 類別自訂模板（settings.templates，子類→類別→預設）優先於公版；
- * 未自訂時依案由取公版（修訂／審閱→修訂鏈 8 關；制定→7 關；廢止→4 關），
+ * 未自訂時依案由取公版（修訂／審閱→修訂鏈 8 關；制定→8 關；廢止→4 關），
  * 公版取自 settings.publicTemplates（v1.89.56 可編存檔資料，未設定沿用常數）。
  * 自訂模板以 v4 白名單過濾（副召集人可留、副主任可留）；只有過濾／裁切後
  * 為空時才退回公版。核心關（專家 2 位／組員審核／副召集人）由編輯器儲存時
@@ -1188,7 +1234,8 @@ export function resolveV4TemplateSteps(
   const isDefault = (steps: DocumentApprovalTemplateStep[]): boolean =>
     JSON.stringify(steps) === JSON.stringify(V4_APPROVAL_TEMPLATE_STEPS);
   if (!isDefault(custom)) {
-    // 類別自訂模板：再依案由裁切（廢止只留行政鏈、制定只留 1 位專家）。
+    // 類別自訂模板：再依案由裁切（廢止只留行政鏈；v1.89.63 Q2 B 起制定
+    // 不再裁切為 1 位專家，維持 2 位）。
     // 只有裁切後為空才退回公版（見上方說明）；缺核心關不丟棄已存設定。
     const cut = v4TemplateStepsForKind(custom, kind);
     if (cut.length > 0) return cut;
@@ -1196,7 +1243,8 @@ export function resolveV4TemplateSteps(
   return resolvePublicTemplateSteps(publicTemplates, kind);
 }
 
-/** 依案由裁切 v4 關卡：廢止只留行政鏈；制定只留第 1 位專家；其餘全留。 */
+/** 依案由裁切 v4 關卡：廢止只留行政鏈；其餘全留（v1.89.63，Q2 B：
+ * 制定不再只留第 1 位專家，維持 2 位專家，與修訂鏈相同）。 */
 export function v4TemplateStepsForKind(
   steps: DocumentApprovalTemplateStep[],
   kind: "審閱" | "修訂" | "廢止" | "制定",
@@ -1205,14 +1253,6 @@ export function v4TemplateStepsForKind(
     return steps.filter((step) =>
       ["組長", "品管組副召集人", "品管組召集人", "公告"].includes(step.role),
     );
-  }
-  if (kind === "制定") {
-    let expertsKept = 0;
-    return steps.filter((step) => {
-      if (step.role !== "專家") return true;
-      expertsKept += 1;
-      return expertsKept <= 1;
-    });
   }
   return [...steps];
 }
@@ -1223,6 +1263,152 @@ export function deriveCategoryTemplateFromPublic(
   publicTemplates?: PublicApprovalTemplates | null,
 ): DocumentApprovalTemplateStep[] {
   return resolvePublicTemplateSteps(publicTemplates, kind);
+}
+
+/**
+ * 獨立審核流程設定（v1.89.63，使用者 2026-12-09 重新整理流程定案）：
+ * 審核流程先有一個共通的流程模板，再由各類帶入後個別設定。
+ * - 流程模板：管理員在獨立「審核流程設定」頁新增／編輯／刪除，每個模板
+ *   可設定關卡順序、關卡名稱、負責人員（品管組內的角色，下拉選取）。
+ * - 各類流程：各類在「設定負責小組」內點「帶入審核流程」，從模板複製
+ *   一份到該類自己改（深拷貝，Q6 A：模板改了不影響已帶入的；管理者
+ *   手動同步各類，不做自動連動）。
+ * - Q7 B：舊的每類別流程設定（settings.templates）不遷移，管理者要在
+ *   新設定裡重新帶入模板再個別設定；進行中的案件照建案時快照走完。
+ * 存檔位置：settings.reviewFlowTemplates（模板清單）＋
+ * settings.categoryFlows[模板 key]（各類帶入後的流程）。
+ */
+export type ReviewFlowKind = "制定" | "修訂" | "廢止";
+
+export interface ReviewFlowTemplate {
+  id: string;
+  name: string;
+  /** 流程類別（只影響儲存檢核：制定至少 2 位專家、修訂至少 2 位專家、廢止走行政鏈）。 */
+  kind: ReviewFlowKind;
+  steps: DocumentApprovalTemplateStep[];
+}
+
+/** 流程模板預設三個（v1.89.63）：現有的三個公版原樣保留為模板選項
+ * （制定／修訂皆 8 關、廢止 4 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同）。 */
+export const DEFAULT_REVIEW_FLOW_TEMPLATES: ReviewFlowTemplate[] = [
+  { id: "create", name: "制定流程", kind: "制定", steps: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS) },
+  { id: "revise", name: "修訂流程", kind: "修訂", steps: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS) },
+  { id: "abolish", name: "廢止流程", kind: "廢止", steps: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) },
+];
+
+/** 深拷貝流程模板清單（帶入各類時用：複製一份，模板改了不影響已帶入的）。 */
+export function cloneReviewFlowTemplates(
+  templates: ReviewFlowTemplate[],
+): ReviewFlowTemplate[] {
+  return templates.map((template) => ({
+    id: template.id,
+    name: template.name,
+    kind: template.kind,
+    steps: cloneTemplateSteps(template.steps),
+  }));
+}
+
+/** 依流程類別取預設模板 id（制定→create、修訂／審閱→revise、廢止→abolish）。 */
+export function reviewFlowTemplateIdForKind(
+  kind: "審閱" | "修訂" | "廢止" | "制定",
+): string {
+  if (kind === "制定") return "create";
+  if (kind === "廢止") return "abolish";
+  return "revise";
+}
+
+/**
+ * 正規化流程模板清單：欄位未存過（undefined／非陣列）時補三個預設模板；
+ * 已存為空陣列時保持空陣列（管理員已刪光，不默默還原）。
+ * 每筆只認 id／name／kind／steps，非法值捨棄（無 id 或無名稱者整筆捨棄）。
+ */
+export function normalizeReviewFlowTemplates(raw: unknown): ReviewFlowTemplate[] {
+  if (raw === undefined || !Array.isArray(raw)) {
+    return cloneReviewFlowTemplates(DEFAULT_REVIEW_FLOW_TEMPLATES);
+  }
+  const out: ReviewFlowTemplate[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const kind: ReviewFlowKind =
+      row.kind === "制定" || row.kind === "廢止" ? row.kind : "修訂";
+    const steps = normalizeTemplateSteps(row.steps);
+    out.push({ id, name, kind, steps: steps ?? [] });
+  }
+  return out;
+}
+
+/**
+ * 正規化各類帶入的流程（Q7 B：舊 settings.templates 不遷移進來，
+ * 只認 categoryFlows 欄位本身；未存過時為空物件，各類皆未設定）。
+ */
+export function normalizeCategoryFlows(
+  raw: unknown,
+): Record<string, DocumentApprovalTemplateStep[]> {
+  const out: Record<string, DocumentApprovalTemplateStep[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key.trim()) continue;
+    const steps = normalizeTemplateSteps(value);
+    if (steps) out[key] = steps;
+  }
+  return out;
+}
+
+/**
+ * 各類生效的審核流程（v1.89.63，供建案端接線用；Worker A 決定是否改用）：
+ * 1. 該類有帶入流程（categoryFlows[模板 key]）→ 依案由裁切後回傳；
+ * 2. 未帶入 → 依案由取對應的流程模板（制定→制定流程、修訂／審閱→修訂流程、
+ *    廢止→廢止流程），模板被刪光時退回 V4 常數／公版；
+ * 3. 進行中的案件一律照建案時快照走完，不讀此函式。
+ * 舊 settings.templates 在此不讀取（Q7 B 不遷移）。
+ */
+export function resolveCategoryFlowSteps(
+  settings: Pick<DocumentApprovalSettings, "categoryFlows" | "reviewFlowTemplates" | "publicTemplates"> | null | undefined,
+  category: string,
+  subCategory: string,
+  kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
+): DocumentApprovalTemplateStep[] {
+  const key = templateKeyFor(category, subCategory);
+  const stored = settings?.categoryFlows?.[key];
+  if (stored && stored.length > 0) {
+    const cut = v4TemplateStepsForKind(cloneTemplateSteps(stored), kind);
+    if (cut.length > 0) return cut;
+  }
+  // v1.89.63：六類卡片以類別 key 存流程（指標＝「護理指標」，不帶子類）；
+  // 指標子類（結構／過程／結果類）帶入時先找「類別／子類」，找不到再找類別 key。
+  if (key !== category.trim()) {
+    const categoryStored = settings?.categoryFlows?.[category.trim()];
+    if (categoryStored && categoryStored.length > 0) {
+      const cut = v4TemplateStepsForKind(cloneTemplateSteps(categoryStored), kind);
+      if (cut.length > 0) return cut;
+    }
+  }
+  const templates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
+  const fallback = templates.find(
+    (template) => template.id === reviewFlowTemplateIdForKind(kind),
+  );
+  if (fallback && fallback.steps.length > 0) {
+    const cut = v4TemplateStepsForKind(cloneTemplateSteps(fallback.steps), kind);
+    if (cut.length > 0) return cut;
+  }
+  return resolvePublicTemplateSteps(settings?.publicTemplates, kind);
+}
+
+/** 流程模板儲存檢核：依模板流程類別走對應路徑（制定 2 位專家、修訂 2 位專家、廢止行政鏈）。 */
+export function validateReviewFlowTemplateSteps(
+  template: Pick<ReviewFlowTemplate, "kind" | "steps">,
+): { ok: boolean; reason: string } {
+  return validateSubCategoryFlowSteps(template.steps, {
+    flowVersion: "v4",
+    kind: template.kind,
+    abolishPath: template.kind === "廢止",
+  });
 }
 
 /** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。
@@ -1294,8 +1480,8 @@ export function validateSubCategoryFlowSteps(
     const kind = opts?.kind ?? "修訂";
     if (kind === "制定") {
       const expertCount = steps.filter((step) => step.enabled && step.role === "專家").length;
-      if (expertCount < 1) {
-        return { ok: false, reason: "制定流程至少須保留一關「專家」，否則無法完成專業審查。" };
+      if (expertCount < 2) {
+        return { ok: false, reason: "制定流程至少須保留兩關「專家」（至少二位專家審查通過），否則無法完成專業審查。" };
       }
     } else {
       const expertCount = steps.filter((step) => step.enabled && step.role === "專家").length;
@@ -1804,8 +1990,22 @@ export interface DocumentApprovalSettings {
   /**
    * 審核流程公版（v1.89.56，Q1 A）：制定／修訂／廢止三種關鏈，管理員可編的
    * 存檔資料；未設定時沿用 V4_* 常數。可選，舊設定檔無此欄時正規化補常數。
+   * v1.89.63：設定頁已移除公版區，不再寫入新值；舊值保留，僅供
+   * resolveCategoryFlowSteps 在流程模板被刪光時的退路使用。
    */
   publicTemplates?: PublicApprovalTemplates;
+  /**
+   * 獨立審核流程模板（v1.89.63）：共通流程模板清單，管理員在「審核流程設定」
+   * 頁維護；未存過時正規化補三個預設模板（制定／修訂皆 8 關／廢止 4 關），
+   * 已存為空陣列時保持空陣列（不默默還原）。
+   */
+  reviewFlowTemplates?: ReviewFlowTemplate[];
+  /**
+   * 各類帶入的審核流程（v1.89.63）：模板 key → 該類自己的流程（從模板
+   * 深拷貝而來，模板改了不影響已帶入的；Q6 A）。Q7 B：舊 settings.templates
+   * 不遷移進來，未帶入的類為空，管理者須重新帶入模板設定。
+   */
+  categoryFlows?: Record<string, DocumentApprovalTemplateStep[]>;
   /**
    * 審核表確認項目設定（v1.89.56，Q4 B）：模板 key → 可編確認項目清單
    * （文字可改寫、逐項可勾不適用開關）；缺 key 者沿用 Word 2024 預設清單
@@ -1838,6 +2038,8 @@ export const DEFAULT_DOCUMENT_APPROVAL_SETTINGS: DocumentApprovalSettings = {
     revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
     abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
   },
+  reviewFlowTemplates: cloneReviewFlowTemplates(DEFAULT_REVIEW_FLOW_TEMPLATES),
+  categoryFlows: {},
   reviewFormItems: {},
   reviewFormMatrix: [],
 };
@@ -1917,6 +2119,19 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
     // 預設承接人須職編＋姓名齊全才收（缺一即視為未設定，不留半筆）。
     const defaultAssigneeId = typeof row.defaultAssigneeId === "string" ? row.defaultAssigneeId.trim() : "";
     const defaultAssigneeName = typeof row.defaultAssigneeName === "string" ? row.defaultAssigneeName.trim() : "";
+    // v1.89.63：自訂關卡名稱原樣保留；專家角色／來源只在專家關保留，
+    // 且只認白名單值（非法值視為未設定，不留半筆）。
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    const expertKind = (EXPERT_KINDS as readonly string[]).includes(
+      typeof row.expertKind === "string" ? row.expertKind : "",
+    )
+      ? (row.expertKind as ExpertKind)
+      : undefined;
+    const expertScope = (EXPERT_SCOPES as readonly string[]).includes(
+      typeof row.expertScope === "string" ? row.expertScope : "",
+    )
+      ? (row.expertScope as ExpertScope)
+      : undefined;
     steps.push({
       phase,
       role,
@@ -1924,6 +2139,9 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
       ...(defaultAssigneeId && defaultAssigneeName
         ? { defaultAssigneeId, defaultAssigneeName }
         : {}),
+      ...(name ? { name } : {}),
+      ...(role === "專家" && expertKind ? { expertKind } : {}),
+      ...(role === "專家" && expertScope ? { expertScope } : {}),
     });
   }
   return steps.length > 0 ? steps : null;
@@ -1944,6 +2162,8 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
       revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS),
       abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS),
     },
+    reviewFlowTemplates: cloneReviewFlowTemplates(DEFAULT_REVIEW_FLOW_TEMPLATES),
+    categoryFlows: {},
     reviewFormItems: {},
     reviewFormMatrix: [],
   };
@@ -1951,6 +2171,13 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
   const data = raw as Record<string, unknown>;
   if (data.publicTemplates !== undefined) {
     base.publicTemplates = normalizePublicApprovalTemplates(data.publicTemplates);
+  }
+  // v1.89.63：流程模板與各類流程（Q7 B：舊 templates 不遷移，只認新欄位）。
+  if (data.reviewFlowTemplates !== undefined) {
+    base.reviewFlowTemplates = normalizeReviewFlowTemplates(data.reviewFlowTemplates);
+  }
+  if (data.categoryFlows !== undefined) {
+    base.categoryFlows = normalizeCategoryFlows(data.categoryFlows);
   }
   if (data.reviewFormItems !== undefined) {
     base.reviewFormItems = normalizeReviewFormItems(data.reviewFormItems);
@@ -2033,7 +2260,7 @@ export function normalizeDocumentApprovalSettings(raw: unknown): DocumentApprova
 
 export async function loadApprovalSettings(): Promise<DocumentApprovalSettings> {
   const snapshot = await getDoc(doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC));
-  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: {}, reviewFormMatrix: [] };
+  if (!snapshot.exists()) return { templates: {}, reviewFormFields: {}, review: { ...DEFAULT_DOCUMENT_REVIEW_SETTINGS }, subCategories: {}, responsibleGroups: {}, categories: [...DEFAULT_DOCUMENT_CATEGORY_LABELS], reviewReminders: {}, indicator: { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFlowTemplates: cloneReviewFlowTemplates(DEFAULT_REVIEW_FLOW_TEMPLATES), categoryFlows: {}, reviewFormItems: {}, reviewFormMatrix: [] };
   return normalizeDocumentApprovalSettings(snapshot.data());
 }
 
@@ -2043,7 +2270,7 @@ export async function saveApprovalSettings(
 ): Promise<void> {
   await setDoc(
     doc(db(), "systemParams", DOCUMENT_APPROVAL_SETTINGS_DOC),
-    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: settings.publicTemplates ?? { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFormItems: settings.reviewFormItems ?? {}, reviewFormMatrix: settings.reviewFormMatrix ?? [] },
+    { templates: settings.templates, reviewFormFields: settings.reviewFormFields ?? {}, review: settings.review, subCategories: settings.subCategories ?? {}, responsibleGroups: settings.responsibleGroups ?? {}, categories: resolveDocumentCategories(settings), reviewReminders: settings.reviewReminders ?? {}, indicator: settings.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS }, publicTemplates: settings.publicTemplates ?? { create: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), revise: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), abolish: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) }, reviewFlowTemplates: settings.reviewFlowTemplates ?? cloneReviewFlowTemplates(DEFAULT_REVIEW_FLOW_TEMPLATES), categoryFlows: settings.categoryFlows ?? {}, reviewFormItems: settings.reviewFormItems ?? {}, reviewFormMatrix: settings.reviewFormMatrix ?? [] },
     { merge: true },
   );
   logAudit(db(), {

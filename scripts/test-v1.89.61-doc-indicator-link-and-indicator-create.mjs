@@ -11,24 +11,24 @@
  * Q4 A：文件或指標的制定、修訂、廢止都要走審查表。缺的是指標制定——解開
  *   buildReviewCaseForIndicator 的制定阻擋，總覽頁操作選單＋指標內頁按鈕
  *   皆有「提出制定」入口；指標制定專家數沿用公版制定鏈（V4_CREATE_TEMPLATE_STEPS，
- *   7 關、專家 1 位），類別自訂模板存在時用模板再裁切為 1 位專家；
+ *   v1.89.63 Q2 B 起為 8 關、專家 2 位），類別自訂模板存在時用模板（不再裁切）；
  *   核准後指標列為啟用、制定日期＝核准日。
  *
  * 1. 上限與檢核：常數 2；0–2 支通過、3 支擋下並說明；去重、去空白。
  * 2. 修訂單選解析：未滿 2 支時單選一支／不對應；已有 2 支時整組保留。
  * 3. 反查：由指標找對應文件；空 id 回空陣列。
  * 4. 模型不變：linkDocToIndicators 回傳仍是 string[] 陣列。
- * 5. 指標制定建案：草稿可建（kind 制定、targetKind 指標、v4、專家 1 位）；
+ * 5. 指標制定建案：草稿可建（kind 制定、targetKind 指標、v4、專家 2 位）；
  *   非草稿擋下；已有進行中案件擋下；修訂／審閱／廢止仍可建。
  * 6. 指標制定生效：create effect → 啟用＋制定日期＝核准日；審閱／修訂／廢止不動。
- * 7. 模板：無自訂時用公版制定鏈（7 關、專家 1 位）；類別自訂模板存在時
- *   用模板再裁切為 1 位專家；修訂仍維持 2 位專家。
+ * 7. 模板：無自訂時用公版制定鏈（8 關、專家 2 位）；類別自訂模板存在時
+ *   用模板（不再裁切）；修訂仍維持 2 位專家。
  * 8. 審核表矩陣解析不變：只看類別／子類／流程，不看 linkedIndicatorIds；
  *   制定／修訂／廢止皆解析得出確認項目。
  * 9. 呈現：文件修訂 Modal 為 radio 單選、2 支時唯讀顯示；誤導文案已改；
  *   總覽頁與內頁皆有提出制定入口；新設定頁已接線（路由／權限／側邊欄）；
  *   MyReviewPage 指標路有制定生效分支；舊阻擋文案已移除。
- * 10. 版號不動：本次不推版、不改版號，仍為 v1.89.60。
+ * 10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -185,7 +185,7 @@ check("4. 模型不變：linkDocToIndicators 回傳仍是 string[] 陣列", () =
 });
 
 /* ---------- 5. 指標制定建案 ---------- */
-check("5. 指標制定建案：草稿可建（制定／指標／v4／專家 1 位）；非草稿與重複提案擋下", () => {
+check("5. 指標制定建案：草稿可建（制定／指標／v4／專家 2 位）；非草稿與重複提案擋下", () => {
   lacks(reviewCasesTs, "指標制定不走審查表案", "舊制定阻擋文案應已移除");
   const steps = lib.resolveIndicatorApprovalTemplateSteps(null, {
     groupId: "g1",
@@ -207,8 +207,8 @@ check("5. 指標制定建案：草稿可建（制定／指標／v4／專家 1 �
   assert(built.reviewCase.targetKind === "指標", "案件目標應為指標");
   assert(built.reviewCase.flowVersion === "v4", "新案流程版本應為 v4");
   assert(
-    expertCount(built.reviewCase.approvalSteps) === 1,
-    `指標制定專家應為 1 位，實際 ${expertCount(built.reviewCase.approvalSteps)} 位`,
+    expertCount(built.reviewCase.approvalSteps) === 2,
+    `指標制定專家應為 2 位，實際 ${expertCount(built.reviewCase.approvalSteps)} 位`,
   );
   const notDraft = lib.buildReviewCaseForIndicator(
     makeIndicator("啟用"),
@@ -287,7 +287,7 @@ check("5b. 指標修訂／審閱／廢止仍可建；文件制定仍可建（不
     { flowVersion: "v4", checkItems: [] },
   );
   assert(docBuilt.ok && docBuilt.reviewCase, `文件制定應仍可建案：${docBuilt.reason}`);
-  assert(expertCount(docBuilt.reviewCase.approvalSteps) === 1, "文件制定專家仍為 1 位");
+  assert(expertCount(docBuilt.reviewCase.approvalSteps) === 2, "文件制定專家應為 2 位（v1.89.63 Q2 B）");
 });
 
 /* ---------- 6. 指標制定生效 ---------- */
@@ -316,25 +316,25 @@ check("6. 指標制定生效：create effect → 啟用＋制定日期＝核准�
 });
 
 /* ---------- 7. 模板 ---------- */
-check("7. 模板：無自訂用公版制定鏈（7 關、專家 1 位）；自訂模板裁切為 1 位專家；修訂維持 2 位", () => {
+check("7. 模板：無自訂用公版制定鏈（8 關、專家 2 位）；自訂模板不再裁切；修訂維持 2 位", () => {
   const pub = lib.resolveIndicatorApprovalTemplateSteps(null, {
     groupId: "",
     subCategory: "",
     kind: "制定",
   });
-  assert(pub.length === 7, `公版制定鏈應為 7 關，實際 ${pub.length} 關`);
-  assert(expertCount(pub) === 1, "公版制定鏈專家應為 1 位");
+  assert(pub.length === 8, `公版制定鏈應為 8 關，實際 ${pub.length} 關`);
+  assert(expertCount(pub) === 2, "公版制定鏈專家應為 2 位");
   assert(
     eq(pub, lib.V4_CREATE_TEMPLATE_STEPS),
     "無自訂模板時指標制定應沿用公版制定鏈 V4_CREATE_TEMPLATE_STEPS",
   );
-  // 類別自訂模板存在時用模板的，再裁切為 1 位專家（此處自訂為修訂鏈去尾一關，與預設不同故不被視為預設）。
+  // 類別自訂模板存在時用模板的，不再裁切專家（v1.89.63 Q2 B：制定亦為 2 位；此處自訂為修訂鏈去尾一關，與預設不同故不被視為預設）。
   const custom = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS).slice(0, 7);
   const fromCustom = lib.resolveIndicatorApprovalTemplateSteps(
     { templates: { "護理指標": custom } },
     { groupId: "", subCategory: "", kind: "制定" },
   );
-  assert(expertCount(fromCustom) === 1, "自訂模板制定案應裁切為 1 位專家");
+  assert(expertCount(fromCustom) === 2, "自訂模板制定案不再裁切專家，應為 2 位");
   const reviseCustom = lib.resolveIndicatorApprovalTemplateSteps(
     { templates: { "護理指標": custom } },
     { groupId: "", subCategory: "", kind: "修訂" },
@@ -375,14 +375,14 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
   has(documentsPage, "尚未設定對應指標", "無對應時應如實寫尚未設定對應指標");
   // 新建草稿導引（v1.89.62：內頁「提出制定審查表」鈕已隨審核流程區塊移除，改指清單操作選單）。
   has(documentsPage, "請在清單操作選單按「提出制定」送審", "新建文件草稿儲存後應導引至清單操作選單提出制定");
-  // 總覽頁：操作選單＋制定守衛＋1 位專家＋深連自動開提案。
+  // 總覽頁：操作選單＋制定守衛＋2 位專家（v1.89.63 Q2 B）＋深連自動開提案。
   has(overviewPage, '"提出制定"', "總覽頁操作選單應有提出制定");
   has(overviewPage, 'if (kind === "制定")', "總覽頁守衛應有制定分支");
   has(overviewPage, "只有草稿可以提出制定", "總覽頁制定守衛應限草稿");
   has(overviewPage, "initialReviewProposal", "總覽頁應接深連提案參數");
   has(overviewPage, 'openReviewForm(row, "制定")', "深連帶入時應自動開制定提案");
   has(overviewPage, "制定說明", "制定 Modal 應有制定說明欄位");
-  has(overviewPage, "expertPickComplete(reviewFormExperts[0])", "制定送出檢核應只看第 1 位專家");
+  has(overviewPage, "expertPicksValid(reviewFormExperts)", "制定送出檢核應看 2 位專家（v1.89.63 Q2 B）");
   // 指標內頁：提出制定按鈕＋新建草稿直開提案。
   has(indicatorsPage, "提出制定審查表", "指標內頁應有提出制定審查表按鈕");
   has(indicatorsPage, "onProposeCreateReview", "指標內頁應接提出制定回呼");
@@ -405,9 +405,9 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
 });
 
 /* ---------- 10. 版號不動 ---------- */
-check("10. 版號不動：本次不推版、不改版號，仍為 v1.89.60", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應仍為 1.89.60");
-  assert(pkg.version === "1.89.60", "package.json 應仍為 1.89.60");
+check("10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

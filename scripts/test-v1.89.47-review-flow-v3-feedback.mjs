@@ -342,7 +342,7 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
     assert(page.includes("院外專家姓名（必填）"), `${file} 院外專家應有必填姓名欄`);
     assert(page.includes("EXTERNAL_EXPERT_QUALIFICATIONS"), `${file} 院外專家資格應走共用選項`);
     assert(page.includes("resolveExpertAssigneeDefaults"), `${file} 專家自選應走共用解析（系統內／院外並用）`);
-    assert(page.includes("院外專家無職編，審查時由申請人代寫"), `${file} 應說明院外專家走代寫（v1.89.55 Q4：改由申請人代寫）`);
+    assert(page.includes("院外專家無職編，審查結果由申請人在提案時代填"), `${file} 應說明院外專家審查結果由申請人提案時代填（v1.89.63 Q3）`);
     assert(!page.includes("reviewFormExpert1"), `${file} 不應再有舊版 reviewFormExpert1 狀態`);
   }
   const review = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
@@ -352,9 +352,9 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
 
 check("版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.56");
+  assert(version.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.56");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\n${pass} checks passed`);

@@ -130,7 +130,7 @@ import {
   resolveDocumentCategories,
   resolveDocumentSubCategories,
   resolveReviewFormFields,
-  resolveV4TemplateSteps,
+  resolveCategoryFlowSteps,
   reviewScheduleClass,
   reviewScheduleText,
   saveGuidelineDoc,
@@ -148,19 +148,33 @@ import {
   buildReviewCaseForDoc,
   emptyExpertPick,
   emptyExternalExpert,
-  expertPickComplete,
   expertPicksValid,
   loadReviewCases as loadApprovalCases,
   openReviewCaseForTarget,
   resolveExpertAssigneeDefaults,
   saveReviewCase as saveApprovalCase,
+  submitCaseToLeader,
   EXTERNAL_EXPERT_QUALIFICATIONS,
   type ExpertPick,
   type ReviewCase,
   type ReviewCaseKind,
+  type ReviewFormChecklistItemState,
+  type ReviewFormSignatureState,
 } from "../lib/reviewCases";
 import { uploadReviewAttachment } from "../lib/reviewAttachments";
-import { resolveEffectiveReviewCheckItems } from "../lib/reviewFormWizard";
+import {
+  isReviewFormReadyForLeader,
+  proposalChecklistProgress,
+  resolveCaseReviewFormTemplate,
+  resolveEffectiveReviewCheckItems,
+  resolveWizardCheckItems,
+  type PublicSignatureState,
+  type ReviewFormCheckItem,
+} from "../lib/reviewFormWizard";
+import {
+  ProposalReviewFormSection,
+  buildInitialProposalChecklist,
+} from "./ProposalReviewFormSection";
 
 type SortKey = "code" | "name" | "category" | "ownerUnit" | "ownerName" | "announceDate" | "lastRevisionDate" | "lastReviewDate" | "status" | "updatedAt";
 
@@ -243,10 +257,32 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
   const [reviewFormSaving, setReviewFormSaving] = useState(false);
   // v1.89.45 包 C：專家自選 2 位（Q1 A；廢止案無專家關）＋提出時夾帶送審檔案。
   // v1.89.48：系統內候選或手填院外專家並用，合計 2 位。
+  // v1.89.63，Q2 B：制定亦為 2 位專家（與修訂／審閱相同）。
   const [reviewFormExperts, setReviewFormExperts] = useState<[ExpertPick, ExpertPick]>([
     emptyExpertPick(),
     emptyExpertPick(),
   ]);
+  // v1.89.63，Q3：院外專家審查結果由申請人在提案時代填（一格一筆：通過／需修改＋
+  // 代填意見；需修改者擋下送出，請先修正內容再提）。系統內專家不填此筆。
+  const [reviewFormExpertResults, setReviewFormExpertResults] = useState<
+    [{ result: "通過" | "需修改"; note: string }, { result: "通過" | "需修改"; note: string }]
+  >([
+    { result: "通過", note: "" },
+    { result: "通過", note: "" },
+  ]);
+  const updateReviewFormExpertResult = (
+    index: 0 | 1,
+    patch: Partial<{ result: "通過" | "需修改"; note: string }>,
+  ) => {
+    setReviewFormExpertResults((current) => {
+      const next: [
+        { result: "通過" | "需修改"; note: string },
+        { result: "通過" | "需修改"; note: string },
+      ] = [{ ...current[0] }, { ...current[1] }];
+      next[index] = { ...next[index], ...patch };
+      return next;
+    });
+  };
   const updateReviewFormExpert = (index: 0 | 1, pick: ExpertPick) => {
     setReviewFormExperts((current) => {
       const next: [ExpertPick, ExpertPick] = [current[0], current[1]];
@@ -327,12 +363,48 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               placeholder="所屬單位／機構（選填）"
               aria-label={`${label}所屬單位`}
             />
+            {/* v1.89.63，Q3：院外專家審查結果由申請人在提案時代填。 */}
+            <label className="form-field">院外專家審查結果（申請人代填）
+              <select
+                className="text-input"
+                value={reviewFormExpertResults[index].result}
+                onChange={(event) =>
+                  updateReviewFormExpertResult(index, {
+                    result: event.target.value === "需修改" ? "需修改" : "通過",
+                  })
+                }
+                aria-label={`${label}審查結果`}
+              >
+                <option value="通過">通過</option>
+                <option value="需修改">需修改（須先修正內容再提出）</option>
+              </select>
+              <input
+                className="text-input"
+                value={reviewFormExpertResults[index].note}
+                onChange={(event) =>
+                  updateReviewFormExpertResult(index, { note: event.target.value })
+                }
+                placeholder="代填審查意見（選填，例：已審閱，通過）"
+                aria-label={`${label}審查意見`}
+              />
+              <span className="settings-note">兩位皆為院外專家時，送出後直接送督導審查（跳過專家派送關）；有一位是系統內專家時，先由系統內專家審查再到督導。</span>
+            </label>
           </>
         )}
       </div>
     );
   };
   const [reviewFormFiles, setReviewFormFiles] = useState<File[]>([]);
+  // v1.89.63，Q1 A：制定／修訂在提案 Modal 當場填完的審核表狀態——
+  // 確認事項顯示項目（開 Modal 時依類別／子類／流程解析）、逐項勾選狀態、
+  // 列級簽名欄、衛教民眾簽名（僅衛教教材需要）；送出時一併寫入案件。
+  // 廢止（Q4 B）／審閱（Q5 B）不顯示確認事項區，此組 state 保持空值。
+  const [reviewFormProposalItems, setReviewFormProposalItems] = useState<ReviewFormCheckItem[]>([]);
+  const [reviewFormChecklist, setReviewFormChecklist] = useState<ReviewFormChecklistItemState[]>([]);
+  const [reviewFormSignatures, setReviewFormSignatures] = useState<ReviewFormSignatureState[]>([]);
+  const [reviewFormPublicSignature, setReviewFormPublicSignature] = useState<PublicSignatureState | null>(null);
+  const [reviewFormPublicNeeded, setReviewFormPublicNeeded] = useState(false);
+  const [reviewFormChecklistOpen, setReviewFormChecklistOpen] = useState(true);
   // 第 2 期：審核流程狀態
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
   const [formalOnly, setFormalOnly] = useState(false);
@@ -688,7 +760,37 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     setReviewFormIndicatorChoice("");
     setReviewFormEduMedia("");
     setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
+    setReviewFormExpertResults([
+      { result: "通過", note: "" },
+      { result: "通過", note: "" },
+    ]);
     setReviewFormFiles([]);
+    // v1.89.63，Q1 A：制定／修訂開 Modal 即帶出該類別／流程的確認事項
+    // （與 wizard 第 2 關同一組顯示項目：子類篩選＋欄位設定），提案當場填完；
+    // 廢止（Q4 B）／審閱（Q5 B）不顯示確認事項區。
+    const proposalNeedsForm = kind === "制定" || kind === "修訂";
+    const proposalItems = proposalNeedsForm
+      ? resolveWizardCheckItems(
+          resolveCaseReviewFormTemplate(
+            resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory, kind),
+            item.category,
+          ),
+          resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory),
+          item.subCategory,
+        )
+      : [];
+    setReviewFormProposalItems(proposalItems);
+    setReviewFormChecklist(buildInitialProposalChecklist(proposalItems));
+    setReviewFormSignatures([]);
+    setReviewFormPublicSignature(null);
+    setReviewFormPublicNeeded(
+      proposalNeedsForm &&
+        resolveCaseReviewFormTemplate(
+          resolveEffectiveReviewCheckItems(settings, item.category, item.subCategory, kind),
+          item.category,
+        ).publicSignature === true,
+    );
+    setReviewFormChecklistOpen(true);
     const resolution = resolveResponsibleGroupForDoc({
       settings,
       category: item.category,
@@ -775,8 +877,9 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     const leaderNames = (scope?.leaderIds ?? []).map(
       (id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id,
     );
-    // v4：公版＋類別調整解析（Q8 B；依案由取公版：修訂 8 關／制定 7 關／廢止 4 關）。
-    const stepsForDoc = resolveV4TemplateSteps(settings?.templates ?? {}, item.category, item.subCategory, kind, settings?.publicTemplates);
+    // v1.89.63：各類帶入的流程優先（設定負責小組帶入模板複製而來；未帶入退回
+    // 獨立流程模板，再退回公版。依案由取流程：修訂 8 關／制定 8 關／廢止 4 關）。
+    const stepsForDoc = resolveCategoryFlowSteps(settings, item.category, item.subCategory, kind);
     // v1.89.34：建案時快照審核表欄位設定（子類設定變更不影響已建案件）。
     const fieldsForDoc = resolveReviewFormFields(settings?.reviewFormFields ?? {}, item.category, item.subCategory);
     // v1.89.56：建案時快照確認項目文字（設定值或 Word 2024 預設；管理員改寫後舊案不跟著變）。
@@ -794,8 +897,8 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       applicant: applicantUser,
     });
     // v1.89.45 包 C：專家由送審人自選（Q1 A；廢止案無專家關，不選）。
-    // v1.89.48：系統內候選或手填院外專家並用；v4 制定只有 1 位專家，
-    // 其餘 2 位。未選齊／重複／不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
+    // v1.89.48：系統內候選或手填院外專家並用，合計 2 位（v1.89.63，Q2 B：
+    // 制定亦為 2 位）。未選齊／重複／不在候選名單時擋下，配合 submitCaseToLeader 的閘門。
     let expertDefaults = stepAssigneeDefaults;
     if (kind !== "廢止") {
       // v1.89.56：專家第 1 位含主治醫師，第 2 位只列部定教職或 N4（Word 2024），兩格逐格核對。
@@ -821,6 +924,37 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       }
       expertDefaults = resolved.defaults;
     }
+    // v1.89.63，Q1 A：制定／修訂在提案 Modal 當場填完確認事項（＋列級簽名欄＋
+    // 衛教民眾簽名），未完成擋下；院外專家意見為需修改者亦擋下（請先修正內容再提）。
+    // 與畫面送出鈕放行條件同一口徑（proposalChecklistProgress），此處再算一次
+    // 防送出瞬間狀態不同步。
+    const proposalNeedsForm = kind === "制定" || kind === "修訂";
+    const submitProposalProgress = proposalNeedsForm
+      ? proposalChecklistProgress({
+          items: reviewFormProposalItems,
+          checklist: reviewFormChecklist,
+          formSignatures: reviewFormSignatures,
+          publicSignatureNeeded: reviewFormPublicNeeded,
+          publicSignature: reviewFormPublicSignature,
+        })
+      : null;
+    if (submitProposalProgress && !submitProposalProgress.complete) {
+      setError(`審核表確認事項尚未完成：${submitProposalProgress.reasons.join("；")}`);
+      return;
+    }
+    if (kind !== "廢止") {
+      const blockedExternal = reviewFormExperts
+        .map((pick, index) =>
+          pick.source === "external" && reviewFormExpertResults[index]?.result === "需修改"
+            ? pick.expert.name
+            : "",
+        )
+        .filter(Boolean);
+      if (blockedExternal.length > 0) {
+        setError(`院外專家「${blockedExternal.join("、")}」意見為需修改，請先修正內容再提出。`);
+        return;
+      }
+    }
     // v1.89.61，Q1 B：修訂提案對應指標單選（UI 為 radio；已有 2 支對應時
     // 整組保留、不可再加，見 resolveRevisionLinkedIndicatorIds）。
     const revisionLinkedIds =
@@ -845,6 +979,26 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       {
         reviewFormFields: fieldsForDoc,
         checkItems: checkItemsForDoc,
+        // v1.89.63，Q1 A：制定／修訂把提案時填好的審核表狀態一併寫入案件
+        // （廢止／審閱不傳，維持舊行為）；Q3：院外專家代填結果一併寫入
+        // （兩位皆院外時兩關建案即核准，現行待審關直接落在督導）。
+        formChecklist: proposalNeedsForm ? reviewFormChecklist : undefined,
+        formSignatures: proposalNeedsForm ? reviewFormSignatures : undefined,
+        publicSignature:
+          proposalNeedsForm && reviewFormPublicNeeded ? reviewFormPublicSignature : undefined,
+        expertProxyResults:
+          kind === "廢止"
+            ? undefined
+            : reviewFormExperts.map((pick, index) => ({
+                approved:
+                  pick.source === "internal"
+                    ? true
+                    : reviewFormExpertResults[index]?.result !== "需修改",
+                note:
+                  pick.source === "internal"
+                    ? ""
+                    : (reviewFormExpertResults[index]?.note ?? "").trim(),
+              })),
         stepAssigneeDefaults: expertDefaults,
         responsibleGroup,
         flowVersion: "v4",
@@ -892,8 +1046,38 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       return;
     }
     try {
-      await saveApprovalCase(caseToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待完成內容（提出人填完審查表內容後送組長）`);
-      await saveGuidelineDoc(docToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待完成內容）`);
+      // v1.89.63，Q1 A：制定／修訂／廢止提案已填完，建案後直接送出（不再暫存
+      // 「待完成內容」等 wizard 補填）：制定／修訂進審核中開始專家審查，
+      // 廢止待組長分派；審閱維持現況（待完成內容，之後到審核作業完成內容再送出）。
+      // 送出失敗時整案不建立（文件狀態亦不改送審中），錯誤直接顯示。
+      let caseToSubmit = caseToSave;
+      if (kind !== "審閱") {
+        const submitTemplate = resolveCaseReviewFormTemplate(checkItemsForDoc, item.category);
+        const submitFields = resolveWizardCheckItems(submitTemplate, fieldsForDoc, item.subCategory);
+        const readiness = isReviewFormReadyForLeader(caseToSave, {
+          template: submitTemplate,
+          fields: submitFields,
+          subCategory: item.subCategory,
+        });
+        const submitted = submitCaseToLeader(
+          caseToSave,
+          { id: actorId, name: actorName, isAdmin },
+          { ready: readiness.ready, reasons: readiness.reasons },
+        );
+        if (!submitted.ok || !submitted.reviewCase) {
+          setError(submitted.reason);
+          return;
+        }
+        caseToSubmit = submitted.reviewCase;
+      }
+      const submitStatusNote =
+        kind === "審閱"
+          ? "待完成內容（請到審核作業完成審查表內容後送出）"
+          : caseToSubmit.status === "審核中"
+            ? "審核中（審核表已於提案時完成，開始專家審查）"
+            : "待組長分派（廢止案，待組長收案送行政審查）";
+      await saveApprovalCase(caseToSubmit, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜${submitStatusNote}`);
+      await saveGuidelineDoc(docToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案${submitStatusNote}）`);
       // v1.89.61，Q6 B：送出修訂（且勾選需要修改對應護理指標）時，送出當下
       // 真的發提醒給對應指標負責人（做法 A 寫 notifications＋做法 B 案件內嵌紀錄）。
       // 提醒寫入失敗／無對應／無負責人都不擋送出：案件已建立，失敗者只留稽核。
@@ -909,7 +1093,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           );
           if (reminderTargets.some((target) => target.ownerIds.some((id) => id.trim()))) {
             const sent = await createLinkedIndicatorReminders({
-              reviewCaseId: caseToSave.id,
+              reviewCaseId: caseToSubmit.id,
               docId: item.id,
               docCode: item.code,
               docName: item.name,
@@ -919,10 +1103,10 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
             });
             remindedCount = sent.notifiedStaffIds.length;
             if (sent.records.length > 0) {
-              const caseWithReminders: ReviewCase = { ...caseToSave, linkedIndicatorReminders: sent.records };
+              const caseWithReminders: ReviewCase = { ...caseToSubmit, linkedIndicatorReminders: sent.records };
               try {
                 await saveApprovalCase(caseWithReminders, { id: actorId, name: actorName }, "建立對應指標提醒", `${item.code}｜已提醒對應指標負責人 ${sent.notifiedStaffIds.length} 位`);
-                caseToSave = caseWithReminders;
+                caseToSubmit = caseWithReminders;
               } catch {
                 // 提醒紀錄寫回失敗不擋送出：通知本身已發出，案件詳情暫不顯示已提醒；
                 // 寫入失敗已由 createLinkedIndicatorReminders 記稽核，此處不再重記。
@@ -933,14 +1117,30 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           // 提醒整段失敗不擋送出（案件已建立）；失敗已在寫入層記稽核。
         }
       }
-      setApprovalCases((current) => [caseToSave!, ...current]);
+      setApprovalCases((current) => [caseToSubmit!, ...current]);
       setDocs((current) => [docToSave, ...current.filter((row) => row.id !== docToSave.id)]);
       setReviewFormTarget(null);
       setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
+      setReviewFormExpertResults([
+        { result: "通過", note: "" },
+        { result: "通過", note: "" },
+      ]);
       setReviewFormFiles([]);
-      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）${remindedCount > 0 ? `；已提醒對應指標負責人 ${remindedCount} 位` : ""}`);
-      // 提出後直接導向審核作業並自動展開新建案件的 wizard（不再只留吐司提示）。
-      onGoToReview?.(caseToSave.id);
+      setReviewFormProposalItems([]);
+      setReviewFormChecklist([]);
+      setReviewFormSignatures([]);
+      setReviewFormPublicSignature(null);
+      // v1.89.63，Q1 A：送出後不自動跳審核作業 wizard（提案已填完），留在管理頁；
+      // 進度查詢見「審核作業」。審閱仍是待完成內容，訊息指引到審核作業補填。
+      const bothExternal =
+        kind !== "廢止" && reviewFormExperts.every((pick) => pick.source === "external");
+      onAction(
+        kind === "審閱"
+          ? `已提出審閱審查表，案件暫存為「待完成內容」，請到「審核作業」完成審查表內容後送出（開始專家審查，核准才生效）`
+          : kind === "廢止"
+            ? `已提出廢止審查表，案件待組長收案送行政審查（組長→副召集人→召集人→公告），廢止核准後狀態才改廢止`
+            : `已提出${kind}審查表：審核表已在提案時完成，案件已送${bothExternal ? "督導審查（兩位專家皆為院外，已跳過專家派送）" : "專家審查"}，核准才生效${remindedCount > 0 ? `；已提醒對應指標負責人 ${remindedCount} 位` : ""}`,
+      );
     } catch (cause) {
       setError(toErrorMessage(cause, "審查表送出失敗，請確認文件管理權限與資料庫連線。"));
     } finally {
@@ -1396,6 +1596,27 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
   const formSubCategories = draft && draft.subCategory && !subCategories.includes(draft.subCategory)
     ? [...subCategories, draft.subCategory]
     : subCategories;
+
+  // v1.89.63，Q1 A：提案 Modal 送出鈕放行條件（制定／修訂須填完確認事項；
+  // 院外專家意見為需修改者擋下）。與 submitReviewForm 內的模型層檢核同一口徑。
+  const proposalProgress = proposalChecklistProgress({
+    items: reviewFormProposalItems,
+    checklist: reviewFormChecklist,
+    formSignatures: reviewFormSignatures,
+    publicSignatureNeeded: reviewFormPublicNeeded,
+    publicSignature: reviewFormPublicSignature,
+  });
+  const proposalIncomplete =
+    reviewFormTarget !== null &&
+    (reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂") &&
+    !proposalProgress.complete;
+  const proposalExternalBlocked =
+    reviewFormTarget !== null &&
+    reviewFormTarget.kind !== "廢止" &&
+    reviewFormExperts.some(
+      (pick, index) =>
+        pick.source === "external" && reviewFormExpertResults[index]?.result === "需修改",
+    );
 
   return (
     <div className="documents-page">
@@ -1869,11 +2090,20 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       )}
 
       {/* v1.89.27：審查表（提出審閱／修訂／廢止／制定；負責組／小組開表單時解析、送出時直接建案，v1.89.62 起 modal 不顯示）。
-          v1.89.45 包 C：專家自選 2 位（廢止案除外）＋提出時夾帶送審檔案。 */}
+          v1.89.45 包 C：專家自選 2 位（廢止案除外）＋提出時夾帶送審檔案。
+          v1.89.63，Q1 A：制定／修訂在 Modal 內當場填完整審核表（確認事項區），
+          送出後直接開始專家審查，不再跳審核作業 wizard；廢止只填基本資料加
+          廢止理由（Q4 B），審閱維持現況不填確認事項（Q5 B）。 */}
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.doc.code || "未填編號"}）`}
-          note="送出後建立審查表案（待完成內容，可暫存）、文件改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（修訂／審閱 2 位專家＋督導；制定 1 位專家），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效；廢止核准後狀態才改廢止。"
+          note={
+            reviewFormTarget.kind === "審閱"
+              ? "送出後建立審查表案（待完成內容）、文件改送審中；請到「審核作業」完成審查表內容後送出，開始專家審查（2 位專家＋督導），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效。"
+              : reviewFormTarget.kind === "廢止"
+                ? "送出後建立審查表案（待組長分派）、文件改送審中；組長收案後送行政審查（組長→副召集人→召集人→公告），廢止核准後狀態才改廢止。"
+                : "送出後建立審查表案、文件改送審中；審核表（確認事項）已在下方填完，送出後直接開始專家審查（2 位專家＋督導），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效；廢止核准後狀態才改廢止。"
+          }
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
@@ -1957,10 +2187,26 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           )}
           {reviewFormTarget.kind !== "廢止" && (
             <>
-              <p className="settings-note">專家由送審人自選{reviewFormTarget.kind === "制定" ? " 1 位" : " 2 位"}（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊無法送出）。院外專家無職編，審查時由申請人代寫（代勾審查結果）。督導由系統自動配對申請人所屬督導。</p>
+              <p className="settings-note">專家由送審人自選 2 位（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊無法送出）。院外專家無職編，審查結果由申請人在提案時代填。督導由系統自動配對申請人所屬督導。</p>
               {expertPickField(0, "專家 1")}
-              {reviewFormTarget.kind !== "制定" && expertPickField(1, "專家 2")}
+              {expertPickField(1, "專家 2")}
             </>
+          )}
+          {(reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂") && (
+            <ProposalReviewFormSection
+              items={reviewFormProposalItems}
+              checklist={reviewFormChecklist}
+              onChecklistChange={setReviewFormChecklist}
+              signatures={reviewFormSignatures}
+              onSignaturesChange={setReviewFormSignatures}
+              publicSignatureNeeded={reviewFormPublicNeeded}
+              publicSignature={reviewFormPublicSignature}
+              onPublicSignatureChange={setReviewFormPublicSignature}
+              done={proposalProgress.done}
+              total={proposalProgress.total}
+              open={reviewFormChecklistOpen}
+              onToggleOpen={() => setReviewFormChecklistOpen((open) => !open)}
+            />
           )}
           <label className="form-field">夾帶送審檔案{reviewFormTarget.kind === "廢止" ? "（可空，可多選，單檔上限 10MB）" : "（必填，至少 1 個檔案；可多選，單檔上限 10MB）"}
             <input type="file" multiple onChange={(event) => setReviewFormFiles(Array.from(event.target.files ?? []))} aria-label="夾帶送審檔案" />
@@ -1968,9 +2214,15 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
           {reviewFormFiles.length > 0 && (
             <p><small>已選 {reviewFormFiles.length} 個檔案：{reviewFormFiles.map((file) => file.name).join("、")}</small></p>
           )}
+          {proposalIncomplete && (
+            <p className="settings-note">確認事項尚有 {proposalProgress.total - proposalProgress.done} 項未完成，填完才能送出（可先收合確認事項區，送出鈕在下方）。</p>
+          )}
+          {proposalExternalBlocked && (
+            <p className="settings-note">有院外專家意見為「需修改」，請先修正內容再提出（或把該位結果改回「通過」）。</p>
+          )}
           <div className="capa-action-bar">
             <button type="button" className="button button-secondary" onClick={() => setReviewFormTarget(null)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || (reviewFormTarget.kind === "廢止" && !reviewFormMain.trim()) || (reviewFormTarget.kind !== "廢止" && (reviewFormTarget.kind === "制定" ? !expertPickComplete(reviewFormExperts[0]) : !expertPicksValid(reviewFormExperts))) || (reviewFormTarget.kind !== "廢止" && reviewFormFiles.length === 0)}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
+            <button type="button" className="button button-primary" onClick={() => void submitReviewForm()} disabled={reviewFormSaving || (reviewFormTarget.kind === "廢止" && !reviewFormMain.trim()) || (reviewFormTarget.kind !== "廢止" && !expertPicksValid(reviewFormExperts)) || (reviewFormTarget.kind !== "廢止" && reviewFormFiles.length === 0) || proposalIncomplete || proposalExternalBlocked}>{reviewFormSaving ? "送出中…" : `送出${reviewFormTarget.kind}審查表`}</button>
           </div>
         </Modal>
       )}

@@ -2,7 +2,7 @@
  * 設定搬移斷言測試（v1.89.56，2026-12-09 規格 review_settings_move_20261209.md）：
  * 需求檔 goals/goal/hidden_files/review_settings_move_20261209.md（§11 測試清單）。
  *
- * 1. 審核設定頁五區皆在（v1.89.57：第 6 區審核表設定已移出為獨立頁）；
+ * 1. 審核設定頁三區皆在（v1.89.57：第 6 區審核表設定已移出為獨立頁）；
  *    文件設定頁只剩類別／子類，指標設定頁只剩品管組別對照（唯讀）與指標子類。
  * 2. 搬移後文件／指標設定頁無「送審設定」「審核關卡」「修審提醒」「負責小組」等殘留區塊、按鈕與殘留文字（Q3 B）。
  * 3. 儲存拆分（mergeApprovalSettingsPatch 純函式）：改關卡再改類別名稱，關卡不得被清空或還原；反向亦同；負責小組、修審提醒同理。
@@ -93,20 +93,20 @@ function scopeOf() {
   return { leaderIds: ["1002"], leaderNames: ["張組長"], convenerIds: ["1003"] };
 }
 
-/* ---------- 1. 五區皆在；文件／指標設定頁只留非審核設定 ---------- */
+/* ---------- 1. 三區皆在；文件／指標設定頁只留非審核設定 ---------- */
 // v1.89.57：原第 6 區「審核表設定」已移出為獨立頁 review-form-settings
-//（見 test-v1.89.57-review-form-settings.mjs），本頁剩五區。
-check("1. 審核設定頁五區皆在；文件／指標設定頁只剩非審核設定", () => {
+//（見 test-v1.89.57-review-form-settings.mjs），本頁剩三區。
+check("1. 審核設定頁三區皆在；文件／指標設定頁只剩非審核設定", () => {
   has(reviewSettingsPage, "負責小組", "審核設定頁應有負責小組區");
-  has(reviewSettingsPage, "審核流程公版", "審核設定頁應有審核流程公版區");
-  has(reviewSettingsPage, "每類別審核關卡", "審核設定頁應有每類別審核關卡區");
+  lacks(reviewSettingsPage, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區（v1.89.63 已移除，改為獨立審核流程設定頁）");
+  lacks(reviewSettingsPage, "<h2>每類別審核關卡</h2>", "審核設定頁不應再有每類別審核關卡區（v1.89.63 已移除，關卡改在設定負責小組內）");
   has(reviewSettingsPage, "指標送審方式", "審核設定頁應有指標送審方式區");
   has(reviewSettingsPage, "修審提醒設定", "審核設定頁應有修審提醒單一設定區");
   lacks(reviewSettingsPage, "<h2>審核表設定</h2>", "審核設定頁不應再有審核表設定區（v1.89.57 已移出為獨立頁）");
   lacks(reviewSettingsPage, "openCheckModal", "審核設定頁不應再有審核表彈窗開啟函式");
   lacks(reviewSettingsPage, "reviewFormItems", "審核設定頁不應再讀寫舊版每類別設定");
   has(reviewSettingsPage, "SubCategoryFlowSettings", "負責小組區應沿用 SubCategoryFlowSettings");
-  has(reviewSettingsPage, "ApprovalStepsEditor", "關卡區應沿用 ApprovalStepsEditor");
+  lacks(reviewSettingsPage, "ApprovalStepsEditor", "審核設定頁不應再沿用關卡編輯器（v1.89.63：關卡編輯器改在獨立流程設定頁與設定負責小組內）");
   has(docSettingsPage, "文件類別", "文件設定頁應留文件類別");
   has(docSettingsPage, "子類", "文件設定頁應留子類");
   has(indSettingsPage, "品管組別", "指標設定頁應留品管組別對照");
@@ -199,7 +199,7 @@ check("4. 關卡編輯：類別模板優先於公版；未設定沿用公版；�
   const resolvedDefault = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "修訂", settings.publicTemplates);
   assert(resolvedDefault.length === 8 && resolvedDefault[0].role === "專家", "未設定類別應沿用公版修訂鏈 8 關");
   const resolvedCreate = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "制定", settings.publicTemplates);
-  assert(resolvedCreate.length === 7 && resolvedCreate.filter((s) => s.role === "專家").length === 1, "未設定類別制定應沿用公版 7 關（專家 1 位）");
+  assert(resolvedCreate.length === 8 && resolvedCreate.filter((s) => s.role === "專家").length === 2, "未設定類別制定應沿用公版 8 關（專家 2 位，v1.89.63 Q2 B）");
   const resolvedAbolish = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "廢止", settings.publicTemplates);
   assert(eq(resolvedAbolish.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "未設定類別廢止應沿用公版 4 關行政鏈");
   const split = lib.resolveIndicatorApprovalTemplateSteps(settings, { groupId: "g1", subCategory: "", kind: "修訂" });
@@ -507,8 +507,8 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 
 /* ---------- 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.56");
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.56");
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

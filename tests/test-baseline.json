@@ -500,6 +500,14 @@
     "scripts/test-v1.89.62-doc-detail-cleanup.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.63-proposal-review-form.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.63-review-flow-settings.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

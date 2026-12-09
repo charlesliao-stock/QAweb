@@ -18,7 +18,7 @@
  * 6. 寫入失敗不擋送出：DocumentsPage 在 saveApprovalCase 成功後才發提醒，
  *    整段包 try／catch，失敗留稽核；提醒紀錄寫回失敗亦不擋。
  * 7. 點按通知可導向對應案件（App.tsx 側邊欄「查看審查表案」）。
- * 8. 版號不動：本次不推版、不改版號，仍為 v1.89.60。
+ * 8. 版號不動：版號已隨 v1.89.63 升版為 1.89.63。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -251,9 +251,9 @@ check("7. 點按通知導向案件：提醒通知有「查看審查表案」，�
 });
 
 /* ---------- 8. 版號不動 ---------- */
-check("8. 版號不動：本次不推版、不改版號，仍為 v1.89.60", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應仍為 1.89.60");
-  assert(pkg.version === "1.89.60", "package.json 應仍為 1.89.60");
+check("8. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);

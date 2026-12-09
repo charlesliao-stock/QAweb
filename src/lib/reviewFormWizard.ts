@@ -712,6 +712,71 @@ export function resolveWizardCheckItems(
   });
 }
 
+/**
+ * 提案當場填審核表的進度（v1.89.63，Q1 A）：與 wizard 第 2 關 v4 計分完全一致
+ * （父項＋子項目各一單位、簽名欄各一單位、必要項目不可勾不適用、父項勾不適用
+ * 時整列含簽名欄一起算不適用；衛教教材另計案級民眾簽名 1 單位）。
+ * 提案 Modal 以此判定送出鈕是否放行；confirmStepProgress 的 v4 分支亦走此
+ * 函式，兩邊計分永遠一致。
+ */
+export interface ProposalChecklistProgress {
+  done: number;
+  total: number;
+  complete: boolean;
+  reasons: string[];
+}
+
+export function proposalChecklistProgress(args: {
+  items: ReviewFormCheckItem[];
+  checklist: ReviewFormChecklistState[];
+  formSignatures?: ReviewFormSignatureState[];
+  publicSignatureNeeded: boolean;
+  publicSignature?: PublicSignatureState | null;
+}): ProposalChecklistProgress {
+  const { items, checklist, formSignatures, publicSignatureNeeded, publicSignature } = args;
+  const stateById = new Map(checklist.map((row) => [row.id, row]));
+  const sigById = new Map((formSignatures ?? []).map((sig) => [sig.fieldId, sig]));
+  const units = flattenConfirmProgressUnits(items);
+  const isDone = (unit: ConfirmProgressUnit): boolean => {
+    if (unit.kind === "signature") {
+      if (isReviewFormSignatureDone(sigById.get(unit.id))) return true;
+      if (unit.parentId) {
+        const parentRow = stateById.get(unit.parentId);
+        const parentUnit = units.find((entry) => entry.id === unit.parentId);
+        if (
+          parentRow?.notApplicable === true &&
+          parentUnit &&
+          !parentUnit.required &&
+          parentUnit.canBeNotApplicable !== false
+        )
+          return true;
+      }
+      return false;
+    }
+    const row = stateById.get(unit.id);
+    if (row?.checked === true) return true;
+    if (
+      row?.notApplicable === true &&
+      !unit.required &&
+      unit.canBeNotApplicable !== false
+    )
+      return true;
+    return false;
+  };
+  const signatureDone =
+    !publicSignatureNeeded ||
+    (publicSignature?.contentUnderstood === true &&
+      publicSignature?.wordingUnderstood === true &&
+      isFilled(publicSignature?.signerName ?? "") &&
+      isFilled(publicSignature?.signedAt ?? ""));
+  const total = units.length + (publicSignatureNeeded ? 1 : 0);
+  const done = units.filter(isDone).length + (publicSignatureNeeded && signatureDone ? 1 : 0);
+  const reasons: string[] = [];
+  if (total > done) reasons.push(`確認事項尚有 ${total - done} 項未完成（含不適用）`);
+  if (publicSignatureNeeded && !signatureDone) reasons.push("民眾簽名尚未完成");
+  return { done, total, complete: total === done, reasons };
+}
+
 /** 審核表確認事項逐項狀態（存於 ReviewCase.formChecklist）。 */
 export interface ReviewFormChecklistState {
   id: string;
@@ -823,48 +888,15 @@ function confirmStepProgress(
   // 勾了也不算完成。民眾簽名併入本關：衛教教材另計 1 項（簽名完成才算）。
   // v1.89.58：進度單位＝父項＋子項目（flattenConfirmProgressUnits），
   // 一律以 id 識別，群組改名不影響進度。
+  // v1.89.63：計分與提案 Modal 共用 proposalChecklistProgress，兩邊一致。
   if (opts?.flowVersion === "v4") {
-    const units = flattenConfirmProgressUnits(fields);
-    const isDone = (unit: ConfirmProgressUnit): boolean => {
-      // v1.89.60：簽名欄單位——簽了（圖＋姓名皆有）算完成；父項勾不適用時
-      // 整列含簽名欄一起算不適用（必要父項不可勾，勾了也不算）。
-      if (unit.kind === "signature") {
-        if (isReviewFormSignatureDone(sigById.get(unit.id))) return true;
-        if (unit.parentId) {
-          const parentRow = stateById.get(unit.parentId);
-          const parentUnit = units.find((entry) => entry.id === unit.parentId);
-          if (
-            parentRow?.notApplicable === true &&
-            parentUnit &&
-            !parentUnit.required &&
-            parentUnit.canBeNotApplicable !== false
-          )
-            return true;
-        }
-        return false;
-      }
-      const row = stateById.get(unit.id);
-      if (row?.checked === true) return true;
-      // v1.89.56：逐項不適用開關（設定／快照的 canBeNotApplicable）與必要項目
-      // 雙重把關——設定關掉不適用或為必要項目者，勾不適用也不算完成。
-      if (
-        row?.notApplicable === true &&
-        !unit.required &&
-        unit.canBeNotApplicable !== false
-      )
-        return true;
-      return false;
-    };
-    const signatureNeeded = opts.template?.publicSignature === true;
-    const signatureDone =
-      !signatureNeeded ||
-      (opts.publicSignature?.contentUnderstood === true &&
-        opts.publicSignature?.wordingUnderstood === true &&
-        isFilled(opts.publicSignature?.signerName ?? "") &&
-        isFilled(opts.publicSignature?.signedAt ?? ""));
-    const total = units.length + (signatureNeeded ? 1 : 0);
-    const done =
-      units.filter(isDone).length + (signatureNeeded && signatureDone ? 1 : 0);
+    const { done, total } = proposalChecklistProgress({
+      items: fields,
+      checklist,
+      formSignatures: opts?.formSignatures,
+      publicSignatureNeeded: opts.template?.publicSignature === true,
+      publicSignature: opts.publicSignature,
+    });
     const pct = total === 0 ? 100 : Math.round((done / total) * 100);
     return {
       id: "confirm",

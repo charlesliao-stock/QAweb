@@ -206,21 +206,25 @@ check("5d. 修審提醒解析：單一設定為準，舊的每類別／每單位
 
 /* ---------- 5e. 送審設定彈窗 ---------- */
 // v1.89.56：送審設定已搬至審核設定頁；每類別／每單位一個方塊＋[設定審核關卡] 彈窗按鈕（負責小組另在同頁 (1) 區設定）。
-check("5e. 審核設定頁送審設定：每類別／每單位一個方塊＋[設定審核關卡] 彈窗按鈕", () => {
-  has(reviewSettingsPage, "設定審核關卡", "審核設定頁：送審設定方塊內應有 [設定審核關卡] 按鈕");
-  has(reviewSettingsPage, "subcat-flow-grid", "審核設定頁：送審設定應為每類別／每單位一個方塊");
+// v1.89.63：審核設定頁的公版區與每類別關卡區已移除；關卡設定改在設定負責小組
+// 內的「帶入審核流程」（從獨立「審核流程設定」共通模板複製一份再個別設定）。
+check("5e. 審核設定頁送審設定：每類別一個方塊，關卡在設定負責小組內帶入流程", () => {
+  const subCategoryFlowSettings = readFileSync(resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
+  has(subCategoryFlowSettings, "帶入審核流程", "設定負責小組內應有 [帶入審核流程] 按鈕");
+  has(subCategoryFlowSettings, "subcat-flow-grid", "送審設定應為每類別一個方塊");
+  has(subCategoryFlowSettings, "ApprovalStepsEditor", "帶入後應沿用 ApprovalStepsEditor 設定審核關卡");
   has(reviewSettingsPage, "SubCategoryFlowSettings", "審核設定頁：應沿用 SubCategoryFlowSettings 設定負責小組");
-  has(reviewSettingsPage, "ApprovalStepsEditor", "審核設定頁：彈窗內應沿用 ApprovalStepsEditor 設定審核關卡");
-  has(reviewSettingsPage, "<Modal", "審核設定頁：送審設定應開彈窗");
-  has(reviewSettingsPage, "預設全部關卡都有", "審核設定頁彈窗說明應載明預設全部關卡都有");
+  lacks(reviewSettingsPage, "設定審核關卡", "審核設定頁不應再有 [設定審核關卡] 彈窗按鈕（v1.89.63 已移除）");
+  lacks(reviewSettingsPage, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區");
+  lacks(reviewSettingsPage, "<h2>每類別審核關卡</h2>", "審核設定頁不應再有每類別審核關卡區");
   lacks(docSettingsPage, "設定審核關卡", "文件設定頁不應再有送審設定彈窗按鈕（已搬至審核設定）");
   lacks(indSettingsPage, "設定審核關卡", "指標設定頁不應再有送審設定彈窗按鈕（已搬至審核設定）");
 });
 
 /* ---------- 6. 版號 ---------- */
 check("6. 版號 v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.56");
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.56");
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
   assert(versionTs.includes('BUILD_DATE = "2026-12-09"'), "BUILD_DATE 應為 2026-12-09");
 });
 

@@ -95,6 +95,12 @@ const ReviewFormSettingsPage = lazy(() =>
     default: m.ReviewFormSettingsPage,
   })),
 );
+// v1.89.63：獨立審核流程設定頁（共通流程模板，審核作業區第七子項）。
+const ReviewFlowSettingsPage = lazy(() =>
+  import("../features/ReviewFlowSettingsPage").then((m) => ({
+    default: m.ReviewFlowSettingsPage,
+  })),
+);
 // v1.89.50：文件管理設定／指標管理設定獨立頁（各自由管理頁右上「設定」進入）。
 const DocumentSettingsPage = lazy(() =>
   import("../features/DocumentSettingsPage").then((m) => ({
@@ -168,13 +174,15 @@ const NAV_GROUPS = [
       // Sidebar 以 reviewTab 直達，不拆頁；件數仍顯示在頁內頁籤上，
       // 側邊欄不新增角標。審核設定（原送審設定）為獨立頁 review-settings，
       // 僅管理員可見；審核表設定為獨立頁 review-form-settings（v1.89.57，
-      // 由審核設定頁第 6 區移出），同樣僅管理員可見。
+      // 由審核設定頁第 6 區移出），同樣僅管理員可見；審核流程設定為獨立頁
+      // review-flow-settings（v1.89.63，共通流程模板），同樣僅管理員可見。
       { id: "my-review", reviewTab: "assign", label: "待派工", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "review", label: "待審核", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "reply", label: "待回覆", kind: "audit" as BottomNavIconKind },
       { id: "my-review", reviewTab: "progress", label: "進度查詢", kind: "audit" as BottomNavIconKind },
       { id: "review-settings", label: "審核設定", kind: "admin" as BottomNavIconKind },
       { id: "review-form-settings", label: "審核表設定", kind: "admin" as BottomNavIconKind },
+      { id: "review-flow-settings", label: "審核流程設定", kind: "admin" as BottomNavIconKind },
     ],
   },
   {
@@ -950,7 +958,8 @@ function Shell() {
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
   // v1.89.61：文件與指標對應設定在更多選單內，亮起比照辦理。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions", "doc-indicator-link-settings"];
+  // v1.89.63：審核流程設定在更多選單內，亮起比照辦理。
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions", "doc-indicator-link-settings", "review-flow-settings"];
   // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -1308,6 +1317,7 @@ function Shell() {
                 )}
                 {page === "review-settings" && <ReviewSettingsPage onAction={notify} />}
                 {page === "review-form-settings" && <ReviewFormSettingsPage onAction={notify} />}
+                {page === "review-flow-settings" && <ReviewFlowSettingsPage onAction={notify} />}
                 {page === "schedule" && (
                   <SchedulePage
                     key={scheduleLaunch ? `sched-${scheduleLaunch.nonce}` : "sched"}
@@ -1427,6 +1437,8 @@ function Shell() {
                 { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
                 // v1.89.61，Q2 B：文件與指標對應設定（僅管理員）。
                 { id: "doc-indicator-link-settings", label: "文件與指標對應設定", kind: "admin" as BottomNavIconKind },
+                // v1.89.63：審核流程設定（僅管理員）。
+                { id: "review-flow-settings", label: "審核流程設定", kind: "admin" as BottomNavIconKind },
                 { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
               ].filter((item) => canViewPage(item.id as PageId)).map((item) => {
                 return (

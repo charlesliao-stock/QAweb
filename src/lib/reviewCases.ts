@@ -54,7 +54,6 @@ import {
   signatureImageByteSize,
   startRevision,
   templateKeyFor,
-  v4TemplateStepsForKind,
   type ApprovalActor,
   type DocumentApprovalStep,
   type DocumentApprovalTemplateStep,
@@ -85,7 +84,7 @@ export const REVIEW_CASE_KINDS: ReviewCaseKind[] = ["審閱", "修訂", "廢止"
  * v4（2026-12-09，Q1–Q12 定案；新案預設）：修訂走五關呈現
  * （申請單位填寫→確認事項→專業審查1→專業審查2→行政審查），決定關 8 關＝
  * 專家→專家→督導→組員審核→組長→品管組副召集人→品管組召集人→公告；
- * 制定 7 關（專家 1 位）、廢止 4 關（行政鏈 only）；影響範圍欄位刪除、
+ * 制定 8 關（專家 2 位，v1.89.63 Q2 B）、廢止 4 關（行政鏈 only）；影響範圍欄位刪除、
  * 修訂內容改選填、提出時須完成到 2 位專家＋夾帶檔案、審閱限期限月、
  * 督導同單位自動配對。舊案 v1／v2／v3 以案內快照走完舊流程。 */
 export type ReviewFlowVersion = "v1" | "v2" | "v3" | "v4";
@@ -520,14 +519,16 @@ export function expertPicksValid(picks: ExpertPick[]): boolean {
 }
 
 /**
- * 專家自選解析（v1.89.48，文件／指標兩頁共用；v4 制定只有 1 位專家）：
- * 專家格數＝流程模板專家關數（修訂／審閱 2 格、制定 1 格），
+ * 專家自選解析（v1.89.48，文件／指標兩頁共用；v1.89.63 Q2 B 起 v4 制定亦為
+ * 2 位專家，與修訂／審閱相同）：
+ * 專家格數＝流程模板專家關數（制定／修訂／審閱皆 2 格），
  * 系統內候選或手填院外寫入專家關的預設承接人。
  * - 系統內：須在候選名單內（資格不符或已停用擋下），寫入職編＋姓名。
  *   candidatesByPick 有給時逐格核對（v1.89.56：第 1 位含主治醫師、
  *   第 2 位只列部定教職或 N4，兩格資格不同）；未給時全格共用同一份名單。
  * - 院外：姓名必填，寫入姓名＋資格／所屬單位、assigneeExternal 為 true，
- *   assigneeId 留空（不編造職編）；審查時走既有簽名／代寫機制
+ *   assigneeId 留空（不編造職編）；審查結果由申請人在提案時代填
+ *   （見 applyExpertProxyDecisions），未代填時走既有簽名／代寫機制
  *   （reviewAuthMode 為 sign，幹事／管理員代寫）。
  * - 兩格重複（同職編或同姓名）擋下。
  */
@@ -592,6 +593,85 @@ export function resolveExpertAssigneeDefaults(
   return { ok: true, reason: "", defaults };
 }
 
+/**
+ * 提案時代填的院外專家審查結果（v1.89.63，Q3）：
+ * 與專家關同順序對齊（一筆對一位專家）；只有 assigneeExternal 的專家關採計，
+ * 系統內專家關忽略此筆（仍走專家審查派送）。
+ * - approved 為 true：該關建案即記為核准（decidedBy＝申請人姓名、
+ *   decidedAt＝建案當下，note 記代填意見；與 decideCaseStep 的 decidedBy
+ *   語意一致——皆為姓名）。
+ * - approved 為 false：建案擋下（院外專家意見為需修改，請申請人先修正內容再提，
+ *   不建一個開局即卡住的案子）。
+ * - 未傳該位結果：該關維持待審核（舊行為，之後由 wizard 代寫）。
+ */
+export interface ExpertProxyResult {
+  approved: boolean;
+  note?: string;
+}
+
+export function applyExpertProxyDecisions(
+  item: ReviewCase,
+  proxyResults: ExpertProxyResult[],
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  const expertIndexes = item.approvalSteps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step }) => step.role === "專家")
+    .map(({ index }) => index);
+  const externalNames: string[] = [];
+  for (let order = 0; order < expertIndexes.length; order++) {
+    const index = expertIndexes[order]!;
+    const step = item.approvalSteps[index]!;
+    if (!step.assigneeExternal) continue;
+    const result = proxyResults[order];
+    if (!result) {
+      return {
+        ok: false,
+        reason: `院外專家「${step.assigneeName || "未具名"}」的審查結果未填（提案時由申請人代填）。`,
+      };
+    }
+    if (!result.approved) {
+      return {
+        ok: false,
+        reason: `院外專家「${step.assigneeName || "未具名"}」意見為需修改，請先修正內容再提出。`,
+      };
+    }
+    externalNames.push(step.assigneeName || "未具名");
+  }
+  if (externalNames.length === 0) return { ok: true, reason: "", reviewCase: item };
+  const now = new Date().toISOString();
+  const steps = item.approvalSteps.map((step, index) => {
+    const order = expertIndexes.indexOf(index);
+    if (order < 0 || !step.assigneeExternal) return step;
+    const result = proxyResults[order]!;
+    return {
+      ...step,
+      decision: "核准" as const,
+      note: result.note?.trim() || "院外專家審查通過（申請人代填）",
+      decidedBy: actor.name,
+      decidedAt: now,
+    };
+  });
+  const bothExternal = externalNames.length === expertIndexes.length;
+  return {
+    ok: true,
+    reason: "",
+    reviewCase: {
+      ...item,
+      approvalSteps: steps,
+      updatedAt: now,
+      history: [
+        ...item.history,
+        historyEntry(
+          actor,
+          "院外專家審查通過（申請人代填）",
+          `${externalNames.join("、")}${bothExternal ? "；兩位專家皆為院外，跳過專家派送關、直接送督導審查" : "；系統內專家仍走專家審查派送"}`,
+        ),
+      ],
+    },
+  };
+}
+
 export function buildReviewCase(args: {
   kind: ReviewCaseKind;
   targetKind: ReviewCaseTargetKind;
@@ -618,6 +698,15 @@ export function buildReviewCase(args: {
   reviewFormFields?: ReviewFormFieldSettings;
   /** 建案時快照的確認項目文字（v1.89.56：設定值或 Word 預設；未傳＝空陣列，舊案相容）。 */
   checkItems?: ReviewFormCheckItem[];
+  /**
+   * 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂在提案 Modal 當場填
+   * 完確認事項＋列級簽名欄＋民眾簽名，建案即寫入；未傳＝空／null，舊行為不變。
+   * 廢止／審閱不傳——廢止無確認事項（Q4 B）、審閱維持 wizard 填寫（Q5 B）。
+   * 寫入前以 normalize* 正規化（去重、非圖片簽名圖捨棄、無簽名人姓名的
+   * 民眾簽名捨棄）；進度與送組長閘門仍由 wizard 函式依案內值重算。 */
+  formChecklist?: ReviewFormChecklistItemState[];
+  formSignatures?: ReviewFormSignatureState[];
+  publicSignature?: ReviewCasePublicSignature | null;
   flowKey?: string;
   /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"；舊案相容時傳 "v2"／"v1"）。 */
   flowVersion?: ReviewFlowVersion;
@@ -638,12 +727,9 @@ export function buildReviewCase(args: {
 }): ReviewCase {
   const now = new Date().toISOString();
   const flowVersion: ReviewFlowVersion = args.flowVersion ?? "v3";
+  // v1.89.63，Q2 B：制定不再裁切為 1 位專家（維持 2 位）；廢止的裁切在下方
+  // 廢止分支做，須以 args.templateSteps 原序號對齊預設承接人。
   let templateSteps = args.templateSteps;
-  if (flowVersion === "v4" && args.kind === "制定") {
-    // v4 制定只留第 1 位專家（防禦性裁切；廢止的裁切在下方廢止分支做，
-    // 須以 args.templateSteps 原序號對齊預設承接人，不可先切）。
-    templateSteps = v4TemplateStepsForKind(templateSteps, args.kind);
-  }
   let stepAssigneeDefaults = args.stepAssigneeDefaults;
   if (args.kind === "廢止") {
     if (flowVersion === "v4") {
@@ -734,9 +820,9 @@ export function buildReviewCase(args: {
     docStatusBefore: args.docStatusBefore,
     lastReturnReason: "",
     returnCount: 0,
-    formChecklist: [],
-    formSignatures: [],
-    publicSignature: null,
+    formChecklist: normalizeFormChecklist(args.formChecklist ?? []),
+    formSignatures: normalizeFormSignatures(args.formSignatures ?? []),
+    publicSignature: normalizePublicSignature(args.publicSignature ?? null),
     attachments: [],
     replyPending: null,
     replyRounds: [],
@@ -790,6 +876,12 @@ export function buildReviewCaseForDoc(
     reviewFormFields?: ReviewFormFieldSettings;
     /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
     checkItems?: ReviewFormCheckItem[];
+    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；廢止／審閱不傳）。 */
+    formChecklist?: ReviewFormChecklistItemState[];
+    formSignatures?: ReviewFormSignatureState[];
+    publicSignature?: ReviewCasePublicSignature | null;
+    /** 提案時代填的院外專家審查結果（v1.89.63，Q3：與專家關同順序對齊；未傳＝舊行為，wizard 代寫）。 */
+    expertProxyResults?: ExpertProxyResult[];
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
@@ -866,6 +958,9 @@ export function buildReviewCaseForDoc(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     checkItems: options?.checkItems,
+    formChecklist: options?.formChecklist,
+    formSignatures: options?.formSignatures,
+    publicSignature: options?.publicSignature,
     flowKey: templateKeyFor(item.category, item.subCategory),
     flowVersion,
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
@@ -876,6 +971,15 @@ export function buildReviewCaseForDoc(
     eduMediaKind: options?.eduMediaKind,
     actor,
   });
+  // v1.89.63，Q3：院外專家審查結果已在提案時代填者，建案即記為核准
+  // （兩位皆院外時兩關皆核准，現行待審關直接落在督導；有一位系統內時
+  // 該關仍待審核，先走專家審查再到督導）。
+  let finalCase = reviewCase;
+  if (options?.expertProxyResults) {
+    const proxied = applyExpertProxyDecisions(reviewCase, options.expertProxyResults, actor);
+    if (!proxied.ok || !proxied.reviewCase) return { ok: false, reason: proxied.reason };
+    finalCase = proxied.reviewCase;
+  }
   const nextDoc: GuidelineDoc = {
     ...base,
     status: "送審中",
@@ -885,7 +989,7 @@ export function buildReviewCaseForDoc(
       historyEntry(actor, `提出${kind}審查表`, `審查表案已建立（流程 ${flowVersion}，${flowVersion === "v1" ? "待指派" : "待完成審查表內容"}），須走核准才生效`),
     ],
   };
-  return { ok: true, reason: "", reviewCase, doc: nextDoc };
+  return { ok: true, reason: "", reviewCase: finalCase, doc: nextDoc };
 }
 
 /**
@@ -1050,11 +1154,11 @@ export function submitCaseToLeader(
   }
   if (flowVersion === "v4" && item.kind !== "廢止") {
     // Q4：提出時就要完成到 2 位專家審查的資料輸入，夾帶檔案後才能送出。
-    // 修訂／審閱 2 位專家、制定 1 位專家；督導須已由系統自動配對
+    // v1.89.63，Q2 B：制定／修訂／審閱皆 2 位專家；督導須已由系統自動配對
     // （Q11 A，建案時 resolveStepAssigneeDefaults 以申請人同單位配對；
     // 配對不到任何督導時在此擋下，請管理員補督導或手動指定）。
     const expertSteps = item.approvalSteps.filter((step) => step.role === "專家");
-    const expectedExperts = item.kind === "制定" ? 1 : 2;
+    const expectedExperts = 2;
     if (expertSteps.length < expectedExperts) {
       return { ok: false, reason: `v4 流程至少須有 ${expectedExperts} 位專家（請檢查流程公版／類別設定是否保留專家關）。` };
     }
@@ -1934,8 +2038,8 @@ export function isCasePendingFor(
 /**
  * 提出審查表（純函式，指標案用）：建案＋指標狀態改送審。
  * - 制定（v1.89.61，Q4 A）：草稿指標走審查表案（與文件制定同規格：公版
- *   制定鏈 7 關、專家 1 位，見 documents.resolveIndicatorApprovalTemplateSteps
- *   依案由取公版／類別自訂模板再裁切為 1 位專家）；核准後狀態改啟用、
+ *   制定鏈 8 關、專家 2 位，v1.89.63 Q2 B，見 documents.resolveIndicatorApprovalTemplateSteps
+ *   依案由取公版／類別自訂模板，不再裁切為 1 位專家）；核准後狀態改啟用、
  *   制定日期＝核准日（見 indicatorStatusAfterCaseEffect create 分支）。
  * - 修訂：只有啟用中的指標可發起（指標無 startRevision／revisionOfVersion 欄位，
  *   修訂核准後只更新修訂日期、不升版）；修訂內容與理由必填。
@@ -1972,6 +2076,12 @@ export function buildReviewCaseForIndicator(
     reviewFormFields?: ReviewFormFieldSettings;
     /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
     checkItems?: ReviewFormCheckItem[];
+    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；廢止／審閱不傳）。 */
+    formChecklist?: ReviewFormChecklistItemState[];
+    formSignatures?: ReviewFormSignatureState[];
+    publicSignature?: ReviewCasePublicSignature | null;
+    /** 提案時代填的院外專家審查結果（v1.89.63，Q3：與專家關同順序對齊；未傳＝舊行為，wizard 代寫）。 */
+    expertProxyResults?: ExpertProxyResult[];
     stepAssigneeDefaults?: Array<StepAssigneeDefault>;
     /** 流程版本（未傳＝"v3"；v4 新案由提出頁明確傳 "v4"）。 */
     flowVersion?: ReviewFlowVersion;
@@ -1983,6 +2093,8 @@ export function buildReviewCaseForIndicator(
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
   // v1.89.61，Q4 A：指標制定走審查表案（草稿限定；其餘狀態擋下）。
+  // v1.89.63，Q2 B：制定鏈 8 關、專家 2 位（見 documents.resolveIndicatorApprovalTemplateSteps
+  // 依案由取公版／類別自訂模板，不再裁切為 1 位專家）。
   if (kind === "制定" && item.status !== "草稿") {
     return { ok: false, reason: "只有草稿可以提出制定。" };
   }
@@ -2025,6 +2137,9 @@ export function buildReviewCaseForIndicator(
     templateSteps,
     reviewFormFields: options?.reviewFormFields,
     checkItems: options?.checkItems,
+    formChecklist: options?.formChecklist,
+    formSignatures: options?.formSignatures,
+    publicSignature: options?.publicSignature,
     flowKey: templateKeyFor("護理指標", item.subCategory),
     flowVersion: options?.flowVersion ?? "v3",
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
@@ -2034,7 +2149,16 @@ export function buildReviewCaseForIndicator(
     eduMediaKind: options?.eduMediaKind,
     actor,
   });
-  return { ok: true, reason: "", reviewCase, docStatusBefore: item.status };
+  // v1.89.63，Q3：院外專家審查結果已在提案時代填者，建案即記為核准
+  // （兩位皆院外時兩關皆核准，現行待審關直接落在督導；有一位系統內時
+  // 該關仍待審核，先走專家審查再到督導）。與文件建案同一邏輯。
+  let finalCase = reviewCase;
+  if (options?.expertProxyResults) {
+    const proxied = applyExpertProxyDecisions(reviewCase, options.expertProxyResults, actor);
+    if (!proxied.ok || !proxied.reviewCase) return { ok: false, reason: proxied.reason };
+    finalCase = proxied.reviewCase;
+  }
+  return { ok: true, reason: "", reviewCase: finalCase, docStatusBefore: item.status };
 }
 
 /**

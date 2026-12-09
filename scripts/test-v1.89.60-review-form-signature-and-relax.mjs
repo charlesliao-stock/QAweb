@@ -30,7 +30,7 @@
  *    必要父項勾不適用不算。
  * 10. 呈現：設定頁簽名欄 UI、wizard 簽名欄 UI（手寫板＋已存圖預覽＋改簽／清除）、
  *     案級「民眾簽名」與列級標題區分、CSS。
- * 11. 版號 v1.89.60。
+ * 11. 版號 v1.89.63。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -448,10 +448,10 @@ check("10. 呈現：設定頁與 wizard 簽名欄 UI、案級與列級區分、C
   has(reviewCasesTs, "formSignatures", "案件模型應有 formSignatures 欄位");
 });
 
-/* ---------- 11. 版號 v1.89.60 ---------- */
-check("11. 版號 v1.89.60：src/version.ts 與 package.json 一致", () => {
-  assert(versionTs.includes('VERSION = "1.89.60"'), "src/version.ts 應為 1.89.60");
-  assert(pkg.version === "1.89.60", "package.json 應為 1.89.60");
+/* ---------- 11. 版號 v1.89.63 ---------- */
+check("11. 版號 v1.89.63：src/version.ts 與 package.json 一致", () => {
+  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
+  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
 });
 
 console.log(`\nPASS ${pass} checks`);
