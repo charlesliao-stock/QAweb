@@ -29,6 +29,8 @@ import "./capa/capa.css";
 import { fitSignatureDimensions } from "../lib/documents";
 import {
   REQUIRED_CHECK_ITEM_IDS,
+  isPublicSignatureNotApplicable,
+  isRowSignatureNotApplicable,
   type PublicSignatureState,
   type ReviewFormCheckItem,
 } from "../lib/reviewFormWizard";
@@ -415,15 +417,30 @@ export function ProposalReviewFormSection({
                         const saved = sigById.get(sigField.id);
                         const hasImage = Boolean(saved?.imageDataUrl);
                         const editing = sigFieldEditing.includes(sigField.id);
+                        // v1.89.74：父項勾不適用或子項目全部勾不適用時，本欄不適用
+                        // （不計進度、不進遺漏清單、不顯示必填／尚未簽名）；取消不適用
+                        // 後恢復必填。
+                        const sigNotApplicable = isRowSignatureNotApplicable(
+                          items,
+                          checklist,
+                          field.id,
+                        );
                         return (
                           <div
                             key={sigField.id}
                             id={`proposal-check-${sigField.id}`}
-                            className={`review-wizard-sig-field${highlightId === `proposal-check-${sigField.id}` ? " proposal-missing" : ""}`}
+                            className={`review-wizard-sig-field${sigNotApplicable ? " review-wizard-dim" : ""}${!sigNotApplicable && highlightId === `proposal-check-${sigField.id}` ? " proposal-missing" : ""}`}
                           >
                             <p className="review-wizard-group-title">
-                              {sigField.title}（民眾簽名・必填）
-                              {notApplicable ? "（父項不適用）" : hasImage ? "・✓ 已簽名" : "・尚未簽名"}
+                              {sigNotApplicable
+                                ? `${sigField.title}（不適用）`
+                                : `${sigField.title}（民眾簽名・必填）`}
+                              {!sigNotApplicable &&
+                                (notApplicable
+                                  ? "（父項不適用）"
+                                  : hasImage
+                                    ? "・✓ 已簽名"
+                                    : "・尚未簽名")}
                             </p>
                             {hasImage && !editing ? (
                               <>
@@ -466,8 +483,9 @@ export function ProposalReviewFormSection({
                                   }
                                 />
                                 <p className="review-wizard-sign-note">
-                                  以滑鼠或手指在上方簽名；簽屬日為送出當日，自動帶入。
-                                  簽名圖會存檔（已降解析度），清除後進度退回未完成。
+                                  {sigNotApplicable
+                                    ? "本欄不適用，不計入進度。"
+                                    : "以滑鼠或手指在上方簽名；簽屬日為送出當日，自動帶入。簽名圖會存檔（已降解析度），清除後進度退回未完成。"}
                                 </p>
                               </>
                             )}
@@ -518,9 +536,22 @@ export function ProposalReviewFormSection({
           {publicSignatureNeeded && (
             <div
               id="proposal-check-public"
-              className={highlightId === "proposal-check-public" ? "proposal-missing" : undefined}
+              className={
+                isPublicSignatureNotApplicable(checklist)
+                  ? "review-wizard-dim"
+                  : highlightId === "proposal-check-public"
+                    ? "proposal-missing"
+                    : undefined
+              }
             >
-              <p className="review-wizard-group-title">民眾簽名（衛教教材・必填）</p>
+              <p className="review-wizard-group-title">
+                {isPublicSignatureNotApplicable(checklist)
+                  ? "民眾簽名（不適用）"
+                  : "民眾簽名（衛教教材・必填）"}
+              </p>
+              {isPublicSignatureNotApplicable(checklist) && (
+                <p className="settings-note">民眾表面效度已標不適用，民眾簽名不計入進度。</p>
+              )}
               <p className="settings-note">
                 民眾閱讀後對教材內容、字義能了解，並於下方簽名。打字輸入姓名即可；
                 簽屬日為送出當日，自動帶入。

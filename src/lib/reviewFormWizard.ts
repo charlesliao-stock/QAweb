@@ -628,6 +628,8 @@ export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
  * v1.89.60：每個簽名欄亦算一單位（kind="signature"，parentId 為所屬父項 id）；
  * 簽名欄本身不可勾不適用（canBeNotApplicable=false、required 預設 true），
  * 父項勾不適用時整列含簽名欄一起算不適用（見 confirmStepProgress）。
+ * v1.89.74：父項子項目全部勾不適用時，該列簽名欄免填（不計分母、不進遺漏清單；
+ * 見 proposalChecklistProgress 與 isRowSignatureNotApplicable）。
  */
 export interface ConfirmProgressUnit {
   id: string;
@@ -669,6 +671,48 @@ export function flattenConfirmProgressUnits(
     }
   }
   return units;
+}
+
+/**
+ * 列級簽名欄是否因「不適用」而免填（v1.89.74）：
+ * - 既有規則：所屬父項勾不適用（且父項非必要、可勾不適用）時，整列含簽名欄
+ *   一起算不適用（v1.89.60；必要父項勾不適用時父項與簽名欄皆不算完成）。
+ * - 新增：父項有子項目且全部子項目都勾不適用時，該列的簽名欄也不適用。
+ *   （回報案例：民眾那格是「內容正確、簡潔、流暢」下的子項目，父項為必要
+ *   項目不能勾不適用，舊規則只認父項，子項全勾不適用也擋不住簽名欄。）
+ *   子項目未全勾不適用（例如一個已勾、一個不適用）時簽名欄仍必填。
+ * 免填的簽名欄不計入進度分母、不算未完成、不進遺漏清單；取消不適用後
+ * 自動恢復必填（本函式純以當下狀態判定）。
+ */
+export function isRowSignatureNotApplicable(
+  items: ReviewFormCheckItem[],
+  checklist: ReviewFormChecklistState[],
+  parentId: string,
+): boolean {
+  const item = items.find((entry) => entry.id === parentId);
+  if (!item) return false;
+  const stateById = new Map(checklist.map((row) => [row.id, row]));
+  if (
+    stateById.get(parentId)?.notApplicable === true &&
+    !REQUIRED_CHECK_ITEM_IDS.includes(parentId) &&
+    item.canBeNotApplicable !== false
+  )
+    return true;
+  const subs = item.subItems ?? [];
+  if (subs.length === 0) return false;
+  return subs.every((sub) => stateById.get(sub.id)?.notApplicable === true);
+}
+
+/**
+ * 案級民眾簽名是否因「不適用」而免填（v1.89.74）：所屬確認項目
+ * 「public-validity」（衛教表面效度）勾不適用時，案級民眾簽名也不適用。
+ * （民眾那格若是子項目、非 public-validity 父項，本函式認不出來——
+ *  子項 id 無法對應回民眾概念，故不以文字比對硬認；該情形仍須填案級簽名。）
+ */
+export function isPublicSignatureNotApplicable(
+  checklist: ReviewFormChecklistState[],
+): boolean {
+  return checklist.some((row) => row.id === "public-validity" && row.notApplicable === true);
 }
 
 /**
@@ -716,6 +760,8 @@ export function resolveWizardCheckItems(
  * 提案當場填審核表的進度（v1.89.63，Q1 A）：與 wizard 第 2 關 v4 計分完全一致
  * （父項＋子項目各一單位、簽名欄各一單位、必要項目不可勾不適用、父項勾不適用
  * 時整列含簽名欄一起算不適用；衛教教材另計案級民眾簽名 1 單位）。
+ * v1.89.74：父項子項目全部勾不適用時該列簽名欄免填（不計分母、不進遺漏清單）；
+ * 案級民眾簽名所屬項目 public-validity 勾不適用時案級簽名亦免填。
  * 提案 Modal 以此判定送出鈕是否放行；confirmStepProgress 的 v4 分支亦走此
  * 函式，兩邊計分永遠一致。
  */
@@ -779,17 +825,41 @@ export function proposalChecklistProgress(args: {
       return true;
     return false;
   };
+  // v1.89.74：子項目全勾不適用的列級簽名欄不計入進度分母、不算未完成、
+  // 不進遺漏清單（isRowSignatureNotApplicable 規則 B；規則 A 父項不適用
+  // 仍沿既有做法算完成、留在分母，見 test-v1.89.60 check 9）。
+  // 取消不適用後自動恢復必填（純以當下狀態判定）。
+  const exemptSignatureIds = new Set<string>();
+  for (const unit of units) {
+    if (unit.kind !== "signature" || !unit.parentId) continue;
+    const parentItem = items.find((entry) => entry.id === unit.parentId);
+    const subs = parentItem?.subItems ?? [];
+    if (
+      subs.length > 0 &&
+      subs.every((sub) => stateById.get(sub.id)?.notApplicable === true)
+    ) {
+      exemptSignatureIds.add(unit.id);
+    }
+  }
+  const countedUnits = units.filter((unit) => !exemptSignatureIds.has(unit.id));
+  // v1.89.74：案級民眾簽名所屬項目 public-validity 勾不適用時也不計入。
+  const publicExempt = isPublicSignatureNotApplicable(checklist);
   const signatureDone =
     !publicSignatureNeeded ||
+    publicExempt ||
     (publicSignature?.contentUnderstood === true &&
       publicSignature?.wordingUnderstood === true &&
       isFilled(publicSignature?.signerName ?? "") &&
       isFilled(publicSignature?.signedAt ?? ""));
-  const total = units.length + (publicSignatureNeeded ? 1 : 0);
-  const done = units.filter(isDone).length + (publicSignatureNeeded && signatureDone ? 1 : 0);
+  const total =
+    countedUnits.length + (publicSignatureNeeded && !publicExempt ? 1 : 0);
+  const done =
+    countedUnits.filter(isDone).length +
+    (publicSignatureNeeded && !publicExempt && signatureDone ? 1 : 0);
   const reasons: string[] = [];
   if (total > done) reasons.push(`確認事項尚有 ${total - done} 項未完成（含不適用）`);
-  if (publicSignatureNeeded && !signatureDone) reasons.push("民眾簽名尚未完成");
+  if (publicSignatureNeeded && !publicExempt && !signatureDone)
+    reasons.push("民眾簽名尚未完成");
   // v1.89.73：未完成單位逐項列出（群組＋文字＋定位 targetId），供提案 Modal
   // 送出時顯示遺漏清單、點按跳轉。只算顯示出來的項目（items 已篩選）。
   const itemByUnit = new Map<string, { group: string; text: string; parentId?: string }>();
@@ -806,7 +876,7 @@ export function proposalChecklistProgress(args: {
       });
     }
   }
-  const missing: ProposalChecklistMissing[] = units
+  const missing: ProposalChecklistMissing[] = countedUnits
     .filter((unit) => !isDone(unit))
     .map((unit) => {
       const info = itemByUnit.get(unit.id);
@@ -819,7 +889,7 @@ export function proposalChecklistProgress(args: {
         ...(unit.parentId ? { parentId: unit.parentId } : {}),
       };
     });
-  if (publicSignatureNeeded && !signatureDone) {
+  if (publicSignatureNeeded && !publicExempt && !signatureDone) {
     const missingParts: string[] = [];
     if (publicSignature?.contentUnderstood !== true) missingParts.push("「教材內容能了解」尚未勾選");
     if (publicSignature?.wordingUnderstood !== true) missingParts.push("「教材字義能了解」尚未勾選");

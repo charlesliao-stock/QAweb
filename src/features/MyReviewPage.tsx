@@ -93,7 +93,9 @@ import {
 } from "../lib/reviewCases";
 import {
   computeWizardProgress,
+  isPublicSignatureNotApplicable,
   isReviewFormReadyForLeader,
+  isRowSignatureNotApplicable,
   resolveCaseReviewFormTemplate,
   resolveWizardCheckItems,
   reviewAuthMode,
@@ -1797,6 +1799,11 @@ export function MyReviewPage({
                 只有衛教教材有這一欄：民眾實際閱讀教材後，確認內容與字義能了解並簽名
                 （表面效度）。
               </p>
+              {isPublicSignatureNotApplicable(checklistDraft) && (
+                <div className="review-wizard-na-box">
+                  <p>民眾表面效度已標不適用，民眾簽名不計入進度。</p>
+                </div>
+              )}
               {item.publicSignature && (
                 <p>
                   <b>已存簽名：</b>
@@ -2426,11 +2433,29 @@ export function MyReviewPage({
                       const saved = sigFieldById.get(sigField.id);
                       const hasImage = Boolean(saved?.imageDataUrl);
                       const editing = sigFieldEditing.includes(sigField.id);
+                      // v1.89.74：父項勾不適用或子項目全部勾不適用時，本欄不適用
+                      // （不計進度、不進遺漏清單、不顯示必填／尚未簽名）；取消不適用
+                      // 後恢復必填。與提案 Modal 同一判定（isRowSignatureNotApplicable）。
+                      const sigNotApplicable = isRowSignatureNotApplicable(
+                        fields,
+                        checklistDraft,
+                        field.id,
+                      );
                       return (
-                        <div key={sigField.id} className="review-wizard-sig-field">
+                        <div
+                          key={sigField.id}
+                          className={`review-wizard-sig-field${sigNotApplicable ? " review-wizard-dim" : ""}`}
+                        >
                           <p className="review-wizard-group-title">
-                            {sigField.title}（民眾簽名・必填）
-                            {notApplicable ? "（父項不適用）" : hasImage ? "・✓ 已簽名" : "・尚未簽名"}
+                            {sigNotApplicable
+                              ? `${sigField.title}（不適用）`
+                              : `${sigField.title}（民眾簽名・必填）`}
+                            {!sigNotApplicable &&
+                              (notApplicable
+                                ? "（父項不適用）"
+                                : hasImage
+                                  ? "・✓ 已簽名"
+                                  : "・尚未簽名")}
                           </p>
                           {hasImage && !editing ? (
                             <>
@@ -2480,8 +2505,9 @@ export function MyReviewPage({
                                 </span>
                               )}
                               <p className="review-wizard-sign-note">
-                                以滑鼠或手指在上方簽名；簽屬日為儲存當日，自動帶入。
-                                簽名圖會存檔（已降解析度），清除後進度退回未完成。
+                                {sigNotApplicable
+                                  ? "本欄不適用，不計入進度。"
+                                  : "以滑鼠或手指在上方簽名；簽屬日為儲存當日，自動帶入。簽名圖會存檔（已降解析度），清除後進度退回未完成。"}
                               </p>
                             </>
                           )}
