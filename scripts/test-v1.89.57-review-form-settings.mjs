@@ -434,8 +434,8 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡改走
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.63"'), "src/version.ts 應為 1.89.63");
-  assert(pkg.version === "1.89.63", "package.json 應為 1.89.63");
+  assert(versionTs.includes('VERSION = "1.89.64"'), "src/version.ts 應為 1.89.64");
+  assert(pkg.version === "1.89.64", "package.json 應為 1.89.64");
 });
 
 console.log(`\nPASS ${pass} checks`);

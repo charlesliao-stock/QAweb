@@ -10,6 +10,11 @@
  * 「第 N 關 · 段別 · 角色」）、可改負責人員（品管組內的角色，下拉選取，
  * 專家最多 2 關、其餘最多 1 關）；專家關另可選專家角色（醫療科主治醫師／
  * 教育部部定教職者／此領域照護護理師）與來源（系統內／系統外）。
+ * v1.89.64：關卡緊湊列——預設全部收合，只顯示順序、名稱與負責人員摘要；
+ * 點某一關才展開完整編輯區（一次只展開一關），上移／下移／刪除留在緊湊列
+ * 上可直接操作，不用展開。收合是 UI 狀態（useState），不進資料結構。
+ * 此元件亦用於設定負責小組內各類流程編輯（SubCategoryFlowSettings），
+ * 緊湊版式兩處共用，流程邏輯與資料結構不變。
  */
 import { useState } from "react";
 import {
@@ -40,6 +45,13 @@ export function ApprovalStepsEditor({
   defaultSteps?: DocumentApprovalTemplateStep[];
 }) {
   const [addRole, setAddRole] = useState("");
+  /** v1.89.64：展開中的關卡（null＝全部收合，只顯示緊湊列；一次只展開一關）。 */
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  /** 關卡增減後索引可能越界，越界視為全部收合。 */
+  const expanded =
+    expandedIndex !== null && expandedIndex < steps.length ? expandedIndex : null;
+  const toggleStep = (index: number) =>
+    setExpandedIndex(expanded === index ? null : index);
 
   /** 白名單（段別，角色）對照：新增關卡下拉用（v4 含品管組副召集人）。 */
   const roleOptions: { phase: DocumentApprovalTemplateStep["phase"]; role: string }[] =
@@ -58,10 +70,16 @@ export function ApprovalStepsEditor({
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
     [next[index], next[target]] = [next[target], next[index]];
+    // 展開中的關卡跟著移動。
+    if (expanded === index) setExpandedIndex(target);
+    else if (expanded === target) setExpandedIndex(index);
     onChange(next);
   };
 
   const removeStep = (index: number) => {
+    // 刪展開中的關卡即收合；刪它前面的關卡，展開索引跟著前移一格。
+    if (expanded === index) setExpandedIndex(null);
+    else if (expanded !== null && expanded > index) setExpandedIndex(expanded - 1);
     onChange(steps.filter((_, idx) => idx !== index));
   };
 
@@ -154,142 +172,173 @@ export function ApprovalStepsEditor({
           目前無關卡（未設定時沿用{flowVersion === "v4" ? " v4 預設關卡" : "預設八關"}）。
         </p>
       )}
-      {steps.map((step, index) => (
-        <div key={`${step.phase}-${step.role}-${index}`} className="capa-approval-row">
-          <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
-          <div>
-            <b>
-              {formatTemplateStepName(step, index)}
-            </b>
-            <small>{step.enabled ? "開啟" : "關閉（送審時不列入）"}</small>
-            {/* v1.89.63：關卡名稱可編（留空＝顯示預設「第 N 關 · 段別 · 角色」）。 */}
-            <label className="form-field">
-              關卡名稱
-              <input
-                className="text-input"
-                value={step.name ?? ""}
-                placeholder={formatTemplateStepName({ ...step, name: undefined }, index)}
-                onChange={(event) => {
-                  const value = event.target.value.trim();
-                  if (value) updateStep(index, { name: value });
-                  else updateStep(index, { clearName: true });
-                }}
-                aria-label={`第 ${index + 1} 關名稱`}
-              />
-            </label>
-            {/* v1.89.63：負責人員為品管組內的角色（下拉選角色，不手填姓名）。 */}
-            <label className="form-field">
-              負責人員（品管組內的角色）
-              <select
-                className="text-input"
-                value={`${step.phase}／${step.role}`}
-                onChange={(event) => changeStepRole(index, event.target.value)}
-                aria-label={`第 ${index + 1} 關負責人員`}
+      {steps.map((step, index) => {
+        const isOpen = expanded === index;
+        const summary = [
+          `${step.phase} · ${step.role}`,
+          step.role === "專家" && step.expertKind ? step.expertKind : null,
+          step.role === "專家" && step.expertScope ? step.expertScope : null,
+          step.enabled ? "開啟" : "關閉（送審時不列入）",
+        ]
+          .filter(Boolean)
+          .join(" ／ ");
+        return (
+          <div key={`${step.phase}-${step.role}-${index}`} className="capa-approval-row">
+            <span className={`approval-dot${step.enabled ? " approved" : ""}`}>{index + 1}</span>
+            <div>
+              {/* 緊湊列：順序、名稱、負責人員摘要；點名稱區展開／收合編輯區。 */}
+              <button
+                type="button"
+                className="approval-step-toggle"
+                aria-expanded={isOpen}
+                aria-label={`${isOpen ? "收合" : "展開"}第 ${index + 1} 關`}
+                onClick={() => toggleStep(index)}
               >
-                {roleOptionsFor(index).map((option) => (
-                  <option key={`${option.phase}／${option.role}`} value={`${option.phase}／${option.role}`}>
-                    {option.phase} · {option.role}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {/* v1.89.63：專家關的專家角色與來源（可為系統內或系統外的人）。 */}
-            {step.role === "專家" && (
-              <>
-                <label className="form-field">
-                  專家角色
-                  <select
-                    className="text-input"
-                    value={step.expertKind ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (value) {
-                        updateStep(index, {
-                          expertKind: value as DocumentApprovalTemplateStep["expertKind"],
-                        });
-                      } else {
-                        updateStep(index, { clearExpertKind: true });
+                <b>{formatTemplateStepName(step, index)}</b>
+                <small>{summary}</small>
+              </button>
+              {isOpen && (
+                <div className="approval-step-detail">
+                  {/* v1.89.63：關卡名稱可編（留空＝顯示預設「第 N 關 · 段別 · 角色」）。 */}
+                  <label className="form-field">
+                    關卡名稱
+                    <input
+                      className="text-input"
+                      value={step.name ?? ""}
+                      placeholder={formatTemplateStepName({ ...step, name: undefined }, index)}
+                      onChange={(event) => {
+                        const value = event.target.value.trim();
+                        if (value) updateStep(index, { name: value });
+                        else updateStep(index, { clearName: true });
+                      }}
+                      aria-label={`第 ${index + 1} 關名稱`}
+                    />
+                  </label>
+                  {/* v1.89.63：負責人員為品管組內的角色（下拉選角色，不手填姓名）。 */}
+                  <label className="form-field">
+                    負責人員（品管組內的角色）
+                    <select
+                      className="text-input"
+                      value={`${step.phase}／${step.role}`}
+                      onChange={(event) => changeStepRole(index, event.target.value)}
+                      aria-label={`第 ${index + 1} 關負責人員`}
+                    >
+                      {roleOptionsFor(index).map((option) => (
+                        <option key={`${option.phase}／${option.role}`} value={`${option.phase}／${option.role}`}>
+                          {option.phase} · {option.role}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {/* v1.89.63：專家關的專家角色與來源（可為系統內或系統外的人）。 */}
+                  {step.role === "專家" && (
+                    <>
+                      <label className="form-field">
+                        專家角色
+                        <select
+                          className="text-input"
+                          value={step.expertKind ?? ""}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            if (value) {
+                              updateStep(index, {
+                                expertKind: value as DocumentApprovalTemplateStep["expertKind"],
+                              });
+                            } else {
+                              updateStep(index, { clearExpertKind: true });
+                            }
+                          }}
+                          aria-label={`第 ${index + 1} 關專家角色`}
+                        >
+                          <option value="">（未指定）</option>
+                          {EXPERT_KINDS.map((kind) => (
+                            <option key={kind} value={kind}>
+                              {kind}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        專家來源
+                        <select
+                          className="text-input"
+                          value={step.expertScope ?? ""}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            if (value) {
+                              updateStep(index, {
+                                expertScope: value as DocumentApprovalTemplateStep["expertScope"],
+                              });
+                            } else {
+                              updateStep(index, { clearExpertScope: true });
+                            }
+                          }}
+                          aria-label={`第 ${index + 1} 關專家來源`}
+                        >
+                          <option value="">（未指定）</option>
+                          {EXPERT_SCOPES.map((scope) => (
+                            <option key={scope} value={scope}>
+                              {scope}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  <label className="form-field">
+                    <input
+                      type="checkbox"
+                      checked={step.enabled}
+                      onChange={(event) =>
+                        onChange(
+                          steps.map((row, idx) =>
+                            idx === index ? { ...row, enabled: event.target.checked } : row,
+                          ),
+                        )
                       }
-                    }}
-                    aria-label={`第 ${index + 1} 關專家角色`}
-                  >
-                    <option value="">（未指定）</option>
-                    {EXPERT_KINDS.map((kind) => (
-                      <option key={kind} value={kind}>
-                        {kind}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field">
-                  專家來源
-                  <select
-                    className="text-input"
-                    value={step.expertScope ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (value) {
-                        updateStep(index, {
-                          expertScope: value as DocumentApprovalTemplateStep["expertScope"],
-                        });
-                      } else {
-                        updateStep(index, { clearExpertScope: true });
-                      }
-                    }}
-                    aria-label={`第 ${index + 1} 關專家來源`}
-                  >
-                    <option value="">（未指定）</option>
-                    {EXPERT_SCOPES.map((scope) => (
-                      <option key={scope} value={scope}>
-                        {scope}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            )}
+                    />{" "}
+                    開啟
+                  </label>
+                </div>
+              )}
+            </div>
+            <div className="approval-actions">
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                aria-expanded={isOpen}
+                aria-label={`${isOpen ? "收合" : "展開"}第 ${index + 1} 關編輯區`}
+                onClick={() => toggleStep(index)}
+              >
+                {isOpen ? "收合" : "展開"}
+              </button>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                disabled={index === 0}
+                onClick={() => moveStep(index, -1)}
+              >
+                上移
+              </button>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                disabled={index === steps.length - 1}
+                onClick={() => moveStep(index, 1)}
+              >
+                下移
+              </button>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                onClick={() => removeStep(index)}
+              >
+                刪除
+              </button>
+            </div>
           </div>
-          <div className="approval-actions">
-            <label className="form-field">
-              <input
-                type="checkbox"
-                checked={step.enabled}
-                onChange={(event) =>
-                  onChange(
-                    steps.map((row, idx) =>
-                      idx === index ? { ...row, enabled: event.target.checked } : row,
-                    ),
-                  )
-                }
-              />{" "}
-              開啟
-            </label>
-            <button
-              type="button"
-              className="button button-outline button-sm"
-              disabled={index === 0}
-              onClick={() => moveStep(index, -1)}
-            >
-              上移
-            </button>
-            <button
-              type="button"
-              className="button button-outline button-sm"
-              disabled={index === steps.length - 1}
-              onClick={() => moveStep(index, 1)}
-            >
-              下移
-            </button>
-            <button
-              type="button"
-              className="button button-outline button-sm"
-              onClick={() => removeStep(index)}
-            >
-              刪除
-            </button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
       <div className="capa-action-bar">
         <select
           className="text-input"

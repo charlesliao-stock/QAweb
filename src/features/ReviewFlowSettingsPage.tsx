@@ -13,7 +13,9 @@
  *   管理者手動同步各類，不做自動連動；帶入入口在設定負責小組內）。
  * - Q7 B：舊的每類別流程設定不遷移，各類須重新帶入模板設定；進行中的
  *   案件照建案時快照走完，不受影響。
- * 儲存走 updateApprovalSettings 欄位級合併寫入（只寫 reviewFlowTemplates）。
+ * v1.89.64：模板列表緊湊收合——一次只展開一個模板編輯（編輯中卡片顯示
+ * 「編輯中」、其餘卡片的編輯鈕停用、編輯區頂部有收合鈕）；關卡改由
+ * ApprovalStepsEditor 緊湊列＋單關展開。收合是 UI 狀態，不進資料結構。
  */
 import { useEffect, useState } from "react";
 import { PageHeading } from "../components/ui";
@@ -214,6 +216,9 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                       <div className="subcat-flow-head">
                         <b>{template.name}</b>
                         <span className="subcat-flow-kind">{FLOW_KIND_LABELS[template.kind]}流程</span>
+                        {editingId === template.id && (
+                          <span className="subcat-flow-kind">編輯中</span>
+                        )}
                       </div>
                       <div className="subcat-flow-meta">共 {template.steps.length} 關</div>
                       <div className="subcat-flow-meta">
@@ -222,13 +227,25 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                           .join(" → ")}
                       </div>
                       <div className="capa-action-bar">
-                        <button
-                          type="button"
-                          className="button button-outline button-sm"
-                          onClick={() => openEdit(template)}
-                        >
-                          編輯流程
-                        </button>
+                        {editingId === template.id ? (
+                          <button
+                            type="button"
+                            className="button button-outline button-sm"
+                            onClick={closeEditor}
+                          >
+                            收合
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="button button-outline button-sm"
+                            onClick={() => openEdit(template)}
+                            disabled={editingId !== null}
+                            title={editingId !== null ? "請先收合正在編輯的模板" : undefined}
+                          >
+                            編輯流程
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="button button-outline button-sm"
@@ -261,6 +278,11 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
               {editingId !== null && (
                 <section className="panel">
                   <h2>{editingId === "" ? "新增流程模板" : `編輯流程模板：${draftName || "（未命名）"}`}</h2>
+                  <div className="capa-action-bar">
+                    <button type="button" className="button button-outline button-sm" onClick={closeEditor}>
+                      收合（不儲存）
+                    </button>
+                  </div>
                   <p className="settings-note">
                     關卡順序即審核順序，可上下調整；負責人員為品管組內的角色（下拉選角色，不手填姓名）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
                     {editingId !== "" &&
