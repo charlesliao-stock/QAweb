@@ -37,11 +37,13 @@ import {
   REVIEW_CONFIRM_ITEMS,
   REVIEW_FORM_FLOW_KINDS,
   documentCategoryTarget,
+  normalizeReviewFormCheckSubItems,
   resolveReviewFormItems,
   resolveReviewFormMatrixItems,
   type DocumentApprovalSettings,
   type DocumentApprovalStep,
   type ReviewCheckItemGroup,
+  type ReviewFormCheckSubItem,
   type ReviewFormFieldSettings,
   type ReviewFormMatrixItem,
 } from "./documents";
@@ -98,6 +100,11 @@ export interface ReviewFormCheckItem {
    * 未填＝可勾（必要項目除外，見 confirmStepProgress 與正規化）。
    */
   canBeNotApplicable?: boolean;
+  /**
+   * 子項目（v1.89.58）：確認內容的子確認項目，適用類別／流程繼承父項；
+   * 建案快照跟著父項存，舊案無此欄位時視為無子項目（相容）。
+   */
+  subItems?: ReviewFormCheckSubItem[];
 }
 
 export interface ReviewFormTemplate {
@@ -570,7 +577,8 @@ export function resolveCaseReviewFormTemplate(
   return { ...base, items: checkItems.map((item) => ({ ...item })) };
 }
 
-/** 正規化案件快照的確認項目（缺 id／空文字／未知群組者捨棄，必要項目鎖定不可不適用）。 */
+/** 正規化案件快照的確認項目（缺 id／空文字者捨棄，必要項目鎖定不可不適用；
+ * v1.89.58：群組名稱自由文字，子項目跟著父項保留；舊案無子項目欄位時視為無子項目）。 */
 export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
   if (!Array.isArray(raw)) return [];
   const out: ReviewFormCheckItem[] = [];
@@ -580,24 +588,58 @@ export function normalizeReviewCheckItems(raw: unknown): ReviewFormCheckItem[] {
     const id = typeof row.id === "string" ? row.id.trim() : "";
     const text = typeof row.text === "string" ? row.text.trim() : "";
     if (!id || !text) continue;
-    const group = typeof row.group === "string" ? row.group : "";
-    if (!(REVIEW_CONFIRM_ITEMS as readonly string[]).includes(group)) continue;
+    const group = typeof row.group === "string" ? row.group.trim() : "";
+    if (!group) continue;
     const applies = Array.isArray(row.appliesToSubCategories)
       ? (row.appliesToSubCategories as unknown[])
           .filter((item): item is string => typeof item === "string" && item.trim() !== "")
           .map((item) => item.trim())
       : [];
     const locked = REQUIRED_CHECK_ITEM_IDS.includes(id);
+    const subItems = normalizeReviewFormCheckSubItems(row.subItems);
     out.push({
       id,
-      group: group as ReviewFormCheckGroup,
+      group,
       kind: row.kind === "common" ? "common" : "specific",
       text,
       ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
       canBeNotApplicable: locked ? false : row.canBeNotApplicable !== false,
+      ...(subItems.length > 0 ? { subItems } : {}),
     });
   }
   return out;
+}
+
+/**
+ * 確認事項進度計算單位（v1.89.58）：父項＋其子項目各算一單位，
+ * 一律以 id 識別（群組改名不影響進度；子項目繼承父項適用範圍，
+ * 計進度、可勾不適用）。
+ */
+export interface ConfirmProgressUnit {
+  id: string;
+  canBeNotApplicable: boolean;
+  required: boolean;
+}
+
+export function flattenConfirmProgressUnits(
+  fields: ReviewFormCheckItem[],
+): ConfirmProgressUnit[] {
+  const units: ConfirmProgressUnit[] = [];
+  for (const field of fields) {
+    units.push({
+      id: field.id,
+      canBeNotApplicable: field.canBeNotApplicable !== false,
+      required: REQUIRED_CHECK_ITEM_IDS.includes(field.id),
+    });
+    for (const sub of field.subItems ?? []) {
+      units.push({
+        id: sub.id,
+        canBeNotApplicable: sub.canBeNotApplicable !== false,
+        required: false,
+      });
+    }
+  }
+  return units;
 }
 
 /**
@@ -735,16 +777,19 @@ function confirmStepProgress(
   // v4（Q1／Q2 規格第 2 關）：非指定項目可勾不適用——勾不適用即算完成，
   // 但必要項目（內容正確、簡潔、流暢；衛教教材表面效度）不可勾不適用，
   // 勾了也不算完成。民眾簽名併入本關：衛教教材另計 1 項（簽名完成才算）。
+  // v1.89.58：進度單位＝父項＋子項目（flattenConfirmProgressUnits），
+  // 一律以 id 識別，群組改名不影響進度。
   if (opts?.flowVersion === "v4") {
-    const isDone = (item: ReviewFormCheckItem): boolean => {
-      const row = stateById.get(item.id);
+    const units = flattenConfirmProgressUnits(fields);
+    const isDone = (unit: ConfirmProgressUnit): boolean => {
+      const row = stateById.get(unit.id);
       if (row?.checked === true) return true;
       // v1.89.56：逐項不適用開關（設定／快照的 canBeNotApplicable）與必要項目
       // 雙重把關——設定關掉不適用或為必要項目者，勾不適用也不算完成。
       if (
         row?.notApplicable === true &&
-        !REQUIRED_CHECK_ITEM_IDS.includes(item.id) &&
-        item.canBeNotApplicable !== false
+        !unit.required &&
+        unit.canBeNotApplicable !== false
       )
         return true;
       return false;
@@ -756,9 +801,9 @@ function confirmStepProgress(
         opts.publicSignature?.wordingUnderstood === true &&
         isFilled(opts.publicSignature?.signerName ?? "") &&
         isFilled(opts.publicSignature?.signedAt ?? ""));
-    const total = fields.length + (signatureNeeded ? 1 : 0);
+    const total = units.length + (signatureNeeded ? 1 : 0);
     const done =
-      fields.filter(isDone).length + (signatureNeeded && signatureDone ? 1 : 0);
+      units.filter(isDone).length + (signatureNeeded && signatureDone ? 1 : 0);
     const pct = total === 0 ? 100 : Math.round((done / total) * 100);
     return {
       id: "confirm",
@@ -771,8 +816,10 @@ function confirmStepProgress(
   }
   // v1.89.47：只計顯示的適用項目（fields 已由 resolveWizardCheckItems 依子類
   // 篩選）；不再有「不適用」分母排除，舊 notApplicable 標記不採計。
-  const total = fields.length;
-  const done = fields.filter((item) => stateById.get(item.id)?.checked === true).length;
+  // v1.89.58：子項目同樣計入分母（無子項目的舊案不受影響）。
+  const units = flattenConfirmProgressUnits(fields);
+  const total = units.length;
+  const done = units.filter((unit) => stateById.get(unit.id)?.checked === true).length;
   const pct = total === 0 ? 100 : Math.round((done / total) * 100);
   return {
     id: "confirm",

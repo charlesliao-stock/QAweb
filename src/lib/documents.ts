@@ -225,7 +225,9 @@ export function resolveDocumentSubCategories(
 export const DOCUMENT_STATUSES = ["草稿", "送審中", "正式", "廢止"] as const;
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
-/** 品管審查表確認項目（附件《護理標準文件審查表》第 4 項確認事項）。 */
+/** 品管審查表確認項目（附件《護理標準文件審查表》第 4 項確認事項）。
+ * v1.89.58：此為八群「預設」關卡名稱（預設矩陣排序與快速套用清單），
+ * 不再是封閉集合——關卡名稱可自由改寫（見 ReviewCheckItemGroup）。 */
 export const REVIEW_CONFIRM_ITEMS = [
   "大綱",
   "編排",
@@ -237,8 +239,13 @@ export const REVIEW_CONFIRM_ITEMS = [
   "圖／照片／影片／音樂來源",
 ] as const;
 
-/** 確認項目群組（與 REVIEW_CONFIRM_ITEMS 同名；審核表設定與 wizard 共用）。 */
-export type ReviewCheckItemGroup = (typeof REVIEW_CONFIRM_ITEMS)[number];
+/**
+ * 確認項目群組（v1.89.58：自由文字，不再限八群）。
+ * 關卡名稱改寫後，進度／快照／必要項目對應一律以確認項目 id 識別，
+ * 不以群組名稱字串比對（wizard 分組顯示仍以名稱分組，同名合併顯示）。
+ * 重名允許：同名不同 id 的列各自獨立，顯示時合併為同一群組標題。
+ */
+export type ReviewCheckItemGroup = string;
 
 /**
  * 確認項目必要項目（v1.89.55 定案，v1.89.56 由 documents.ts 統一來源，
@@ -263,17 +270,50 @@ export interface ReviewCheckItemSetting {
   appliesToSubCategories?: string[];
   /** 是否可勾不適用（必要項目一律 false，正規化時強制鎖定）。 */
   canBeNotApplicable: boolean;
+  /** 子項目（v1.89.58）：確認內容的子確認項目，適用類別／流程繼承父項。 */
+  subItems?: ReviewFormCheckSubItem[];
 }
 
-/** 正規化單一確認項目設定（缺欄位／空文字者捨棄，必要項目鎖定不可不適用）。 */
+/**
+ * 子確認項目（v1.89.58）：掛在確認項目下的子項。
+ * - id 全域唯一（設定頁產生時以父項 id 為前綴），進度／勾選一律以 id 識別。
+ * - 適用類別／流程繼承父項，不另存；文字可編輯、可新增／刪除。
+ * - canBeNotApplicable 為子項自己的開關（父項為必要項目時，父項本身鎖定，
+ *   子項仍可勾不適用；見 Q4 A）。
+ */
+export interface ReviewFormCheckSubItem {
+  id: string;
+  text: string;
+  canBeNotApplicable: boolean;
+}
+
+/** 正規化子項目陣列：空文字／重複 id 者捨棄，開關預設可勾。 */
+export function normalizeReviewFormCheckSubItems(raw: unknown): ReviewFormCheckSubItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReviewFormCheckSubItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (!id || !text || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, text, canBeNotApplicable: row.canBeNotApplicable !== false });
+  }
+  return out;
+}
+
+/** 正規化單一確認項目設定（缺欄位／空文字者捨棄，必要項目鎖定不可不適用）。
+ * v1.89.58：群組名稱為自由文字（空字串才捨棄），不再限八群。 */
 export function normalizeReviewCheckItemSetting(raw: unknown): ReviewCheckItemSetting | null {
   if (!raw || typeof raw !== "object") return null;
   const data = raw as Record<string, unknown>;
   const id = typeof data.id === "string" ? data.id.trim() : "";
   const text = typeof data.text === "string" ? data.text.trim() : "";
   if (!id || !text) return null;
-  const group = typeof data.group === "string" ? data.group : "";
-  if (!(REVIEW_CONFIRM_ITEMS as readonly string[]).includes(group)) return null;
+  const group = typeof data.group === "string" ? data.group.trim() : "";
+  if (!group) return null;
   const kind = data.kind === "common" ? "common" : "specific";
   const applies = Array.isArray(data.appliesToSubCategories)
     ? (data.appliesToSubCategories as unknown[])
@@ -281,13 +321,15 @@ export function normalizeReviewCheckItemSetting(raw: unknown): ReviewCheckItemSe
         .map((item) => item.trim())
     : [];
   const locked = (REQUIRED_REVIEW_CHECK_ITEM_IDS as readonly string[]).includes(id);
+  const subItems = normalizeReviewFormCheckSubItems(data.subItems);
   return {
     id,
-    group: group as ReviewCheckItemGroup,
+    group,
     kind,
     text,
     ...(applies.length > 0 ? { appliesToSubCategories: applies } : {}),
     canBeNotApplicable: locked ? false : data.canBeNotApplicable !== false,
+    ...(subItems.length > 0 ? { subItems } : {}),
   };
 }
 
@@ -312,34 +354,75 @@ export type ReviewFormFlowKind = "制定" | "修訂" | "廢止";
 export const REVIEW_FORM_FLOW_KINDS: readonly ReviewFormFlowKind[] = ["制定", "修訂", "廢止"];
 
 /**
- * 審核表矩陣列（v1.89.57，Q1–Q5：獨立頁以五欄表格為主，不再一卡一類別）：
- * 一列＝一筆設定，五欄——關卡名稱（群組，八群之一，可改選；初步版不開放
- * 自訂群組名稱，自訂名稱會破壞 wizard 群組進度計算）、流程類別（定／修／廢，
- * 可多選）、適用文件類別或指標（六類標籤＋「作業標準」，可多選）、確認內容
- * （Word 2024 文字，可編輯、可新增／刪除）、是否不適用（可勾不適用，
- * 必要項目鎖定 false）。
+ * 審核表矩陣列（v1.89.57，Q1–Q5：獨立頁以五欄表格為主，不再一卡一類別；
+ * v1.89.58：關卡名稱自由文字、子項目、共通自動適用、適用來源動態）：
+ * 一列＝一筆設定，五欄——關卡名稱（群組，自由文字，可改寫；預設八群見
+ * REVIEW_CONFIRM_ITEMS，僅作排序與快速套用）、流程類別（定／修／廢，
+ * 可多選）、適用文件類別或指標（動態文件類別＋「指標」即護理指標標籤，
+ * 不另建重複標籤；另有「共通項目」選項，見 kind）、確認內容
+ * （Word 2024 文字，可編輯、可新增／刪除，可掛子項目）、是否可不適用
+ * （可勾不適用，必要項目鎖定 false）。
  * 適用類別存六類標籤（labelForDocumentCategory 的回傳值，如「專科照護標準」
  * 「照護標準(管路)」）；建案時以案件標籤比對（見 resolveReviewFormMatrixItems）。
+ * kind=common 的列自動適用全部類別（Q2 A）：建案解析時每類別取
+ * 「該類別勾選的列＋共通項目列」聯集，不用逐類勾。
  * appliesToSubCategories 不再用於矩陣（標籤已編碼子類，正規化時捨棄）；
  * 關卡（審核鏈）不在此模型內，沿用現行公版＋每類別關卡解析（resolveV4TemplateSteps）。
+ * 已刪除的文件類別標籤不靜默丟棄：正規化時保留，設定頁標示為已刪除類別，
+ * 解析時比對不到任何案件標籤（自然不命中）。
  */
 export interface ReviewFormMatrixItem {
   id: string;
-  /** 關卡名稱（確認項目的群組）。 */
+  /** 關卡名稱（確認項目的群組，自由文字）。 */
   group: ReviewCheckItemGroup;
-  /** specific＝類別專屬，common＝共通項目（沿用舊模型，表格不另立欄）。 */
+  /** specific＝類別專屬，common＝共通項目（自動適用全部類別）。 */
   kind: "specific" | "common";
   /** 確認內容（可編文字）。 */
   text: string;
-  /** 適用文件類別或指標（六類標籤＋「作業標準」；空＝不適用於任何案件）。 */
+  /** 適用文件類別或指標（動態類別標籤；空＝不適用於任何案件，common 列除外）。 */
   appliesToCategories: string[];
   /** 適用流程（制定／修訂／廢止；空＝不適用於任何流程）。 */
   appliesToFlows: ReviewFormFlowKind[];
   /** 是否可勾不適用（必要項目一律 false，正規化時強制鎖定）。 */
   canBeNotApplicable: boolean;
+  /** 子項目（v1.89.58，適用類別／流程繼承父項）。 */
+  subItems?: ReviewFormCheckSubItem[];
 }
 
-/** 正規化單一矩陣列（缺欄位／空文字／未知群組者捨棄，必要項目鎖定不可不適用）。 */
+/** 審核表矩陣「共通項目」選項（kind=common 的列；非文件類別標籤）。 */
+export const MATRIX_COMMON_CATEGORY_LABEL = "共通項目";
+/** 審核表矩陣「指標」選項即護理指標類別標籤（Q1 A，不另建重複標籤）。 */
+export const MATRIX_INDICATOR_CATEGORY_LABEL = "護理指標";
+
+/**
+ * 審核表矩陣適用選項（v1.89.58）：動態文件類別（文件管理設定，
+ * resolveDocumentCategories）＋「指標」（護理指標標籤，若管理員已將其
+ * 自文件類別移除仍補上，指標建案才有目標可勾）＋「共通項目」。
+ * 「作業標準」不再自動附加（v1.89.57 的寫死附加已移除）：管理員如需該類，
+ * 請在文件管理設定加入同名類別；已存列勾過的「作業標準」視為已刪除類別保留。
+ */
+export function resolveReviewFormMatrixCategoryLabels(
+  settings: { categories?: string[] } | null | undefined,
+): string[] {
+  const labels = resolveDocumentCategories(settings);
+  if (!labels.includes(MATRIX_INDICATOR_CATEGORY_LABEL)) {
+    labels.push(MATRIX_INDICATOR_CATEGORY_LABEL);
+  }
+  return [...labels, MATRIX_COMMON_CATEGORY_LABEL];
+}
+
+/** 預設矩陣的類別標籤（動態文件類別＋護理指標；不含「共通項目」，共通列由 kind 產生）。 */
+export function resolveReviewFormMatrixDefaultLabels(
+  settings: { categories?: string[] } | null | undefined,
+): string[] {
+  const labels = resolveDocumentCategories(settings);
+  if (!labels.includes(MATRIX_INDICATOR_CATEGORY_LABEL)) {
+    labels.push(MATRIX_INDICATOR_CATEGORY_LABEL);
+  }
+  return labels;
+}
+
+/** 正規化單一矩陣列（缺欄位／空文字者捨棄，必要項目鎖定不可不適用；群組自由文字）。 */
 export function normalizeReviewFormMatrixItem(raw: unknown): ReviewFormMatrixItem | null {
   const base = normalizeReviewCheckItemSetting(raw);
   if (!base) return null;
@@ -371,6 +454,7 @@ export function normalizeReviewFormMatrixItem(raw: unknown): ReviewFormMatrixIte
     appliesToCategories: categories,
     appliesToFlows: flows,
     canBeNotApplicable: base.canBeNotApplicable,
+    ...(base.subItems?.length ? { subItems: base.subItems } : {}),
   };
 }
 
@@ -431,6 +515,7 @@ export function migrateLegacyReviewFormItemsToMatrix(
     ...row,
     appliesToCategories: [...row.appliesToCategories],
     appliesToFlows: [...row.appliesToFlows],
+    ...(row.subItems?.length ? { subItems: row.subItems.map((sub) => ({ ...sub })) } : {}),
   }));
   const findRow = (id: string, text: string): ReviewFormMatrixItem | undefined =>
     out.find((row) => row.id === id && row.text === text);
@@ -474,6 +559,7 @@ export function migrateLegacyReviewFormItemsToMatrix(
         appliesToCategories: [...labels],
         appliesToFlows: [...REVIEW_FORM_FLOW_KINDS],
         canBeNotApplicable: locked ? false : item.canBeNotApplicable !== false,
+        ...(item.subItems?.length ? { subItems: item.subItems.map((sub) => ({ ...sub })) } : {}),
       });
     }
   }
@@ -481,12 +567,16 @@ export function migrateLegacyReviewFormItemsToMatrix(
 }
 
 /**
- * 矩陣解析（v1.89.57）：依案件標籤＋流程找適用的矩陣列。
+ * 矩陣解析（v1.89.57；v1.89.58：共通列自動適用全部類別，子項目跟著父項走）。
  * - 標籤＝labelForDocumentCategory（類別，子類），如「專科照護標準」；
- *   無獨立標籤的子類（如「技術」）比對不到任何列，回 null 走舊值／Word 預設。
+ *   無獨立標籤的子類（如「技術」）比對不到 specific 列，但 kind=common
+ *   的列仍自動適用（Q2 A），只有兩者皆無才回 null 走舊值／Word 預設。
+ * - 共通項目列（kind=common）不論勾選哪類都命中；解析結果為
+ *   「該類別勾選的列＋共通項目列」聯集，順序即矩陣列順。
  * - 流程：kind「審閱」視同「修訂」（與 v4 公版鏈一致）；制定／修訂／廢止
  *   照勾選比對；kind 未傳／未知時不過濾流程。
  * - 同 id 多列（同 id 不同文字）時第一列優先，其餘捨棄（wizard 快照以 id 為鍵）。
+ * - 子項目跟著父項快照（適用類別／流程繼承父項，不另行比對）。
  * 缺值回 null，呼叫端改走舊值／Word 預設（見 reviewFormWizard）。
  */
 export function resolveReviewFormMatrixItems(
@@ -498,12 +588,22 @@ export function resolveReviewFormMatrixItems(
   const rows = settings?.reviewFormMatrix ?? [];
   if (rows.length === 0) return null;
   const label = labelForDocumentCategory(category, subCategory);
+  // v1.89.58：類別層級比對——列勾「護理指標」應命中子類為結構類／過程類／
+  // 結果類的指標案（labelForDocumentCategory 對此類子類回「護理指標／結構類」，
+  // 無獨立標籤）；同理列勾底層類別（如「照護標準」）應命中其全部子類。
+  // v1.89.57 只有精確標籤比對，指標有子類時矩陣列命中不到（退回 Word 預設）。
+  const bareCategory = (category ?? "").trim();
   const flow = kind === "審閱" ? "修訂" : kind;
   const flowKnown = flow === "制定" || flow === "修訂" || flow === "廢止";
   const seen = new Set<string>();
   const out: ReviewCheckItemSetting[] = [];
   for (const row of rows) {
-    if (!row.appliesToCategories.includes(label)) continue;
+    if (
+      row.kind !== "common" &&
+      !row.appliesToCategories.includes(label) &&
+      !(bareCategory !== "" && row.appliesToCategories.includes(bareCategory))
+    )
+      continue;
     if (flowKnown && !row.appliesToFlows.includes(flow as ReviewFormFlowKind)) continue;
     if (seen.has(row.id)) continue;
     seen.add(row.id);
@@ -513,9 +613,80 @@ export function resolveReviewFormMatrixItems(
       kind: row.kind,
       text: row.text,
       canBeNotApplicable: row.canBeNotApplicable,
+      ...(row.subItems?.length
+        ? { subItems: row.subItems.map((sub) => ({ ...sub })) }
+        : {}),
     });
   }
   return out.length > 0 ? out : null;
+}
+
+/** 審核表矩陣篩選條件（v1.89.58 Q6 B：流程＋適用類別皆可多選；空陣列＝不過濾該維度）。 */
+export interface ReviewFormMatrixFilter {
+  flows: ReviewFormFlowKind[];
+  categories: string[];
+}
+
+/**
+ * 矩陣列是否符合篩選（Q6 B）：
+ * - 流程維度：列的 appliesToFlows 含任一所選流程（多選為 OR）；
+ * - 類別維度：列含任一所選類別（多選為 OR）；kind=common 的列自動適用
+ *   全部類別，故任一類別篩選都命中；選「共通項目」時只命中 kind=common 的列；
+ * - 兩維度之間為 AND（流程且類別皆符合才列出）。
+ */
+export function reviewFormMatrixRowMatchesFilter(
+  row: ReviewFormMatrixItem,
+  filter: ReviewFormMatrixFilter,
+): boolean {
+  if (
+    filter.flows.length > 0 &&
+    !filter.flows.some((flow) => row.appliesToFlows.includes(flow))
+  ) {
+    return false;
+  }
+  if (filter.categories.length > 0) {
+    const matched = filter.categories.some((label) =>
+      label === MATRIX_COMMON_CATEGORY_LABEL
+        ? row.kind === "common"
+        : row.kind === "common" || row.appliesToCategories.includes(label),
+    );
+    if (!matched) return false;
+  }
+  return true;
+}
+
+/** 篩選矩陣列（保留原順序）。 */
+export function filterReviewFormMatrixRows(
+  rows: ReviewFormMatrixItem[],
+  filter: ReviewFormMatrixFilter,
+): ReviewFormMatrixItem[] {
+  return rows.filter((row) => reviewFormMatrixRowMatchesFilter(row, filter));
+}
+
+/**
+ * 矩陣列上下移動（v1.89.58 Q3）：以整個項目（父項＋子項目一整塊）為單位，
+ * 子項目嵌在列內故跟著一起移動；跨群組移動允許，群組順序跟著移動結果走。
+ * fromIndex／toIndex 為完整陣列下標；呼叫端在篩選狀態下傳「相鄰可見列」
+ * 的下標，未篩出的列相對順序不變。越界或原地回傳原陣列。
+ */
+export function moveReviewFormMatrixRow(
+  rows: ReviewFormMatrixItem[],
+  fromIndex: number,
+  toIndex: number,
+): ReviewFormMatrixItem[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= rows.length ||
+    toIndex >= rows.length
+  ) {
+    return rows;
+  }
+  const out = [...rows];
+  const [moved] = out.splice(fromIndex, 1);
+  out.splice(toIndex, 0, moved);
+  return out;
 }
 
 /**

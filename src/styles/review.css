@@ -452,7 +452,9 @@
 }
 
 /* 審核表矩陣（v1.89.57）：五欄表格；流程／適用類別欄為直向勾選清單，
- * 確認內容欄 textarea 固定寬；窄螢幕在面板內橫捲（.table-scroll）。 */
+ * 確認內容欄 textarea 固定寬；窄螢幕在面板內橫捲（.table-scroll）。
+ * v1.89.58：關卡名稱欄寬固定 150px（長名稱換行顯示、不截斷，不設
+ * text-overflow: ellipsis）；子項目在設定頁亦往右偏 4 個字元（4em）。 */
 .review-form-matrix {
   min-width: 1080px;
 }
@@ -460,6 +462,14 @@
 .review-form-matrix td {
   vertical-align: top;
   padding: 10px 12px;
+}
+.review-form-matrix th:first-child,
+.review-form-matrix td:first-child {
+  width: 150px;
+}
+.review-form-matrix .matrix-group-text {
+  width: 150px;
+  resize: vertical;
 }
 .review-form-matrix .matrix-checks {
   display: flex;
@@ -475,4 +485,46 @@
 }
 .review-form-matrix .matrix-text {
   min-width: 320px;
+}
+.review-form-matrix .matrix-subitems {
+  margin-left: 4em;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+.review-form-matrix .matrix-subitem-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.review-form-matrix .matrix-sub-text {
+  flex: 1 1 160px;
+}
+.review-form-matrix .matrix-row-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.matrix-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+.matrix-filter {
+  border: 1px solid #dfe7e9;
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-width: 220px;
+}
+.matrix-filter summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.matrix-filter .matrix-checks {
+  margin-top: 8px;
 }

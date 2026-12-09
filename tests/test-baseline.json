@@ -472,6 +472,10 @@
     "scripts/test-v1.89.57-review-form-settings.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.58-review-form-matrix.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

@@ -2189,15 +2189,21 @@ export function MyReviewPage({
               確認事項僅提出人或管理員於待指派／審核中可修改；你目前僅可檢視。
             </p>
           )}
-          {checklistGroups.map((group) => (
+          {checklistGroups.map((group) => {
+            // v1.89.58：群組徽章以 kind 判定（specific＝類別專屬、common＝共通），
+            // 不以關卡名稱字串比對——關卡名稱改寫後徽章仍正確；混合時顯示「混合」。
+            const kinds = new Set(group.items.map((entry) => entry.kind));
+            const kindBadge =
+              kinds.size === 1
+                ? kinds.has("common")
+                  ? "共通"
+                  : "類別專屬"
+                : "混合";
+            return (
             <div key={group.group}>
               <p className="review-wizard-group-title">
                 {group.group}
-                <span className="review-wizard-kind-badge">
-                  {group.group === "大綱" || group.group === "編排" || group.group === "日期"
-                    ? "類別專屬"
-                    : "共通"}
-                </span>
+                <span className="review-wizard-kind-badge">{kindBadge}</span>
               </p>
               {group.items.map((field) => {
                 const state = draftById.get(field.id);
@@ -2205,39 +2211,79 @@ export function MyReviewPage({
                 const notApplicable = state?.notApplicable ?? false;
                 const required = REQUIRED_CHECK_ITEM_IDS.includes(field.id);
                 return (
-                  <div key={field.id} className="review-wizard-check">
-                    <button
-                      type="button"
-                      className="review-wizard-check-btn"
-                      disabled={!canEditForm || notApplicable}
-                      onClick={() => toggleChecklist(field.id)}
-                      aria-pressed={checked}
-                      aria-label={field.text}
-                    >
-                      <span className="review-wizard-box">{checked ? "✓" : ""}</span>
-                      <span>
-                        {field.text}
-                        {required ? "（必要）" : ""}
-                        {notApplicable ? "（不適用）" : ""}
-                      </span>
-                    </button>
-                    {isV4 && !required && field.canBeNotApplicable !== false && (
+                  <div key={field.id}>
+                    <div className="review-wizard-check">
                       <button
                         type="button"
-                        className="button button-outline"
-                        disabled={!canEditForm}
-                        onClick={() => toggleNotApplicable(field.id)}
-                        aria-pressed={notApplicable}
-                        title={notApplicable ? "取消不適用" : "本項不適用"}
+                        className="review-wizard-check-btn"
+                        disabled={!canEditForm || notApplicable}
+                        onClick={() => toggleChecklist(field.id)}
+                        aria-pressed={checked}
+                        aria-label={field.text}
                       >
-                        {notApplicable ? "取消不適用" : "不適用"}
+                        <span className="review-wizard-box">{checked ? "✓" : ""}</span>
+                        <span>
+                          {field.text}
+                          {required ? "（必要）" : ""}
+                          {notApplicable ? "（不適用）" : ""}
+                        </span>
                       </button>
-                    )}
+                      {isV4 && !required && field.canBeNotApplicable !== false && (
+                        <button
+                          type="button"
+                          className="button button-outline"
+                          disabled={!canEditForm}
+                          onClick={() => toggleNotApplicable(field.id)}
+                          aria-pressed={notApplicable}
+                          title={notApplicable ? "取消不適用" : "本項不適用"}
+                        >
+                          {notApplicable ? "取消不適用" : "不適用"}
+                        </button>
+                      )}
+                    </div>
+                    {/* 子項目（v1.89.58 Q4 A）：往右偏 4 個字元，計進度、可勾不適用；
+                        勾選狀態一律以子項目 id 識別，父項改名／移動不影響。 */}
+                    {(field.subItems ?? []).map((sub) => {
+                      const subState = draftById.get(sub.id);
+                      const subChecked = subState?.checked ?? false;
+                      const subNotApplicable = subState?.notApplicable ?? false;
+                      return (
+                        <div key={sub.id} className="review-wizard-check review-wizard-subcheck">
+                          <button
+                            type="button"
+                            className="review-wizard-check-btn"
+                            disabled={!canEditForm || subNotApplicable}
+                            onClick={() => toggleChecklist(sub.id)}
+                            aria-pressed={subChecked}
+                            aria-label={sub.text}
+                          >
+                            <span className="review-wizard-box">{subChecked ? "✓" : ""}</span>
+                            <span>
+                              {sub.text}
+                              {subNotApplicable ? "（不適用）" : ""}
+                            </span>
+                          </button>
+                          {isV4 && sub.canBeNotApplicable !== false && (
+                            <button
+                              type="button"
+                              className="button button-outline"
+                              disabled={!canEditForm}
+                              onClick={() => toggleNotApplicable(sub.id)}
+                              aria-pressed={subNotApplicable}
+                              title={subNotApplicable ? "取消不適用" : "本項不適用"}
+                            >
+                              {subNotApplicable ? "取消不適用" : "不適用"}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
             </div>
-          ))}
+            );
+          })}
           {canEditForm && (
             <div className="capa-action-bar">
               <button

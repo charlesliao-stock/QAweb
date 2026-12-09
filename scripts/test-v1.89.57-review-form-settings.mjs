@@ -35,6 +35,12 @@
  * 10. 關卡沿用現行解析：矩陣列不帶關卡（無 steps 欄位）；建案關卡仍走
  *     resolveV4TemplateSteps（公版＋每類別關卡），建案呼叫點傳 kind。
  * 11. 版號：v1.89.57（src/version.ts 與 package.json 同步）。
+ *
+ * v1.89.58 調整（本檔隨新規格更新，標 v1.89.58 處）：
+ * - 表頭「是否不適用」→「是否可不適用」（§3）。
+ * - 關卡名稱自由文字：自訂群組不再捨棄（§4 bad-group 改為保留）。
+ * - 適用來源動態：預設矩陣 27 列→26 列（不再自動附加「作業標準」專屬列）（§5）。
+ * - 共通列自動適用全部類別：解析改取聯集，無標籤子類也不再回 null（§6、§7）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readdirSync, readFileSync } from "node:fs";
@@ -96,7 +102,7 @@ const indicatorOverviewPage = read("src/features/IndicatorOverviewPage.tsx");
 const versionTs = read("src/version.ts");
 const pkg = JSON.parse(read("package.json"));
 
-const LABELS = ["護理指標", "專科照護標準", "作業指導書", "衛教教材", "照護標準(管路)", "護理技術", "作業標準"];
+const LABELS = ["護理指標", "專科照護標準", "作業指導書", "衛教教材", "照護標準(管路)", "護理技術"];
 const actor = { id: "900001", name: "測試管理員" };
 function makeDoc() {
   return {
@@ -156,24 +162,24 @@ check("2. 移出：審核設定頁剩五區，無第 6 區、無舊寫入", () =
 });
 
 /* ---------- 3. 表格五欄 ---------- */
-check("3. 表格五欄：關卡名稱／流程類別／適用文件類別或指標／確認內容／是否不適用＋新增／刪除／恢復預設／儲存", () => {
+check("3. 表格五欄：關卡名稱／流程類別／適用文件類別或指標／確認內容／是否可不適用＋新增／刪除／恢復預設／儲存", () => {
   has(reviewFormSettingsPage, "<th>關卡名稱</th>", "表格應有關卡名稱欄");
   has(reviewFormSettingsPage, "<th>流程類別</th>", "表格應有流程類別欄");
   has(reviewFormSettingsPage, "<th>適用文件類別或指標</th>", "表格應有適用文件類別或指標欄");
   has(reviewFormSettingsPage, "<th>確認內容</th>", "表格應有確認內容欄");
-  has(reviewFormSettingsPage, "<th>是否不適用</th>", "表格應有是否不適用欄");
+  has(reviewFormSettingsPage, "<th>是否可不適用</th>", "表格應有是否可不適用欄（v1.89.58 更名）");
   has(reviewFormSettingsPage, "review-form-matrix", "表格應為矩陣表（review-form-matrix）");
   has(reviewFormSettingsPage, "新增確認項目", "應有新增確認項目入口");
   has(reviewFormSettingsPage, "刪除", "每列應有刪除按鈕（必要項目除外）");
   has(reviewFormSettingsPage, "恢復 Word 2024 預設", "應有恢復 Word 2024 預設鈕");
   has(reviewFormSettingsPage, "儲存設定", "應有儲存設定鈕");
-  has(reviewFormSettingsPage, "REVIEW_CONFIRM_ITEMS", "關卡名稱應取八群常數（下拉改選，初步版不開放自訂群組名）");
+  has(reviewFormSettingsPage, "REVIEW_CONFIRM_ITEMS", "關卡名稱應取八群常數作快速套用（v1.89.58 起為自由文字輸入＋套用預設）");
   has(reviewFormSettingsPage, "REVIEW_FORM_FLOW_KINDS", "流程類別應取制定／修訂／廢止常數");
   has(reviewFormSettingsPage, "buildDefaultReviewFormMatrix", "未設定時應顯示 Word 2024 預設矩陣");
 });
 
 /* ---------- 4. 模型正規化 ---------- */
-check("4. 模型：矩陣列正規化（有效保留、空文字／未知群組捨棄、必要鎖定、流程過濾、類別去重、無子類欄）", () => {
+check("4. 模型：矩陣列正規化（有效保留、空文字捨棄、必要鎖定、流程過濾、類別去重、無子類欄；v1.89.58：自訂群組保留）", () => {
   const rows = lib.normalizeReviewFormMatrix([
     { id: "content", group: "內容", kind: "common", text: "內容正確、簡潔、流暢。", appliesToCategories: ["專科照護標準", "專科照護標準", " ", "衛教教材"], appliesToFlows: ["制定", "修訂", "審閱", "廢止"], canBeNotApplicable: true },
     { id: "custom-1", group: "大綱", kind: "specific", text: "自訂大綱。", appliesToCategories: ["護理指標"], appliesToFlows: ["制定"], canBeNotApplicable: true },
@@ -181,7 +187,8 @@ check("4. 模型：矩陣列正規化（有效保留、空文字／未知群組�
     { id: "bad-group", group: "自訂群組", kind: "specific", text: "群組不在八群內。", appliesToCategories: ["護理指標"], appliesToFlows: ["制定"] },
     { id: "outline-x", group: "大綱", kind: "specific", text: "子類欄應捨棄。", appliesToSubCategories: ["專科"], appliesToCategories: ["專科照護標準"], appliesToFlows: [] },
   ]);
-  assert(rows.length === 3, `應只保留 3 列有效列，實際 ${rows.length} 列`);
+  assert(rows.length === 4, `應只保留 4 列有效列（空文字捨棄，自訂群組自 v1.89.58 起保留），實際 ${rows.length} 列`);
+  assert(rows.some((r) => r.id === "bad-group" && r.group === "自訂群組"), "自訂群組名稱正規化時應保留（v1.89.58 關卡名稱自由文字）");
   const content = rows.find((r) => r.id === "content");
   assert(content.canBeNotApplicable === false, "必要項目 content 正規化時應鎖定不可不適用");
   assert(eq(content.appliesToCategories, ["專科照護標準", "衛教教材"]), "適用類別應去重去空白");
@@ -197,9 +204,9 @@ check("4. 模型：矩陣列正規化（有效保留、空文字／未知群組�
 });
 
 /* ---------- 5. 預設矩陣 ---------- */
-check("5. 預設矩陣：27 列、八群順序、同文合併／異文分列、子類變體只勾對應標籤、流程全選、無範例填寫值", () => {
+check("5. 預設矩陣：26 列、八群順序、同文合併／異文分列、子類變體只勾對應標籤、流程全選、無範例填寫值", () => {
   const matrix = lib.buildDefaultReviewFormMatrix(LABELS);
-  assert(matrix.length === 27, `預設矩陣應為 27 列，實際 ${matrix.length} 列`);
+  assert(matrix.length === 26, `預設矩陣應為 26 列（v1.89.58：不再自動附加作業標準專屬列），實際 ${matrix.length} 列`);
   const groups = [...new Set(matrix.map((r) => r.group))];
   assert(
     eq(groups, ["大綱", "編排", "日期", "字型", "參考資料", "內容", "衛教表面效度", "圖／照片／影片／音樂來源"]),
@@ -208,16 +215,17 @@ check("5. 預設矩陣：27 列、八群順序、同文合併／異文分列、�
   const fontRows = matrix.filter((r) => r.id === "font");
   assert(fontRows.length === 2, "字型同 id 不同文字應分兩列（一般版／衛教版）");
   assert(
-    eq(fontRows[0].appliesToCategories, ["護理指標", "專科照護標準", "作業指導書", "照護標準(管路)", "護理技術", "作業標準"]),
-    "字型一般版應適用六類（衛教教材除外）",
+    eq(fontRows[0].appliesToCategories, ["護理指標", "專科照護標準", "作業指導書", "照護標準(管路)", "護理技術"]),
+    "字型一般版應適用五類（衛教教材、作業標準除外）",
   );
   assert(eq(fontRows[1].appliesToCategories, ["衛教教材"]), "字型衛教版應只適用衛教教材");
+  assert(!matrix.some((r) => r.id === "outline-qc"), "預設矩陣不應再有品管大綱列（作業標準專屬，v1.89.58）");
   const contentRows = matrix.filter((r) => r.id === "content");
   assert(contentRows.length === 2, "內容同 id 不同文字應分兩列（一般版／衛教版）");
   assert(contentRows[1].text.includes("用語適合民眾閱讀"), "內容衛教版應含「用語適合民眾閱讀」");
   assert(matrix.find((r) => r.id === "outline-specialty").appliesToCategories.join() === "專科照護標準", "專科大綱應只勾專科照護標準");
   assert(matrix.find((r) => r.id === "outline-tubing").appliesToCategories.join() === "照護標準(管路)", "管路大綱應只勾照護標準(管路)");
-  assert(matrix.find((r) => r.id === "outline-qc").appliesToCategories.join() === "作業標準", "品管大綱應只勾作業標準");
+  assert(matrix.find((r) => r.id === "outline-tubing").appliesToCategories.join() === "照護標準(管路)", "管路大綱應只勾照護標準(管路)");
   assert(matrix.every((r) => eq(r.appliesToFlows, ["制定", "修訂", "廢止"])), "預設矩陣每列流程應全選");
   assert(matrix.every((r) => r.text.trim() !== ""), "預設矩陣每列確認內容皆不可為空");
   const json = JSON.stringify(matrix);
@@ -230,7 +238,7 @@ check("5. 預設矩陣：27 列、八群順序、同文合併／異文分列、�
 });
 
 /* ---------- 6. 解析：標籤＋流程 ---------- */
-check("6. 解析：矩陣按標籤＋流程比對；審閱視同修訂；同 id 第一列優先；無命中回 null", () => {
+check("6. 解析：矩陣按標籤＋流程比對；共通列自動適用全部類別（v1.89.58）；審閱視同修訂；同 id 第一列優先；全無命中才回 null", () => {
   const settings = {
     reviewFormMatrix: lib.normalizeReviewFormMatrix([
       { id: "a", group: "大綱", kind: "specific", text: "A 只修訂。", appliesToCategories: ["專科照護標準", "衛教教材"], appliesToFlows: ["修訂"], canBeNotApplicable: true },
@@ -240,19 +248,20 @@ check("6. 解析：矩陣按標籤＋流程比對；審閱視同修訂；同 id 
     ]),
   };
   const revise = lib.resolveReviewFormMatrixItems(settings, "照護標準", "專科", "修訂");
-  assert(revise && eq(revise.map((i) => i.id), ["a", "b"]), "專科／修訂應解析到 A、B 兩列");
+  assert(revise && eq(revise.map((i) => i.id), ["a", "b", "c"]), "專科／修訂應解析到 A、B、C 三列（C 為共通列，自動適用）");
   const review = lib.resolveReviewFormMatrixItems(settings, "照護標準", "專科", "審閱");
-  assert(review && eq(review.map((i) => i.id), ["a", "b"]), "審閱應視同修訂解析");
+  assert(review && eq(review.map((i) => i.id), ["a", "b", "c"]), "審閱應視同修訂解析");
   const abolish = lib.resolveReviewFormMatrixItems(settings, "照護標準", "專科", "廢止");
-  assert(abolish && abolish.length === 1 && abolish[0].text === "B 廢止版文字。", "專科／廢止應解析到 B 廢止版文字（同 id 第一列優先於該流程）");
+  assert(abolish && abolish.length === 2 && abolish[0].text === "B 廢止版文字。", "專科／廢止應解析到 B 廢止版文字＋C（同 id 第一列優先於該流程）");
+  assert(abolish && eq(abolish.map((i) => i.id), ["b", "c"]), "專科／廢止應為 B、C 兩列");
   const create = lib.resolveReviewFormMatrixItems(settings, "照護標準", "專科", "制定");
-  assert(create && create.length === 1 && create[0].id === "b", "專科／制定應只解析到 B（A 只修訂）");
+  assert(create && eq(create.map((i) => i.id), ["b", "c"]), "專科／制定應解析到 B、C（A 只修訂；C 共通列自動適用）");
   const edu = lib.resolveReviewFormMatrixItems(settings, "衛教教材", "", "修訂");
-  assert(edu && eq(edu.map((i) => i.id), ["a", "c"]), "衛教／修訂應解析到 A、C 兩列");
+  assert(edu && eq(edu.map((i) => i.id), ["a", "b", "c"]), "衛教／修訂應解析到 A、B、C 三列（B 共通列自動適用）");
   const none = lib.resolveReviewFormMatrixItems(settings, "照護標準", "技術", "修訂");
-  assert(none === null, "無獨立標籤的子類（技術）應回 null（走舊值／Word 預設）");
+  assert(none && eq(none.map((i) => i.id), ["b", "c"]), "無獨立標籤的子類（技術）應解析到共通列 B、C（v1.89.58 不再回 null）");
   const noKind = lib.resolveReviewFormMatrixItems(settings, "照護標準", "專科", "");
-  assert(noKind && eq(noKind.map((i) => i.id), ["a", "b"]), "未傳流程時不過濾流程，但同 id 去重（B 兩版文字只取第一列）");
+  assert(noKind && eq(noKind.map((i) => i.id), ["a", "b", "c"]), "未傳流程時不過濾流程，但同 id 去重（B 兩版文字只取第一列）");
 });
 
 /* ---------- 7. 遷移 ---------- */
@@ -296,7 +305,8 @@ check("7. 遷移：舊每類別設定→矩陣（標籤對照、子類限制跟�
   const effTubing = lib.resolveEffectiveReviewCheckItems(norm, "照護標準", "管路", "修訂");
   assert(!effTubing.some((i) => i.id === "outline-specialty"), "遷移後管路案不應解析到專科大綱");
   const effTech = lib.resolveEffectiveReviewCheckItems(norm, "照護標準", "技術", "修訂");
-  assert(effTech.some((i) => i.id === "outline-specialty"), "無標籤子類（技術）應走舊值 fallback，舊專科大綱仍在");
+  assert(effTech.some((i) => i.id === "content"), "無標籤子類（技術）應解析到矩陣共通列（v1.89.58：共通列自動適用，矩陣有命中即不再走舊值 fallback）");
+  assert(!effTech.some((i) => i.id === "outline-specialty"), "無標籤子類（技術）不應解析到只勾專科的專科大綱");
 });
 
 /* ---------- 8. 建案快照 ---------- */
@@ -418,9 +428,9 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡仍走
 });
 
 /* ---------- 11. 版號 ---------- */
-check("版號：v1.89.57（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.57"'), "src/version.ts 應為 1.89.57");
-  assert(pkg.version === "1.89.57", "package.json 應為 1.89.57");
+check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
+  assert(versionTs.includes('VERSION = "1.89.58"'), "src/version.ts 應為 1.89.58");
+  assert(pkg.version === "1.89.58", "package.json 應為 1.89.58");
 });
 
 console.log(`\nPASS ${pass} checks`);

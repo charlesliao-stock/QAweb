@@ -1,16 +1,27 @@
 /**
  * 審核表設定獨立頁（v1.89.57，Q1：從審核設定頁第 6 區移出，與審核設定並列
- * 於審核作業區；僅管理員，權限鍵 page.admin，同審核設定）。
+ * 於審核作業區；僅管理員，權限鍵 page.admin，同審核設定；
+ * v1.89.58：六點調整＋Q1–Q6＋關卡名稱可編輯）。
  *
  * 矩陣版表格（2026-12-09 使用者定案）：一列＝一筆設定，五欄——
- * (1) 關卡名稱：確認項目的群組（八群：大綱、編排、日期、字型、參考資料、
- *     內容、衛教表面效度、圖／照片／影片／音樂來源），每列可改選；
- *     初步版不開放自訂群組名稱（自訂名稱會破壞 wizard 群組進度計算）。
+ * (1) 關卡名稱：確認項目的群組，自由文字可改寫（預設八群：大綱、編排、日期、
+ *     字型、參考資料、內容、衛教表面效度、圖／照片／影片／音樂來源；
+ *     下拉僅作快速套用）。欄寬固定 150px，長名稱換行顯示、不截斷。
+ *     改名後進度／快照／必要項目對應一律以確認項目 id 識別，不以名稱比對；
+ *     重名允許，同名列以 id 區分、送審呈現時合併為同一群組標題。
  * (2) 流程類別：制定／修訂／廢止，可多選（Q3）。
- * (3) 適用文件類別或指標：六類標籤＋「作業標準」，可多選（Q2）。
- * (4) 確認內容：Word 2024 審查表確認項目文字，可編輯、可新增／刪除（Q4）。
- * (5) 是否不適用：逐項勾選（可勾不適用），必要項目（內容正確、簡潔、流暢；
+ * (3) 適用文件類別或指標：動態文件類別（文件管理設定）＋「指標」
+ *     （即護理指標標籤，不另建重複標籤）＋「共通項目」；勾「共通項目」
+ *     即該列 kind=common，自動適用全部類別，不用逐類勾（Q2 A）。
+ *     已刪除的類別標籤保留在列內並標示，不靜默消失。
+ * (4) 確認內容：Word 2024 審查表文字，可編輯、可新增／刪除（Q4）；
+ *     可掛子項目（子確認項目，適用類別／流程繼承父項，設定頁與送審
+ *     呈現皆往右偏 4 個字元）。
+ * (5) 是否可不適用：逐項勾選（可勾不適用），必要項目（內容正確、簡潔、流暢；
  *     衛教表面效度）鎖定不可勾。
+ * 每列（父項＋子項目一整塊）可上下移動（Q3），跨群組移動允許；
+ * 篩選狀態下以可見列的相對順序移動，未篩出的列不受影響。
+ * 頂部兩個可多選下拉可篩選（Q6 B）：流程類別＋適用文件類別或指標。
  * 關卡（審核鏈）不在此表，沿用現行公版＋每類別關卡解析（resolveV4TemplateSteps），
  * 建案時依類別＋流程找適用的列快照進案件；找不到適用列時沿用 Word 2024
  * 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。
@@ -22,33 +33,74 @@ import { PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import {
+  MATRIX_COMMON_CATEGORY_LABEL,
   REQUIRED_REVIEW_CHECK_ITEM_IDS,
   REVIEW_CONFIRM_ITEMS,
   REVIEW_FORM_FLOW_KINDS,
+  filterReviewFormMatrixRows,
   loadApprovalSettings,
-  resolveDocumentCategories,
+  moveReviewFormMatrixRow,
+  resolveReviewFormMatrixCategoryLabels,
+  resolveReviewFormMatrixDefaultLabels,
   updateApprovalSettings,
   type DocumentApprovalSettings,
-  type ReviewCheckItemGroup,
+  type ReviewFormCheckSubItem,
   type ReviewFormFlowKind,
+  type ReviewFormMatrixFilter,
   type ReviewFormMatrixItem,
 } from "../lib/documents";
 import { buildDefaultReviewFormMatrix } from "../lib/reviewFormWizard";
 import { toErrorMessage } from "../lib/errors";
-
-/** 審核表矩陣適用類別欄（六類標籤＋「作業標準」；系統無此類別，僅收錄 Word 文字）。 */
-const EXTRA_MATRIX_CATEGORY = "作業標準";
 
 function cloneMatrix(rows: ReviewFormMatrixItem[]): ReviewFormMatrixItem[] {
   return rows.map((row) => ({
     ...row,
     appliesToCategories: [...row.appliesToCategories],
     appliesToFlows: [...row.appliesToFlows],
+    ...(row.subItems?.length ? { subItems: row.subItems.map((sub) => ({ ...sub })) } : {}),
   }));
 }
 
 function isRequiredRow(row: ReviewFormMatrixItem): boolean {
   return (REQUIRED_REVIEW_CHECK_ITEM_IDS as readonly string[]).includes(row.id);
+}
+
+/** 多選下拉（v1.89.58 Q6 B）：details＋checkboxes，篩選流程／適用類別皆可多選。 */
+function FilterMultiSelect({
+  label,
+  options,
+  selected,
+  onToggle,
+  summaryEmpty,
+}: {
+  label: string;
+  options: string[];
+  selected: string[];
+  onToggle: (value: string) => void;
+  summaryEmpty: string;
+}) {
+  const summary =
+    selected.length === 0 ? summaryEmpty : `已選 ${selected.length} 項：${selected.join("、")}`;
+  return (
+    <details className="matrix-filter">
+      <summary aria-label={`${label}篩選（${summary}）`}>
+        {label}：{summary}
+      </summary>
+      <div className="matrix-checks">
+        {options.map((option) => (
+          <label key={option}>
+            <input
+              type="checkbox"
+              checked={selected.includes(option)}
+              onChange={() => onToggle(option)}
+              aria-label={`篩選${label} ${option}`}
+            />{" "}
+            {option}
+          </label>
+        ))}
+      </div>
+    </details>
+  );
 }
 
 export function ReviewFormSettingsPage({ onAction }: { onAction: (message: string) => void }) {
@@ -61,9 +113,12 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<ReviewFormMatrixItem[]>([]);
-  const [newGroup, setNewGroup] = useState<ReviewCheckItemGroup>("內容");
+  const [newGroup, setNewGroup] = useState("內容");
   const [newText, setNewText] = useState("");
+  const [filterFlows, setFilterFlows] = useState<ReviewFormFlowKind[]>([]);
+  const [filterCategories, setFilterCategories] = useState<string[]>([]);
   const customCounter = useRef(0);
+  const subCounter = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +130,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
         setDraft(
           loaded.reviewFormMatrix?.length
             ? cloneMatrix(loaded.reviewFormMatrix)
-            : buildDefaultReviewFormMatrix(matrixCategoryLabels(loaded)),
+            : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(loaded)),
         );
       } catch (cause) {
         if (!cancelled) setError(toErrorMessage(cause, "審核表設定載入失敗，請確認登入狀態與資料庫連線。"));
@@ -88,10 +143,31 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     };
   }, []);
 
-  const categoryLabels = useMemo(
-    () => (settings ? matrixCategoryLabels(settings) : []),
+  /** 適用選項（v1.89.58）：動態文件類別＋「指標」（護理指標）＋「共通項目」。 */
+  const categoryOptions = useMemo(
+    () => (settings ? resolveReviewFormMatrixCategoryLabels(settings) : []),
     [settings],
   );
+  /** 動態文件類別（不含「共通項目」；用於判斷已刪除標籤與預設矩陣）。 */
+  const dynamicLabels = useMemo(
+    () => categoryOptions.filter((label) => label !== MATRIX_COMMON_CATEGORY_LABEL),
+    [categoryOptions],
+  );
+
+  const filter: ReviewFormMatrixFilter = useMemo(
+    () => ({ flows: filterFlows, categories: filterCategories }),
+    [filterFlows, filterCategories],
+  );
+  /** 可見列在 draft 中的下標（篩選狀態下上下移動以此相對順序為準）。 */
+  const visibleIndices = useMemo(
+    () =>
+      draft
+        .map((row, index) => ({ row, index }))
+        .filter(({ row }) => filterReviewFormMatrixRows([row], filter).length === 1)
+        .map(({ index }) => index),
+    [draft, filter],
+  );
+  const filtering = filterFlows.length > 0 || filterCategories.length > 0;
 
   const updateRow = (index: number, patch: Partial<ReviewFormMatrixItem>) => {
     setDraft((current) =>
@@ -108,9 +184,14 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     updateRow(index, { appliesToFlows: next });
   };
 
+  /** 勾「共通項目」即 kind=common（自動適用全部類別）；再勾一次回到類別專屬。 */
   const toggleCategory = (index: number, label: string) => {
     const row = draft[index];
     if (!row) return;
+    if (label === MATRIX_COMMON_CATEGORY_LABEL) {
+      updateRow(index, { kind: row.kind === "common" ? "specific" : "common" });
+      return;
+    }
     const next = row.appliesToCategories.includes(label)
       ? row.appliesToCategories.filter((item) => item !== label)
       : [...row.appliesToCategories, label];
@@ -123,10 +204,56 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     setDraft((current) => current.filter((_, i) => i !== index));
   };
 
+  /** 上下移動（Q3）：整塊移動；篩選狀態下與相鄰「可見列」交換，未篩出的列不動。 */
+  const moveRow = (visiblePosition: number, direction: -1 | 1) => {
+    const fromIndex = visibleIndices[visiblePosition];
+    const toIndex = visibleIndices[visiblePosition + direction];
+    if (fromIndex === undefined || toIndex === undefined) return;
+    setDraft((current) => moveReviewFormMatrixRow(current, fromIndex, toIndex));
+  };
+
+  const addSubItem = (index: number) => {
+    const row = draft[index];
+    if (!row) return;
+    subCounter.current += 1;
+    const sub: ReviewFormCheckSubItem = {
+      id: `${row.id}-sub-${Date.now().toString(36)}-${subCounter.current}`,
+      text: "",
+      canBeNotApplicable: true,
+    };
+    updateRow(index, { subItems: [...(row.subItems ?? []), sub] });
+  };
+
+  const updateSubItem = (
+    index: number,
+    subId: string,
+    patch: Partial<ReviewFormCheckSubItem>,
+  ) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      subItems: (row.subItems ?? []).map((sub) =>
+        sub.id === subId ? { ...sub, ...patch } : sub,
+      ),
+    });
+  };
+
+  const deleteSubItem = (index: number, subId: string) => {
+    const row = draft[index];
+    if (!row) return;
+    updateRow(index, {
+      subItems: (row.subItems ?? []).filter((sub) => sub.id !== subId),
+    });
+  };
+
   const addRow = () => {
     const text = newText.trim();
     if (!text) {
       setError("請先填寫新增列的確認內容。");
+      return;
+    }
+    if (!newGroup.trim()) {
+      setError("請先填寫新增列的關卡名稱。");
       return;
     }
     customCounter.current += 1;
@@ -134,8 +261,8 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
       ...current,
       {
         id: `custom-${Date.now().toString(36)}-${customCounter.current}`,
-        group: newGroup,
-        kind: "common",
+        group: newGroup.trim(),
+        kind: "specific",
         text,
         appliesToCategories: [],
         appliesToFlows: [...REVIEW_FORM_FLOW_KINDS],
@@ -153,7 +280,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     ) {
       return;
     }
-    setDraft(buildDefaultReviewFormMatrix(matrixCategoryLabels(settings)));
+    setDraft(buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(settings)));
     setError("");
   };
 
@@ -161,16 +288,23 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     if (!settings) return;
     for (let i = 0; i < draft.length; i++) {
       const row = draft[i];
+      if (!row.group.trim()) {
+        setError(`第 ${i + 1} 列關卡名稱不可為空，請補齊後再儲存。`);
+        return;
+      }
       if (!row.text.trim()) {
         setError(`第 ${i + 1} 列確認內容不可為空，請補齊後再儲存。`);
         return;
       }
-      if (!(REVIEW_CONFIRM_ITEMS as readonly string[]).includes(row.group)) {
-        setError(`第 ${i + 1} 列關卡名稱不正確，請重選。`);
-        return;
+      for (const sub of row.subItems ?? []) {
+        if (!sub.text.trim()) {
+          setError(`第 ${i + 1} 列的子項目文字不可為空，請補齊或刪除後再儲存。`);
+          return;
+        }
       }
-      if (row.appliesToCategories.length === 0) {
-        setError(`第 ${i + 1} 列「${row.text.trim().slice(0, 20)}…」未勾選任何適用文件類別或指標，請至少勾選一類。`);
+      // 共通項目列自動適用全部類別，不需勾選；類別專屬列至少勾選一類。
+      if (row.kind !== "common" && row.appliesToCategories.length === 0) {
+        setError(`第 ${i + 1} 列「${row.text.trim().slice(0, 20)}…」未勾選任何適用文件類別或指標，請至少勾選一類（或勾「共通項目」改為自動適用全部類別）。`);
         return;
       }
       if (row.appliesToFlows.length === 0) {
@@ -185,10 +319,19 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
         {
           reviewFormMatrix: draft.map((row) => ({
             ...row,
+            group: row.group.trim(),
             text: row.text.trim(),
             appliesToCategories: [...row.appliesToCategories],
             appliesToFlows: [...row.appliesToFlows],
             canBeNotApplicable: isRequiredRow(row) ? false : row.canBeNotApplicable !== false,
+            ...(row.subItems?.length
+              ? {
+                  subItems: row.subItems.map((sub) => ({
+                    ...sub,
+                    text: sub.text.trim(),
+                  })),
+                }
+              : {}),
           })),
         },
         { id: actorId, name: actorName },
@@ -197,7 +340,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
       setDraft(
         next.reviewFormMatrix?.length
           ? cloneMatrix(next.reviewFormMatrix)
-          : buildDefaultReviewFormMatrix(matrixCategoryLabels(next)),
+          : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(next)),
       );
       onAction("審核表設定已儲存（只影響新案，已送審案件照建案時文字走完）");
     } catch (cause) {
@@ -205,6 +348,21 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     } finally {
       setSaving(false);
     }
+  };
+
+  const toggleFilterFlow = (flow: ReviewFormFlowKind) => {
+    setFilterFlows((current) =>
+      current.includes(flow) ? current.filter((item) => item !== flow) : [...current, flow],
+    );
+  };
+  const toggleFilterCategory = (label: string) => {
+    setFilterCategories((current) =>
+      current.includes(label) ? current.filter((item) => item !== label) : [...current, label],
+    );
+  };
+  const clearFilter = () => {
+    setFilterFlows([]);
+    setFilterCategories([]);
   };
 
   return (
@@ -227,12 +385,43 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
           {!loading && settings && (
             <>
               <p className="settings-note">
-                一列＝一筆設定，五欄：關卡名稱（八群，可改選）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（可多選）、確認內容（Word
-                2024 審查表文字，可編輯、可新增／刪除）、是否不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
-                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。
+                一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示；下拉僅作快速套用預設八群）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
+                2024 審查表文字，可編輯、可新增／刪除，可掛子項目）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
+                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；頂部篩選可同時編輯與調整上下。
               </p>
               <section className="panel">
-                <h2>審核表矩陣（共 {draft.length} 列）</h2>
+                <h2>
+                  審核表矩陣（共 {draft.length} 列
+                  {filtering ? `，篩選顯示 ${visibleIndices.length} 列` : ""}）
+                </h2>
+                <div className="matrix-filter-bar">
+                  <FilterMultiSelect
+                    label="流程類別"
+                    options={[...REVIEW_FORM_FLOW_KINDS]}
+                    selected={filterFlows}
+                    onToggle={(value) => toggleFilterFlow(value as ReviewFormFlowKind)}
+                    summaryEmpty="全部"
+                  />
+                  <FilterMultiSelect
+                    label="適用文件類別或指標"
+                    options={categoryOptions}
+                    selected={filterCategories}
+                    onToggle={toggleFilterCategory}
+                    summaryEmpty="全部"
+                  />
+                  {filtering && (
+                    <button
+                      type="button"
+                      className="button button-outline button-sm"
+                      onClick={clearFilter}
+                    >
+                      清除篩選
+                    </button>
+                  )}
+                </div>
+                <p className="settings-note">
+                  篩選為多選：流程含任一所選流程、適用類別含任一所選類別的列才列出（共通項目列自動適用全部類別；選「共通項目」只列共通項目列）。篩選狀態下也可以編輯，調整上下以可見列的相對順序為準。
+                </p>
                 <div className="table-scroll">
                   <table className="data-table review-form-matrix">
                     <thead>
@@ -241,26 +430,42 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                         <th>流程類別</th>
                         <th>適用文件類別或指標</th>
                         <th>確認內容</th>
-                        <th>是否不適用</th>
+                        <th>是否可不適用</th>
                         <th>操作</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {draft.map((row, index) => {
+                      {visibleIndices.map((draftIndex, visiblePosition) => {
+                        const row = draft[draftIndex];
                         const required = isRequiredRow(row);
+                        const autoAll = row.kind === "common";
+                        const staleLabels = row.appliesToCategories.filter(
+                          (label) => !dynamicLabels.includes(label),
+                        );
                         return (
-                          <tr key={`${row.id}-${index}`}>
+                          <tr key={`${row.id}-${draftIndex}`}>
                             <td>
+                              <textarea
+                                className="text-input matrix-group-text"
+                                value={row.group}
+                                rows={2}
+                                onChange={(event) =>
+                                  updateRow(draftIndex, { group: event.target.value })
+                                }
+                                aria-label={`關卡名稱（第 ${draftIndex + 1} 列）`}
+                                placeholder="請輸入關卡名稱"
+                              />
                               <select
                                 className="text-input"
-                                value={row.group}
-                                onChange={(event) =>
-                                  updateRow(index, {
-                                    group: event.target.value as ReviewCheckItemGroup,
-                                  })
-                                }
-                                aria-label={`關卡名稱（第 ${index + 1} 列）`}
+                                value=""
+                                onChange={(event) => {
+                                  if (event.target.value) {
+                                    updateRow(draftIndex, { group: event.target.value });
+                                  }
+                                }}
+                                aria-label={`套用預設關卡名稱（第 ${draftIndex + 1} 列）`}
                               >
+                                <option value="">套用預設…</option>
                                 {(REVIEW_CONFIRM_ITEMS as readonly string[]).map((group) => (
                                   <option key={group} value={group}>
                                     {group}
@@ -275,8 +480,8 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                     <input
                                       type="checkbox"
                                       checked={row.appliesToFlows.includes(flow)}
-                                      onChange={() => toggleFlow(index, flow)}
-                                      aria-label={`流程類別 ${flow}（第 ${index + 1} 列）`}
+                                      onChange={() => toggleFlow(draftIndex, flow)}
+                                      aria-label={`流程類別 ${flow}（第 ${draftIndex + 1} 列）`}
                                     />{" "}
                                     {flow}
                                   </label>
@@ -285,31 +490,96 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                             </td>
                             <td>
                               <div className="matrix-checks">
-                                {categoryLabels.map((label) => (
-                                  <label key={label}>
-                                    <input
-                                      type="checkbox"
-                                      checked={row.appliesToCategories.includes(label)}
-                                      onChange={() => toggleCategory(index, label)}
-                                      aria-label={`適用 ${label}（第 ${index + 1} 列）`}
-                                    />{" "}
-                                    {label}
-                                  </label>
-                                ))}
+                                {categoryOptions.map((label) => {
+                                  const isCommon = label === MATRIX_COMMON_CATEGORY_LABEL;
+                                  const checked = isCommon
+                                    ? autoAll
+                                    : autoAll || row.appliesToCategories.includes(label);
+                                  return (
+                                    <label key={label}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        disabled={!isCommon && autoAll}
+                                        onChange={() => toggleCategory(draftIndex, label)}
+                                        aria-label={`適用 ${label}（第 ${draftIndex + 1} 列）`}
+                                        title={
+                                          !isCommon && autoAll
+                                            ? "共通項目列自動適用全部類別"
+                                            : undefined
+                                        }
+                                      />{" "}
+                                      {label}
+                                      {isCommon ? "（自動適用全部類別）" : ""}
+                                    </label>
+                                  );
+                                })}
                               </div>
+                              {staleLabels.length > 0 && (
+                                <div className="subcat-flow-meta">
+                                  已刪除類別（仍保留，不會靜默消失）：{staleLabels.join("、")}
+                                </div>
+                              )}
                             </td>
                             <td>
                               <textarea
                                 className="text-input matrix-text"
                                 value={row.text}
                                 rows={2}
-                                onChange={(event) => updateRow(index, { text: event.target.value })}
-                                aria-label={`確認內容（第 ${index + 1} 列）`}
+                                onChange={(event) => updateRow(draftIndex, { text: event.target.value })}
+                                aria-label={`確認內容（第 ${draftIndex + 1} 列）`}
                               />
                               <div className="subcat-flow-meta">
                                 {row.kind === "specific" ? "類別專屬" : "共通項目"}
                                 {required ? "（必要項目，不可勾不適用、不可刪除）" : ""}
                               </div>
+                              {(row.subItems ?? []).length > 0 && (
+                                <div className="matrix-subitems">
+                                  {(row.subItems ?? []).map((sub) => (
+                                    <div key={sub.id} className="matrix-subitem-row">
+                                      <input
+                                        className="text-input matrix-sub-text"
+                                        value={sub.text}
+                                        onChange={(event) =>
+                                          updateSubItem(draftIndex, sub.id, {
+                                            text: event.target.value,
+                                          })
+                                        }
+                                        aria-label={`子項目文字（第 ${draftIndex + 1} 列）`}
+                                        placeholder="子項目文字"
+                                      />
+                                      <label>
+                                        <input
+                                          type="checkbox"
+                                          checked={sub.canBeNotApplicable !== false}
+                                          onChange={(event) =>
+                                            updateSubItem(draftIndex, sub.id, {
+                                              canBeNotApplicable: event.target.checked,
+                                            })
+                                          }
+                                          aria-label={`子項目是否可不適用（第 ${draftIndex + 1} 列）`}
+                                        />{" "}
+                                        可不適用
+                                      </label>
+                                      <button
+                                        type="button"
+                                        className="button button-outline button-sm"
+                                        onClick={() => deleteSubItem(draftIndex, sub.id)}
+                                        aria-label={`刪除子項目（第 ${draftIndex + 1} 列）`}
+                                      >
+                                        刪除
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                className="button button-outline button-sm"
+                                onClick={() => addSubItem(draftIndex)}
+                              >
+                                ＋新增子項目
+                              </button>
                             </td>
                             <td>
                               <input
@@ -317,20 +587,40 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                 checked={row.canBeNotApplicable !== false}
                                 disabled={required}
                                 onChange={(event) =>
-                                  updateRow(index, { canBeNotApplicable: event.target.checked })
+                                  updateRow(draftIndex, { canBeNotApplicable: event.target.checked })
                                 }
-                                aria-label={`是否不適用（第 ${index + 1} 列）`}
+                                aria-label={`是否可不適用（第 ${draftIndex + 1} 列）`}
                               />
                             </td>
                             <td>
-                              <button
-                                type="button"
-                                className="button button-outline button-sm"
-                                disabled={required}
-                                onClick={() => deleteRow(index)}
-                              >
-                                刪除
-                              </button>
+                              <div className="matrix-row-actions">
+                                <button
+                                  type="button"
+                                  className="button button-outline button-sm"
+                                  disabled={visiblePosition === 0}
+                                  onClick={() => moveRow(visiblePosition, -1)}
+                                  aria-label={`上移（第 ${draftIndex + 1} 列）`}
+                                >
+                                  上移
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-outline button-sm"
+                                  disabled={visiblePosition === visibleIndices.length - 1}
+                                  onClick={() => moveRow(visiblePosition, 1)}
+                                  aria-label={`下移（第 ${draftIndex + 1} 列）`}
+                                >
+                                  下移
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-outline button-sm"
+                                  disabled={required}
+                                  onClick={() => deleteRow(draftIndex)}
+                                >
+                                  刪除
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -338,16 +628,30 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                     </tbody>
                   </table>
                 </div>
+                {visibleIndices.length === 0 && (
+                  <p className="settings-note">篩選無符合的列，請調整篩選條件或清除篩選。</p>
+                )}
                 <h3>新增確認項目</h3>
                 <div className="capa-form-grid two">
                   <label className="form-field">
-                    關卡名稱
+                    關卡名稱（自由文字）
+                    <textarea
+                      className="text-input matrix-group-text"
+                      value={newGroup}
+                      rows={2}
+                      onChange={(event) => setNewGroup(event.target.value)}
+                      placeholder="請輸入關卡名稱，例：大綱"
+                      aria-label="新增列的關卡名稱"
+                    />
                     <select
                       className="text-input"
-                      value={newGroup}
-                      onChange={(event) => setNewGroup(event.target.value as ReviewCheckItemGroup)}
-                      aria-label="新增列的關卡名稱"
+                      value=""
+                      onChange={(event) => {
+                        if (event.target.value) setNewGroup(event.target.value);
+                      }}
+                      aria-label="新增列套用預設關卡名稱"
                     >
+                      <option value="">套用預設…</option>
                       {(REVIEW_CONFIRM_ITEMS as readonly string[]).map((group) => (
                         <option key={group} value={group}>
                           {group}
@@ -368,7 +672,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                   </label>
                 </div>
                 <p className="settings-note">
-                  新增列預設流程全選（制定／修訂／廢止）、是否不適用可勾；請在表格內勾選適用的文件類別或指標後再儲存（未勾選類別的列無法儲存）。
+                  新增列預設為類別專屬、流程全選（制定／修訂／廢止）、是否可不適用可勾；請在表格內勾選適用的文件類別或指標後再儲存（類別專屬列未勾選類別無法儲存；勾「共通項目」可改為自動適用全部類別）。
                 </p>
                 <div className="capa-action-bar">
                   <button type="button" className="button button-outline" onClick={addRow}>
@@ -397,12 +701,4 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
       )}
     </div>
   );
-}
-
-/** 矩陣適用類別欄：管理端六類標籤順序＋「作業標準」（系統無此類別，僅收錄 Word 文字）。 */
-function matrixCategoryLabels(settings: DocumentApprovalSettings): string[] {
-  const labels = resolveDocumentCategories(settings);
-  return labels.includes(EXTRA_MATRIX_CATEGORY)
-    ? labels
-    : [...labels, EXTRA_MATRIX_CATEGORY];
 }
