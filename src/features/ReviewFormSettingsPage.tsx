@@ -5,8 +5,9 @@
  *
  * 矩陣版表格（2026-12-09 使用者定案）：一列＝一筆設定，五欄——
  * (1) 關卡名稱：確認項目的群組，自由文字可改寫（預設八群：大綱、編排、日期、
- *     字型、參考資料、內容、衛教表面效度、圖／照片／影片／音樂來源；
- *     下拉僅作快速套用）。欄寬固定 150px，長名稱換行顯示、不截斷。
+ *     字型、參考資料、內容、衛教表面效度、圖／照片／影片／音樂來源）。
+ *     v1.89.59：關卡名稱欄不再提供預設選項下拉，只留自由文字輸入。
+ *     欄寬固定 150px，長名稱換行顯示、不截斷。
  *     改名後進度／快照／必要項目對應一律以確認項目 id 識別，不以名稱比對；
  *     重名允許，同名列以 id 區分、送審呈現時合併為同一群組標題。
  * (2) 流程類別：制定／修訂／廢止，可多選（Q3）。
@@ -35,7 +36,6 @@ import { usePermissions } from "../lib/usePermissions";
 import {
   MATRIX_COMMON_CATEGORY_LABEL,
   REQUIRED_REVIEW_CHECK_ITEM_IDS,
-  REVIEW_CONFIRM_ITEMS,
   REVIEW_FORM_FLOW_KINDS,
   filterReviewFormMatrixRows,
   loadApprovalSettings,
@@ -385,7 +385,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
           {!loading && settings && (
             <>
               <p className="settings-note">
-                一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示；下拉僅作快速套用預設八群）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
+                一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
                 2024 審查表文字，可編輯、可新增／刪除，可掛子項目）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
                 Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；頂部篩選可同時編輯與調整上下。
               </p>
@@ -455,23 +455,6 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                                 aria-label={`關卡名稱（第 ${draftIndex + 1} 列）`}
                                 placeholder="請輸入關卡名稱"
                               />
-                              <select
-                                className="text-input"
-                                value=""
-                                onChange={(event) => {
-                                  if (event.target.value) {
-                                    updateRow(draftIndex, { group: event.target.value });
-                                  }
-                                }}
-                                aria-label={`套用預設關卡名稱（第 ${draftIndex + 1} 列）`}
-                              >
-                                <option value="">套用預設…</option>
-                                {(REVIEW_CONFIRM_ITEMS as readonly string[]).map((group) => (
-                                  <option key={group} value={group}>
-                                    {group}
-                                  </option>
-                                ))}
-                              </select>
                             </td>
                             <td>
                               <div className="matrix-checks">
@@ -643,21 +626,6 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                       placeholder="請輸入關卡名稱，例：大綱"
                       aria-label="新增列的關卡名稱"
                     />
-                    <select
-                      className="text-input"
-                      value=""
-                      onChange={(event) => {
-                        if (event.target.value) setNewGroup(event.target.value);
-                      }}
-                      aria-label="新增列套用預設關卡名稱"
-                    >
-                      <option value="">套用預設…</option>
-                      {(REVIEW_CONFIRM_ITEMS as readonly string[]).map((group) => (
-                        <option key={group} value={group}>
-                          {group}
-                        </option>
-                      ))}
-                    </select>
                   </label>
                   <label className="form-field">
                     確認內容

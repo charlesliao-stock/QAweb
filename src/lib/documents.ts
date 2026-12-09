@@ -226,8 +226,10 @@ export const DOCUMENT_STATUSES = ["草稿", "送審中", "正式", "廢止"] as 
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
 /** 品管審查表確認項目（附件《護理標準文件審查表》第 4 項確認事項）。
- * v1.89.58：此為八群「預設」關卡名稱（預設矩陣排序與快速套用清單），
- * 不再是封閉集合——關卡名稱可自由改寫（見 ReviewCheckItemGroup）。 */
+ * v1.89.58：此為八群「預設」關卡名稱（預設矩陣排序），
+ * 不再是封閉集合——關卡名稱可自由改寫（見 ReviewCheckItemGroup）。
+ * v1.89.59：設定頁關卡名稱欄不再提供快速套用下拉，此常數僅供預設矩陣
+ * 排序與 wizard 預設群組使用。 */
 export const REVIEW_CONFIRM_ITEMS = [
   "大綱",
   "編排",

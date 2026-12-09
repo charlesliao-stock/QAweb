@@ -476,6 +476,10 @@
     "scripts/test-v1.89.58-review-form-matrix.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.59-review-form-matrix-remove-apply-default.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

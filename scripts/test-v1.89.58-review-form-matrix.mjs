@@ -413,7 +413,7 @@ check("9. 關卡名稱可編輯：自由文字、快照存當時名稱、進度�
     "照護標準", "專科", "修訂",
   );
   assert(dup && eq(dup.map((i) => i.id), ["a", "b"]), "重名列應以 id 區分、兩列皆解析");
-  has(reviewFormSettingsPage, "套用預設…", "關卡名稱欄應保留快速套用預設八群");
+  lacks(reviewFormSettingsPage, "套用預設", "關卡名稱欄不應再有套用預設下拉（v1.89.59 移除）");
   has(reviewFormSettingsPage, "自由文字可改寫", "設定頁應說明關卡名稱自由文字可改寫");
   lacks(myReviewPage, 'group.group === "大綱"', "wizard 群組徽章不應再以名稱字串比對（應以 kind 判定）");
   has(myReviewPage, "kindBadge", "wizard 群組徽章應改以 kind 判定");
@@ -426,8 +426,8 @@ check("9. 關卡名稱可編輯：自由文字、快照存當時名稱、進度�
 
 /* ---------- 10. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.58"'), "src/version.ts 應為 1.89.58");
-  assert(pkg.version === "1.89.58", "package.json 應為 1.89.58");
+  assert(versionTs.includes('VERSION = "1.89.59"'), "src/version.ts 應為 1.89.59");
+  assert(pkg.version === "1.89.59", "package.json 應為 1.89.58");
 });
 
 console.log(`\nPASS ${pass} checks`);

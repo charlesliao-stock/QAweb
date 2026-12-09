@@ -200,8 +200,8 @@ check("8. 不碰被模擬者的密碼或 token", () => {
 });
 
 check("9. 版號 v1.89.58", () => {
-  has(versionTs, 'VERSION = "1.89.58"', "version.ts 應為 1.89.56");
-  assert(pkg.version === "1.89.58", "package.json 應為 1.89.56");
+  has(versionTs, 'VERSION = "1.89.59"', "version.ts 應為 1.89.56");
+  assert(pkg.version === "1.89.59", "package.json 應為 1.89.56");
 });
 
 console.log(`\npass: ${pass}`);

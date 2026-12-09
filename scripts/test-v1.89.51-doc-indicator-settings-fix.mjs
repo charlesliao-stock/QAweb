@@ -219,8 +219,8 @@ check("5e. 審核設定頁送審設定：每類別／每單位一個方塊＋[�
 
 /* ---------- 6. 版號 ---------- */
 check("6. 版號 v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.58"'), "src/version.ts 應為 1.89.56");
-  assert(pkg.version === "1.89.58", "package.json 應為 1.89.56");
+  assert(versionTs.includes('VERSION = "1.89.59"'), "src/version.ts 應為 1.89.56");
+  assert(pkg.version === "1.89.59", "package.json 應為 1.89.56");
   assert(versionTs.includes('BUILD_DATE = "2026-12-09"'), "BUILD_DATE 應為 2026-12-09");
 });
 

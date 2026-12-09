@@ -173,7 +173,7 @@ check("3. 表格五欄：關卡名稱／流程類別／適用文件類別或指�
   has(reviewFormSettingsPage, "刪除", "每列應有刪除按鈕（必要項目除外）");
   has(reviewFormSettingsPage, "恢復 Word 2024 預設", "應有恢復 Word 2024 預設鈕");
   has(reviewFormSettingsPage, "儲存設定", "應有儲存設定鈕");
-  has(reviewFormSettingsPage, "REVIEW_CONFIRM_ITEMS", "關卡名稱應取八群常數作快速套用（v1.89.58 起為自由文字輸入＋套用預設）");
+  lacks(reviewFormSettingsPage, "REVIEW_CONFIRM_ITEMS", "關卡名稱欄已無套用預設下拉，不應再引用八群常數（v1.89.59）");
   has(reviewFormSettingsPage, "REVIEW_FORM_FLOW_KINDS", "流程類別應取制定／修訂／廢止常數");
   has(reviewFormSettingsPage, "buildDefaultReviewFormMatrix", "未設定時應顯示 Word 2024 預設矩陣");
 });
@@ -429,8 +429,8 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡仍走
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.58"'), "src/version.ts 應為 1.89.58");
-  assert(pkg.version === "1.89.58", "package.json 應為 1.89.58");
+  assert(versionTs.includes('VERSION = "1.89.59"'), "src/version.ts 應為 1.89.59");
+  assert(pkg.version === "1.89.59", "package.json 應為 1.89.58");
 });
 
 console.log(`\nPASS ${pass} checks`);
