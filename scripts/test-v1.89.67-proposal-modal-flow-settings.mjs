@@ -453,8 +453,8 @@ check("審核表設定頁：底部未儲存變更提示列（取消變更／儲�
 /* ---------------- 8. 版號 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.72"', "src/version.ts 應為 1.89.72");
-  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
+  has(versionTs, 'VERSION = "1.89.73"', "src/version.ts 應為 1.89.73");
+  has(packageJson, '"version": "1.89.73"', "package.json 應為 1.89.73");
 });
 
 console.log(`\n${pass} checks passed`);

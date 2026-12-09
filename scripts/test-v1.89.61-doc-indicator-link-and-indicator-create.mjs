@@ -382,7 +382,7 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
   has(overviewPage, "initialReviewProposal", "總覽頁應接深連提案參數");
   has(overviewPage, 'openReviewForm(row, "制定")', "深連帶入時應自動開制定提案");
   has(overviewPage, "制定說明", "制定 Modal 應有制定說明欄位");
-  has(overviewPage, "expertPicksValid(reviewFormExperts)", "制定送出檢核應看 2 位專家（v1.89.63 Q2 B）");
+  has(overviewPage, "buildProposalMissingList", "制定送出檢核應看 2 位專家（v1.89.63 Q2 B；v1.89.73 改由送出遺漏清單檢核）");
   // 指標內頁：提出制定按鈕＋新建草稿直開提案。
   has(indicatorsPage, "提出制定審查表", "指標內頁應有提出制定審查表按鈕");
   has(indicatorsPage, "onProposeCreateReview", "指標內頁應接提出制定回呼");
@@ -406,8 +406,8 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
 
 /* ---------- 10. 版號不動 ---------- */
 check("10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
-  assert(versionTs.includes('VERSION = "1.89.72"'), "src/version.ts 應為 1.89.72");
-  assert(pkg.version === "1.89.72", "package.json 應為 1.89.72");
+  assert(versionTs.includes('VERSION = "1.89.73"'), "src/version.ts 應為 1.89.73");
+  assert(pkg.version === "1.89.73", "package.json 應為 1.89.73");
 });
 
 console.log(`\nPASS ${pass} checks`);

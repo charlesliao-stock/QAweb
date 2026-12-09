@@ -121,7 +121,9 @@ check("專家自選 UI：文件／指標提出表單皆有專家 1／2（系統�
     assert(text.includes('expertPickField(1, "專家 2")'), `${file} 應有專家 2 自選欄`);
     assert(text.includes("手填院外專家"), `${file} 專家自選應有手填院外專家入口`);
     assert(text.includes("resolveExpertAssigneeDefaults"), `${file} 未選齊 2 位應擋下並提示（共用解析）`);
-    assert(text.includes("expertPicksValid(reviewFormExperts)"), `${file} 送出鈕未選齊 2 位應 disable`);
+    // v1.89.73：送出鈕不再因未選齊而 disable，改為點送出後以遺漏清單擋下。
+    assert(text.includes("disabled={reviewFormSaving}"), `${file} 送出鈕應只在儲存中停用`);
+    assert(text.includes("buildProposalMissingList"), `${file} 送出時應以遺漏清單檢核 2 位專家`);
     assert(text.includes("reviewFormExperts"), `${file} 應有專家自選 state（系統內／院外兩格）`);
   }
 });

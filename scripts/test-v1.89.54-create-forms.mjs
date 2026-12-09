@@ -148,7 +148,7 @@ check("7. 單位所屬品管組單選維持現況；必填欄位與匯入不動"
 });
 
 check("8. 整合升版：v1.89.55；D 當下不動禁改檔", () => {
-  has(versionTs, 'VERSION = "1.89.72"', "整合升版後應為 1.89.72");
+  has(versionTs, 'VERSION = "1.89.73"', "整合升版後應為 1.89.73");
   for (const rel of [
     "src/features/groups/tabs/OrgStructureTab.tsx",
     "src/features/groups/tabs/units/UnitEditBlocks.tsx",

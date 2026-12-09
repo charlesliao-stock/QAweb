@@ -188,6 +188,8 @@ export function ProposalReviewFormSection({
   onToggleOpen,
   /** 適用設定說明（例：「照護標準／專科」「衛教教材」「護理指標／結構類」）。 */
   contextLabel,
+  /** v1.89.73：送出遺漏定位——等於此 id 的列加紅框（`proposal-check-<單位 id>`）。 */
+  highlightId,
 }: {
   items: ReviewFormCheckItem[];
   checklist: ReviewFormChecklistItemState[];
@@ -202,6 +204,7 @@ export function ProposalReviewFormSection({
   open: boolean;
   onToggleOpen: () => void;
   contextLabel?: string;
+  highlightId?: string;
 }) {
   // 列級簽名欄改簽中（有已存圖者按「改簽」後顯示手寫板，舊圖保留至新圖畫好）。
   const [sigFieldEditing, setSigFieldEditing] = useState<string[]>([]);
@@ -331,7 +334,11 @@ export function ProposalReviewFormSection({
                   const notApplicable = state?.notApplicable ?? false;
                   const required = REQUIRED_CHECK_ITEM_IDS.includes(field.id);
                   return (
-                    <div key={field.id}>
+                    <div
+                      key={field.id}
+                      id={`proposal-check-${field.id}`}
+                      className={highlightId === `proposal-check-${field.id}` ? "proposal-missing" : undefined}
+                    >
                       <div
                         className={`review-wizard-check${notApplicable ? " na" : ""}`}
                       >
@@ -371,7 +378,11 @@ export function ProposalReviewFormSection({
                         const subChecked = subState?.checked ?? false;
                         const subNotApplicable = subState?.notApplicable ?? false;
                         return (
-                          <div key={sub.id} className={`review-wizard-check review-wizard-subcheck${subNotApplicable ? " na" : ""}`}>
+                          <div
+                            key={sub.id}
+                            id={`proposal-check-${sub.id}`}
+                            className={`review-wizard-check review-wizard-subcheck${subNotApplicable ? " na" : ""}${highlightId === `proposal-check-${sub.id}` ? " proposal-missing" : ""}`}
+                          >
                             <button
                               type="button"
                               className="review-wizard-check-btn"
@@ -405,7 +416,11 @@ export function ProposalReviewFormSection({
                         const hasImage = Boolean(saved?.imageDataUrl);
                         const editing = sigFieldEditing.includes(sigField.id);
                         return (
-                          <div key={sigField.id} className="review-wizard-sig-field">
+                          <div
+                            key={sigField.id}
+                            id={`proposal-check-${sigField.id}`}
+                            className={`review-wizard-sig-field${highlightId === `proposal-check-${sigField.id}` ? " proposal-missing" : ""}`}
+                          >
                             <p className="review-wizard-group-title">
                               {sigField.title}（民眾簽名・必填）
                               {notApplicable ? "（父項不適用）" : hasImage ? "・✓ 已簽名" : "・尚未簽名"}
@@ -501,7 +516,10 @@ export function ProposalReviewFormSection({
             );
           })}
           {publicSignatureNeeded && (
-            <div>
+            <div
+              id="proposal-check-public"
+              className={highlightId === "proposal-check-public" ? "proposal-missing" : undefined}
+            >
               <p className="review-wizard-group-title">民眾簽名（衛教教材・必填）</p>
               <p className="settings-note">
                 民眾閱讀後對教材內容、字義能了解，並於下方簽名。打字輸入姓名即可；

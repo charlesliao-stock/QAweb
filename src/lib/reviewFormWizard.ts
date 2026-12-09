@@ -724,6 +724,22 @@ export interface ProposalChecklistProgress {
   total: number;
   complete: boolean;
   reasons: string[];
+  /** 未完成單位清單（v1.89.73）：id＋群組＋文字＋定位用 targetId，供提案 Modal
+   * 送出時列出遺漏清單、點按跳轉、紅框標示。只含顯示出來的項目。 */
+  missing: ProposalChecklistMissing[];
+}
+
+/** 提案確認事項未完成單位（v1.89.73）。 */
+export interface ProposalChecklistMissing {
+  /** 單位 id（父項／子項目／簽名欄 id；案級民眾簽名為 "public"）。 */
+  id: string;
+  kind: "check" | "signature" | "public";
+  group: string;
+  text: string;
+  /** Modal 內定位用 DOM id（`proposal-check-<id>`）。 */
+  targetId: string;
+  /** 簽名欄所屬父項 id（僅 kind="signature" 有值）。 */
+  parentId?: string;
 }
 
 export function proposalChecklistProgress(args: {
@@ -774,7 +790,50 @@ export function proposalChecklistProgress(args: {
   const reasons: string[] = [];
   if (total > done) reasons.push(`確認事項尚有 ${total - done} 項未完成（含不適用）`);
   if (publicSignatureNeeded && !signatureDone) reasons.push("民眾簽名尚未完成");
-  return { done, total, complete: total === done, reasons };
+  // v1.89.73：未完成單位逐項列出（群組＋文字＋定位 targetId），供提案 Modal
+  // 送出時顯示遺漏清單、點按跳轉。只算顯示出來的項目（items 已篩選）。
+  const itemByUnit = new Map<string, { group: string; text: string; parentId?: string }>();
+  for (const item of items) {
+    itemByUnit.set(item.id, { group: item.group, text: item.text });
+    for (const sub of item.subItems ?? []) {
+      itemByUnit.set(sub.id, { group: item.group, text: sub.text, parentId: item.id });
+    }
+    for (const sig of item.signatureFields ?? []) {
+      itemByUnit.set(sig.id, {
+        group: item.group,
+        text: `${item.text}：${sig.title}（尚未簽名）`,
+        parentId: item.id,
+      });
+    }
+  }
+  const missing: ProposalChecklistMissing[] = units
+    .filter((unit) => !isDone(unit))
+    .map((unit) => {
+      const info = itemByUnit.get(unit.id);
+      return {
+        id: unit.id,
+        kind: unit.kind,
+        group: info?.group ?? "",
+        text: info?.text ?? unit.id,
+        targetId: `proposal-check-${unit.id}`,
+        ...(unit.parentId ? { parentId: unit.parentId } : {}),
+      };
+    });
+  if (publicSignatureNeeded && !signatureDone) {
+    const missingParts: string[] = [];
+    if (publicSignature?.contentUnderstood !== true) missingParts.push("「教材內容能了解」尚未勾選");
+    if (publicSignature?.wordingUnderstood !== true) missingParts.push("「教材字義能了解」尚未勾選");
+    if (!isFilled(publicSignature?.signerName ?? "")) missingParts.push("民眾簽名姓名尚未填寫");
+    if (!isFilled(publicSignature?.signedAt ?? "")) missingParts.push("簽屬日尚未填寫");
+    missing.push({
+      id: "public",
+      kind: "public",
+      group: "民眾簽名",
+      text: `民眾簽名：${missingParts.join("；") || "尚未完成"}`,
+      targetId: "proposal-check-public",
+    });
+  }
+  return { done, total, complete: total === done, reasons, missing };
 }
 
 /** 審核表確認事項逐項狀態（存於 ReviewCase.formChecklist）。 */

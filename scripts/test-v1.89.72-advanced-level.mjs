@@ -13,7 +13,7 @@
  * 4. 流程負責人下拉：只讀品管組角色清單（品管組層級）＋職稱清單，不寫死、
  *    不讀流程模板自己的維護區；新增角色／職稱後下拉跟著變。
  * 5. 系統外專家維持現況，不動。
- * 6. 版號 1.89.72。
+ * 6. 版號 1.89.73。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -300,9 +300,9 @@ check("批次匯入：範本一欄、解析認欄位、非法值與非護理職�
 
 /* ---------------- 9. 版號 ---------------- */
 
-check("版號 1.89.72：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, '"1.89.72"', "src/version.ts 應為 1.89.72");
-  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
+check("版號 1.89.73：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, '"1.89.73"', "src/version.ts 應為 1.89.73");
+  has(packageJson, '"version": "1.89.73"', "package.json 應為 1.89.73");
 });
 
 console.log(`\n${pass} passed`);

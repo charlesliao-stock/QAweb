@@ -351,8 +351,8 @@ check("自訂流程不受載入升級影響：11 關自訂流程原樣保留", (
 /* ---------------- 7. 版號 ---------------- */
 
 check("版號 1.89.71", () => {
-  assert(versionSrc.includes('"1.89.72"'), "src/version.ts 應為 1.89.72");
-  assert(packageJson.version === "1.89.72", "package.json 應為 1.89.72");
+  assert(versionSrc.includes('"1.89.73"'), "src/version.ts 應為 1.89.73");
+  assert(packageJson.version === "1.89.73", "package.json 應為 1.89.73");
 });
 
 console.log(`\nAll ${pass} checks passed.`);

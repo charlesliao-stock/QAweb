@@ -432,8 +432,8 @@ check("v4 仍擋已取消的審查員關；v2 白名單路徑不變", () => {
 /* ---------------- 11. 版號 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.72"', "src/version.ts 應為 1.89.72");
-  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
+  has(versionTs, 'VERSION = "1.89.73"', "src/version.ts 應為 1.89.73");
+  has(packageJson, '"version": "1.89.73"', "package.json 應為 1.89.73");
 });
 
 console.log(`\n${pass} checks passed`);

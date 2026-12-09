@@ -652,6 +652,53 @@
   margin: 0;
 }
 
+/* v1.89.73：提案送出遺漏清單（Modal 內、送出鈕上方）與定位紅框。 */
+.proposal-missing-list {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #f0c8c5;
+  border-radius: 10px;
+  background: #fff7f6;
+  color: #7c2d12;
+}
+.proposal-missing-list > p {
+  margin: 0 0 6px;
+}
+.proposal-missing-list h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: #a23c36;
+}
+.proposal-missing-list h4:first-of-type {
+  margin-top: 6px;
+}
+.proposal-missing-list ul {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}
+.proposal-missing-list li {
+  margin: 4px 0;
+}
+.proposal-missing-list li > button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #a23c36;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline;
+}
+.proposal-missing {
+  outline: 2px solid #b91c1c;
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.proposal-input-error {
+  border-color: #b91c1c !important;
+  outline: 2px solid #fecaca;
+}
+
 /* --- 審核流程設定頁：兩張流程卡（示意圖 3） --- */
 .flow-cards {
   display: grid;

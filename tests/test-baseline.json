@@ -548,6 +548,10 @@
     "scripts/test-v1.89.72-advanced-level.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.73-proposal-submit-errors.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

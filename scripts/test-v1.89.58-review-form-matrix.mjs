@@ -426,8 +426,8 @@ check("9. 關卡名稱可編輯：自由文字、快照存當時名稱、進度�
 
 /* ---------- 10. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.72"'), "src/version.ts 應為 1.89.72");
-  assert(pkg.version === "1.89.72", "package.json 應為 1.89.72");
+  assert(versionTs.includes('VERSION = "1.89.73"'), "src/version.ts 應為 1.89.73");
+  assert(pkg.version === "1.89.73", "package.json 應為 1.89.73");
 });
 
 console.log(`\nPASS ${pass} checks`);
