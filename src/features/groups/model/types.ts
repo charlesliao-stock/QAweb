@@ -67,6 +67,8 @@ export interface UserRow {
   unitCode: string;
   title: string;
   titleId: string;
+  /** 進階層級（v1.89.72：N／N1／N2／N3／N4；空＝未填；只限護理職類）。 */
+  advancedLevel: string;
   roles: string[];
   /** 群組＋角色配對（v1.21；無則由舊 groupIds＋roles 推導） */
   memberships: Membership[];
@@ -124,6 +126,8 @@ export interface UserForm {
   unitCode: string;
   title: string;
   titleId: string;
+  /** 進階層級（v1.89.72：N／N1／N2／N3／N4；空＝未填；只限護理職類）。 */
+  advancedLevel: string;
   hireDate: string;
   email: string;
   phone: string;

@@ -71,8 +71,8 @@ export function ApprovalStepsEditor({
   /** 流程維護區（v1.89.68，必填）：流程名詞，決定新增／改關的關卡名稱
    * 下拉選項；舊版寫死白名單已不再使用。 */
   vocabulary,
-  /** 負責人選項（v1.89.70）：專家＋組織人員管理的角色／職稱清單，
-   * 由呼叫端傳入；未傳時退回維護區 assignees（舊呼叫端相容）。 */
+  /** 負責人選項（v1.89.70）：專家＋組織人員管理的品管組角色／職稱清單，
+   * 由呼叫端傳入；未傳時只剩「專家」（不讀流程模板自己的維護區，v1.89.72 補充定案）。 */
   assigneeOptions,
 }: {
   steps: DocumentApprovalTemplateStep[];
@@ -86,9 +86,10 @@ export function ApprovalStepsEditor({
   vocabulary: FlowTemplateVocabulary;
   assigneeOptions?: string[];
 }) {
-  /** v1.89.70：負責人下拉來源——組織角色／職稱清單（呼叫端傳入），
-   * 未傳時退回維護區名單（舊呼叫端相容）。 */
-  const assigneeList = assigneeOptions ?? vocabulary.assignees;
+  /** v1.89.70：負責人下拉來源——組織品管組角色／職稱清單（呼叫端傳入，
+   * v1.89.72 補充定案：只讀這兩個清單；未傳時只剩「專家」，不再退回
+   * 流程模板自己的維護區名單。 */
+  const assigneeList = assigneeOptions ?? ["專家"];
   /** v1.89.68：新增關卡的兩個下拉（關卡名稱＋負責人員），預設第一個名詞。 */
   const [addNoun, setAddNoun] = useState("");
   const [addAssignee, setAddAssignee] = useState("");

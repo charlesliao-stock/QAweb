@@ -19,6 +19,7 @@ import {
   SectionTitle,
 } from "../../../components/ui";
 import { maskName } from "../../../lib/mask";
+import { ADVANCED_LEVELS } from "../../../lib/orgStructure";
 import {
   buildOrgRoleRows,
   orgRoleShortLabel,
@@ -146,6 +147,15 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
         return false;
       }
       if (applied.title && r.title !== applied.title) return false;
+      // v1.89.72：進階層級篩選（""＝全部、"未填"＝未填者、其餘＝該層級）。
+      if (applied.advancedLevel) {
+        const level = userById.get(r.staffId)?.advancedLevel ?? "";
+        if (applied.advancedLevel === "未填") {
+          if (level) return false;
+        } else if (level !== applied.advancedLevel) {
+          return false;
+        }
+      }
       // v1.89.43：狀態篩選（在職／停用；一人多列時整人一起篩）。
       if (
         applied.status &&
@@ -289,6 +299,22 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
           ))}
         </FormSelect>
         <FormSelect
+          label="進階層級"
+          value={draft.advancedLevel}
+          aria-label="依進階層級篩選人員"
+          onChange={(event) =>
+            setDraft((prev) => ({ ...prev, advancedLevel: event.target.value }))
+          }
+        >
+          <option value="">全部進階層級</option>
+          <option value="未填">未填</option>
+          {ADVANCED_LEVELS.map((level) => (
+            <option key={level} value={level}>
+              {level}
+            </option>
+          ))}
+        </FormSelect>
+        <FormSelect
           label="狀態"
           value={draft.status}
           aria-label="依狀態篩選人員"
@@ -327,6 +353,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                 <th>職編</th>
                 <th>人名</th>
                 <th>職稱</th>
+                <th>進階層級</th>
                 <th>單位</th>
                 <th>品管組</th>
                 <th>工作小組</th>
@@ -354,6 +381,7 @@ export function PeopleTab({ ctx }: { ctx: GroupsCtx }) {
                       </button>
                     </td>
                     <td>{row.title || "—"}</td>
+                    <td>{person?.advancedLevel || "—"}</td>
                     <td>
                       {row.unitCode && isAdmin ? (
                         <button

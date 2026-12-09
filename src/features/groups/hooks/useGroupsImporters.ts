@@ -640,6 +640,8 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
           };
           if (v.name !== null) patch.name = v.name;
           if (v.unitCode !== null) patch.unitCode = v.unitCode;
+          // v1.89.72：進階層級（有填才覆寫；未填沿用既有值）。
+          if (v.advancedLevel !== null) patch.advancedLevel = v.advancedLevel;
           if (v.title !== null || v.unitCode !== null) {
             patch.title = assignedTitle?.name ?? "";
             patch.titleId = assignedTitle?.id ?? "";
@@ -655,13 +657,15 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
           finalRoles.push({ staffId: v.staffId, roles: nextRoles });
           const before = existing ? {
             name: existing.name, unitCode: existing.unitCode, titleId: existing.titleId,
-            title: existing.title, roles: existing.roles, memberships: existing.memberships,
+            title: existing.title, advancedLevel: existing.advancedLevel ?? "",
+            roles: existing.roles, memberships: existing.memberships,
           } : null;
           const after = {
             name: v.name ?? existing?.name ?? "",
             unitCode: nextUnitCode,
             titleId: v.title !== null || v.unitCode !== null ? assignedTitle?.id ?? "" : existing?.titleId ?? "",
             title: v.title !== null || v.unitCode !== null ? assignedTitle?.name ?? "" : existing?.title ?? "",
+            advancedLevel: v.advancedLevel ?? existing?.advancedLevel ?? "",
             roles: nextRoles,
             memberships: nextMemberships,
           };
@@ -693,6 +697,8 @@ export function useGroupsImporters(props: GroupsPageProps, prev: ReturnType<type
             unitCode: v.unitCode ?? "",
             title: assignedTitle?.name ?? "",
             titleId: assignedTitle?.id ?? "",
+            // v1.89.72：進階層級（未填＝空字串）。
+            advancedLevel: v.advancedLevel ?? "",
             hireDate: "",
             email: "",
             phone: "",

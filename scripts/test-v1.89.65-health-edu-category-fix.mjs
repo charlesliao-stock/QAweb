@@ -290,8 +290,8 @@ check("按鈕不寫假稽核：handler 不寫 auditLogs（批次函式簽名不�
 /* ---------------- 6. 版號：升為 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.71"', "src/version.ts 應為 1.89.71");
-  has(packageJson, '"version": "1.89.71"', "package.json 應為 1.89.71");
+  has(versionTs, 'VERSION = "1.89.72"', "src/version.ts 應為 1.89.72");
+  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
 });
 
 console.log(`\n${pass} checks passed`);

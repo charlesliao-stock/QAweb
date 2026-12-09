@@ -10,6 +10,7 @@
 import { splitOwners } from "./import";
 import { isGroupScopedRole, type Membership } from "./roleIdentity";
 import type { RoleMetaMap } from "./orgMeta";
+import { isNursingTitle, normalizeAdvancedLevel } from "./orgStructure";
 
 /* ================= 共用：標題列對照 ================= */
 
@@ -40,6 +41,7 @@ const USER_HEADER_MAP: Record<string, string> = {
   單位: "unitCode",
   單位代號: "unitCode",
   職稱: "title",
+  進階層級: "advancedLevel",
   群組1: "group1",
   角色1: "roles1",
   群組2: "group2",
@@ -52,6 +54,8 @@ export interface UserImportRowInput {
   name: string;
   unitCode: string;
   title: string;
+  /** 進階層級（v1.89.72：N／N1／N2／N3／N4；空＝未填；只限護理職類）。 */
+  advancedLevel: string;
   group1: string;
   roles1: string;
   group2: string;
@@ -70,6 +74,8 @@ export interface UserImportRowResult {
     name: string | null;
     unitCode: string | null;
     title: string | null;
+    /** 進階層級（v1.89.72）：null＝未填（更新時忽略；新增時留空）。 */
+    advancedLevel: string | null;
     /** null＝未填（更新時忽略；新增時為空陣列） */
     memberships: Membership[] | null;
   } | null;
@@ -96,6 +102,7 @@ export function parseUserSheet(rows: string[][]): {
       name: get("name"),
       unitCode: get("unitCode"),
       title: get("title"),
+      advancedLevel: get("advancedLevel"),
       group1: get("group1"),
       roles1: get("roles1"),
       group2: get("group2"),
@@ -130,6 +137,16 @@ export function validateUserRows(
     const title = r.title.trim();
     if (title && !ctx.titleNames.has(title))
       errors.push(`職稱「${title}」不存在`);
+    // v1.89.72：進階層級（N／N1／N2／N3／N4；空＝未填；只限護理職類填寫）。
+    let advancedLevel: string | null = null;
+    if (r.advancedLevel.trim().length > 0) {
+      advancedLevel = normalizeAdvancedLevel(r.advancedLevel);
+      if (!advancedLevel) {
+        errors.push(`進階層級「${r.advancedLevel}」不正確（限 N、N1、N2、N3、N4）`);
+      } else if (title && !isNursingTitle(title)) {
+        errors.push(`進階層級僅限護理職類填寫（職稱「${title}」非護理職類）`);
+      }
+    }
     // v1.55.0：新帳號預設為一般使用者，職稱可留白、之後再賦予；
     // 更新時未填則沿用既有職稱。（舊 v1.36.0 擋下已移除。）
     const memberships: Membership[] = [];
@@ -189,6 +206,7 @@ export function validateUserRows(
         name: name === "" ? null : name,
         unitCode: unitCode === "" ? null : unitCode,
         title: title === "" ? null : title,
+        advancedLevel,
         memberships: hasMembershipInput ? memberships : null,
       },
     };
@@ -307,6 +325,7 @@ export const USER_TEMPLATE_HEADERS = [
   "姓名",
   "單位代號",
   "職稱",
+  "進階層級",
   "群組1",
   "角色1",
   "群組2",
@@ -316,9 +335,9 @@ export const USER_TEMPLATE_HEADERS = [
 export function userTemplateRows(): string[][] {
   return [
     USER_TEMPLATE_HEADERS,
-    ["A12345", "王小明", "9A", "護理師", "病房組", "品管組審查員", "", ""],
-    ["B67890", "李小華", "9B", "護理長/副護理長", "病房組", "單位執行幹事", "加護組", "單位審查員"],
-    ["C24680", "陳小美", "ICU", "護理師", "加護組", "單位審查員", "", ""],
+    ["A12345", "王小明", "9A", "護理師", "N4", "病房組", "品管組審查員", "", ""],
+    ["B67890", "李小華", "9B", "護理長/副護理長", "", "病房組", "單位執行幹事", "加護組", "單位審查員"],
+    ["C24680", "陳小美", "ICU", "護理師", "N1", "加護組", "單位審查員", "", ""],
   ];
 }
 

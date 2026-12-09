@@ -22,6 +22,8 @@ export interface PeopleFilter {
   unitCode: string;
   role: string;
   title: string;
+  /** v1.89.72：進階層級篩選（""＝全部、"未填"＝未填者、"N"／"N1"／"N2"／"N3"／"N4"）。 */
+  advancedLevel: string;
   /** v1.89.43：狀態篩選（""＝全部狀態、"在職"、"停用"）。 */
   status: string;
   keyword: string;
@@ -33,6 +35,7 @@ export const EMPTY_PEOPLE_FILTER: PeopleFilter = {
   unitCode: "",
   role: "",
   title: "",
+  advancedLevel: "",
   status: "",
   keyword: "",
 };

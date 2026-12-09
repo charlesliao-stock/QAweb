@@ -320,21 +320,26 @@ check("專家角色先行：三角色常數齊全，角色過濾後才依職編�
   const users = [
     { staffId: "1001", name: "王醫師", unitCode: "9B", title: "主治醫師", memberships: [] },
     { staffId: "1002", name: "李教授", unitCode: "9B", title: "教授", memberships: [] },
-    { staffId: "1003", name: "陳護理師", unitCode: "9B", title: "N4 護理師", memberships: [] },
+    // v1.89.72 Q4 A：N4 只認進階層級欄位（職稱含 N4 不再算），故此人以欄位 N4 標示。
+    { staffId: "1003", name: "陳護理師", unitCode: "9B", title: "護理師", advancedLevel: "N4", memberships: [] },
     { staffId: "1004", name: "林護理師", unitCode: "9B", title: "護理師", memberships: [] },
   ];
+  // v1.89.72 Q5 B：主治醫師／部定教職不認職稱（以識別證搜尋為準），故這兩角色
+  // 皆回全部在職人員；N4 角色只回進階層級是 N4 者。
   assert(
-    lib.searchExpertCandidates(users, "", "醫療科主治醫師").map((u) => u.name).join() === "王醫師",
-    "醫療科主治醫師角色應只留主治醫師",
+    lib.searchExpertCandidates(users, "", "醫療科主治醫師").map((u) => u.name).join() ===
+      "王醫師,李教授,陳護理師,林護理師",
+    "醫療科主治醫師角色不認職稱，找得到人即符合",
   );
   assert(
-    lib.searchExpertCandidates(users, "", "教育部部定教職者").map((u) => u.name).join() === "李教授",
-    "教育部部定教職者角色應只留教授",
+    lib.searchExpertCandidates(users, "", "教育部部定教職者").map((u) => u.name).join() ===
+      "王醫師,李教授,陳護理師,林護理師",
+    "教育部部定教職者角色不認職稱，找得到人即符合",
   );
   assert(
     lib.searchExpertCandidates(users, "", "此領域照護護理師").map((u) => u.name).join() ===
       "陳護理師",
-    "此領域照護護理師角色應只留 N4 護理師",
+    "此領域照護護理師角色應只留進階層級 N4 者",
   );
   assert(
     lib.searchExpertCandidates(users, "1001", "醫療科主治醫師").length === 1,
@@ -448,8 +453,8 @@ check("審核表設定頁：底部未儲存變更提示列（取消變更／儲�
 /* ---------------- 8. 版號 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.71"', "src/version.ts 應為 1.89.71");
-  has(packageJson, '"version": "1.89.71"', "package.json 應為 1.89.71");
+  has(versionTs, 'VERSION = "1.89.72"', "src/version.ts 應為 1.89.72");
+  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
 });
 
 console.log(`\n${pass} checks passed`);

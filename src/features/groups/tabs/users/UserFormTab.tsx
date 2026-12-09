@@ -1,5 +1,6 @@
 import { Modal, ErrorState, SectionTitle, FormSelect, MaskedNameInput } from "../../../../components/ui";
 import { displayRoleName } from "../../../../lib/orgLevels";
+import { ADVANCED_LEVELS, isNursingTitle } from "../../../../lib/orgStructure";
 import { ChevronDown, X, Plus, Pencil, Trash2 } from "lucide-react";
 import type { GroupsCtx } from "../../hooks/useGroupsCtx";
 
@@ -140,7 +141,7 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
           <FormSelect label="層級" value={userTitleLevelId}
                 onChange={(e) => {
                   setUserTitleLevelId(e.target.value);
-                  setUserForm((prev) => ({ ...prev, titleId: "", title: "", titleUnitCodes: [] }));
+                  setUserForm((prev) => ({ ...prev, titleId: "", title: "", titleUnitCodes: [], advancedLevel: "" }));
                 }}>
                 <option value="">請選擇層級</option>
                 {titleLevels.map((l) => (
@@ -164,6 +165,10 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
                     title: title?.name ?? "",
                     // v1.58.0：換職稱時清空負責單位，改由新職稱的條件決定
                     titleUnitCodes: [],
+                    // v1.89.72：換成非護理職稱時清空進階層級（只限護理職類）。
+                    advancedLevel: isNursingTitle(title?.name ?? "")
+                      ? prev.advancedLevel
+                      : "",
                   }));
                 }}
               >
@@ -191,7 +196,7 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
                   type="button"
                   className="text-button"
                   onClick={() =>
-                    setUserForm((prev) => ({ ...prev, titleId: "", title: "", titleUnitCodes: [] }))
+                    setUserForm((prev) => ({ ...prev, titleId: "", title: "", titleUnitCodes: [], advancedLevel: "" }))
                   }
                 >
                   移除重選
@@ -201,6 +206,25 @@ export function UserFormTab({ ctx }: { ctx: GroupsCtx }) {
               <p className="settings-note">可留白：新帳號預設為一般使用者，職稱與角色之後再賦予。</p>
             )}
           </div>
+          {/* v1.89.72：進階層級——只限護理職類顯示（Q2 B）；專家「此領域照護
+              護理師」只認此欄位是 N4（Q4 A），職稱含 N4 不再算。 */}
+          {isNursingTitle(userForm.title) && (
+            <FormSelect
+              label="進階層級"
+              value={userForm.advancedLevel}
+              aria-label="進階層級"
+              onChange={(event) =>
+                setUserForm((prev) => ({ ...prev, advancedLevel: event.target.value }))
+              }
+            >
+              <option value="">— 未填 —</option>
+              {ADVANCED_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </FormSelect>
+          )}
             </div>
           </section>
 

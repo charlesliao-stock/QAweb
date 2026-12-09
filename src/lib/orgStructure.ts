@@ -122,9 +122,46 @@ export interface OrgUserInput {
   unitCode: string;
   /** 職稱（找「副主任」層用；無則空字串）。 */
   title?: string;
+  /** 進階層級（v1.89.72，Q1 B：N／N1／N2／N3／N4；空＝未填。
+   * 只有護理職類才填（見 isNursingTitle）；舊資料無此欄視為未填，不自動
+   * 由職稱字串遷移。 */
+  advancedLevel?: string;
   /** 在職狀態（v1.89.43 Q6：值為「停用」者不列入找人結果；缺值＝未知，視為可選）。 */
   status?: string;
   memberships: Membership[];
+}
+
+/** 進階層級（v1.89.72，Q1 B）：護理臨床進階層級，N 為最低階。 */
+export const ADVANCED_LEVELS = ["N", "N1", "N2", "N3", "N4"] as const;
+export type AdvancedLevel = (typeof ADVANCED_LEVELS)[number];
+
+/** 進階層級正規化（去空白、全形轉半形、轉大寫；不在 N／N1／N2／N3／N4 內回空字串）。 */
+export function normalizeAdvancedLevel(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const v = value.normalize("NFKC").trim().toUpperCase();
+  return (ADVANCED_LEVELS as readonly string[]).includes(v) ? v : "";
+}
+
+/**
+ * 是否為護理職類（v1.89.72，Q2 B）：進階層級欄位只對護理職類顯示。
+ * 護理職稱為部級（主任／副主任／督導，含「護理部」變體）與單位
+ * （護理長／副護理長／護理師／護士，見 orgLevels.TITLE_LEVEL_ID_BY_NAME）；
+ * 醫療科主治醫師、教授等非護理職稱不算護理職類。職稱未填時不算。
+ */
+const NURSING_TITLES = new Set([
+  "主任",
+  "副主任",
+  "督導",
+  "護理長",
+  "副護理長",
+  "護理長/副護理長",
+  "護理師",
+  "護士",
+]);
+export function isNursingTitle(title: unknown): boolean {
+  if (typeof title !== "string") return false;
+  const name = title.trim().replace(/^護理部/, "");
+  return NURSING_TITLES.has(name) || name.includes("護理");
 }
 
 export interface OrgUnitInput {
@@ -359,14 +396,17 @@ export function findDeputyDirectors(users: OrgUserInput[]): OrgUserInput[] {
 }
 
 /**
- * 專家資格（v3，2026-12-07，Q1 A／Word 表「專業審查」）：
- * 醫療科主治醫師、具教育部部定教職者、護理層級 N4（此領域照護護理師）。
- * 職稱／角色字串比對（與 findSupervisors／findDeputyDirectors 同模式）：
- * - 主治醫師：職稱含「主治醫師」；
- * - 部定教職：職稱／角色含教授／副教授／助理教授／講師；
- * - 護理層級 N4：職稱／角色含「N4」。
+ * 專家資格（v3，2026-12-07，Q1 A／Word 表「專業審查」；v1.89.72 改判，
+ * 使用者 2026-12-09 定案 Q4 A／Q5 B）：
+ * - 醫療科主治醫師、教育部部定教職者：不認職稱、不加欄位，以識別證
+ *   搜尋為準——輸職編（或姓名）找得到人員檔裡的人，就讓他當該身分專家。
+ * - 護理層級 N4（此領域照護護理師）：只認人員檔新欄位「進階層級」是 N4；
+ *   職稱／角色含「N4」不再算，舊資料不自動遷移（欄位空白＝不符合）。
  * 注意：「此領域」無法由人員資料判斷（OrgUserInput 無專長領域欄位），
  * 候選名單只篩資格、不篩領域；領域相符由送審人自選時人工確認。
+ * v1.89.72 起第 1／2 位專家池不再以職稱區分（部定教職者不認職稱後，
+ * 任何在職人員皆可為部定教職者身分，第 2 位亦同；v1.89.56「第 2 位
+ * 不含僅具主治醫師資格者」隨之失效，見測試說明）。
  */
 export const EXPERT_QUALIFICATION_KEYWORDS = [
   "主治醫師",
@@ -380,6 +420,8 @@ export const EXPERT_QUALIFICATION_KEYWORDS = [
 /**
  * 第 2 位專家資格（v1.89.56，Word 2024 審查表：只列教育部部定教職或
  * 護理層級 N4，不含醫療科主治醫師；第 1 位含主治醫師，兩位不得擅自改成同一套）。
+ * v1.89.72：此常數不再用於過濾（Q5 B：部定教職者不認職稱），僅保留供
+ * 舊引用相容；現行過濾見 isExpertRoleQualified。
  */
 export const EXPERT_SECOND_QUALIFICATION_KEYWORDS = [
   "教授",
@@ -390,15 +432,15 @@ export const EXPERT_SECOND_QUALIFICATION_KEYWORDS = [
 ] as const;
 
 export function isExpertQualified(user: OrgUserInput, slot: "first" | "second" = "first"): boolean {
-  const title = user.title ?? "";
-  const roles = user.memberships.flatMap((m) => m.roles);
-  const keywords = slot === "second" ? EXPERT_SECOND_QUALIFICATION_KEYWORDS : EXPERT_QUALIFICATION_KEYWORDS;
-  return keywords.some(
-    (keyword) => title.includes(keyword) || roles.some((role) => role.includes(keyword)),
+  void slot;
+  return (
+    isExpertRoleQualified(user, "醫療科主治醫師") ||
+    isExpertRoleQualified(user, "教育部部定教職者") ||
+    isExpertRoleQualified(user, "此領域照護護理師")
   );
 }
 
-/** 專家候選名單（v3，Q1 A）：符合資格者全列，停用者排除（v1.89.43 Q6）。 */
+/** 專家候選名單（v3，Q1 A；v1.89.72 起為全部在職人員，見 isExpertQualified）：符合資格者全列，停用者排除（v1.89.43 Q6）。 */
 export function findExpertCandidates(
   users: OrgUserInput[],
   slot: "first" | "second" = "first",
@@ -407,11 +449,11 @@ export function findExpertCandidates(
 }
 
 /**
- * 專家角色（v1.89.67，Q5 A：提案先選角色，再選系統內或系統外人員）。
- * 三種角色與專家資格關鍵字對照（與 documents.EXPERT_KINDS 同值）：
- * - 醫療科主治醫師：職稱／角色含「主治醫師」；
- * - 教育部部定教職者：職稱／角色含教授／副教授／助理教授／講師；
- * - 此領域照護護理師：職稱／角色含「N4」。
+ * 專家角色（v1.89.67，Q5 A：提案先選角色，再選系統內或系統外人員；
+ * v1.89.72 改判 Q4 A／Q5 B）：
+ * - 醫療科主治醫師：不認職稱，以識別證搜尋為準；
+ * - 教育部部定教職者：不認職稱，以識別證搜尋為準；
+ * - 此領域照護護理師：只認進階層級欄位是 N4。
  */
 export const EXPERT_ROLES = [
   "醫療科主治醫師",
@@ -426,8 +468,17 @@ export const EXPERT_ROLE_KEYWORDS: Record<ExpertRole, readonly string[]> = {
   此領域照護護理師: ["N4"],
 };
 
-/** 某人是否符合指定專家角色（職稱／角色字串比對，與 isExpertQualified 同模式）。 */
+/**
+ * 某人是否符合指定專家角色（v1.89.72，Q4 A／Q5 B）：
+ * - 醫療科主治醫師、教育部部定教職者：不認職稱，以識別證搜尋為準，
+ *   人員檔裡找得到人即符合；
+ * - 此領域照護護理師：只認進階層級欄位是 N4，職稱／角色含「N4」不再算。
+ */
 export function isExpertRoleQualified(user: OrgUserInput, role: string): boolean {
+  if (role === "此領域照護護理師") {
+    return normalizeAdvancedLevel(user.advancedLevel) === "N4";
+  }
+  if (role === "醫療科主治醫師" || role === "教育部部定教職者") return true;
   const keywords = (EXPERT_ROLE_KEYWORDS as Record<string, readonly string[]>)[role];
   if (!keywords) return true;
   const title = user.title ?? "";
@@ -447,8 +498,24 @@ export function filterExpertCandidatesByRole(
 }
 
 /**
- * 系統內專家搜尋（v1.89.67，Q5 A）：輸入職編或姓名搜尋（子字串、不分大小寫），
- * 先依角色過濾再依查詢過濾；查詢為空時回傳角色過濾後的全部候選人。
+ * 查人用的職編正規化（v1.89.72，Q5：專家搜尋用；與 auth.canonicalStaffId
+ * 同規則——全形轉半形、去空白、去開頭的 0；全是 0 時保留一位 0）。
+ * 此檔為純函式層，不 import auth（避免把 Firebase／React 帶進 node 測試）。
+ */
+export function canonicalExpertStaffId(input: string): string {
+  const folded = input.normalize("NFKC").replace(/\s+/g, "");
+  const at = folded.indexOf("@");
+  const id = at >= 0 ? folded.slice(0, at) : folded;
+  if (id === "") return "";
+  const stripped = id.replace(/^0+/, "");
+  return stripped === "" ? "0" : stripped;
+}
+
+/**
+ * 系統內專家搜尋（v1.89.67，Q5 A；v1.89.72 去前導 0）：輸入職編或姓名搜尋
+ * （子字串、不分大小寫），先依角色過濾再依查詢過濾；查詢為空時回傳角色過濾後
+ * 的全部候選人。職編比對時查詢與人員職編皆以 canonicalExpertStaffId 正規化，
+ * 輸 0930462 找得到存檔的 930462。
  */
 export function searchExpertCandidates(
   users: OrgUserInput[],
@@ -458,11 +525,50 @@ export function searchExpertCandidates(
   const byRole = filterExpertCandidatesByRole(users, role);
   const needle = query.trim().toLowerCase();
   if (!needle) return byRole;
+  const needleId = canonicalExpertStaffId(query);
   return byRole.filter(
     (user) =>
+      canonicalExpertStaffId(user.staffId).toLowerCase().includes(needleId.toLowerCase()) ||
       user.staffId.toLowerCase().includes(needle) ||
       user.name.toLowerCase().includes(needle),
   );
+}
+
+/**
+ * 審核流程關卡「負責人員」下拉選項（v1.89.72 補充定案）：
+ * 來源必須是「組織與人員設定－角色－品管組角色清單，及職稱清單」，
+ * 不寫死、不讀流程模板自己的維護區（v1.89.70 已拿掉）、不讀單位級角色。
+ * - 角色：只取品管組層級（levelId "rl-qi"，或無層級資料時依名稱推導：
+ *   含「委員會」開頭／含「單位」者排除，其餘歸品管組，與
+ *   orgLevels.resolveRoleLevelId 的退回規則一致）；
+ * - 職稱：職稱清單全列；
+ * - 首位固定「專家」（專家不走此清單，見 ExpertPickField）。
+ * 新增角色／職稱後，下拉隨清單一起變（呼叫端每次以 useOrgMeta 新值重算）。
+ */
+export function isQualityGroupRole(role: { name: string; levelId?: string }): boolean {
+  const levelId = typeof role.levelId === "string" ? role.levelId : "";
+  if (levelId === "rl-qi") return true;
+  if (levelId === "rl-committee" || levelId === "rl-unit") return false;
+  const name = (role.name ?? "").trim();
+  if (name.startsWith("委員會")) return false;
+  if (name.includes("單位")) return false;
+  return name.length > 0;
+}
+
+export function buildFlowAssigneeOptions(
+  roles: Array<{ name: string; levelId?: string }>,
+  titles: Array<{ name: string }>,
+): string[] {
+  const out: string[] = ["專家"];
+  for (const role of roles) {
+    const name = (role.name ?? "").trim();
+    if (name && isQualityGroupRole(role) && !out.includes(name)) out.push(name);
+  }
+  for (const title of titles) {
+    const name = (title.name ?? "").trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */

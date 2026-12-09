@@ -201,8 +201,8 @@ check("審核作業側不受影響：MyReviewPage 仍用同一組 class，非 wi
 /* ---------------- 7. 版號升為 1.89.70 ---------------- */
 
 check("版號升為 1.89.70：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.71"', "src/version.ts 應為 1.89.71");
-  has(packageJson, '"version": "1.89.71"', "package.json 應為 1.89.71");
+  has(versionTs, 'VERSION = "1.89.72"', "src/version.ts 應為 1.89.72");
+  has(packageJson, '"version": "1.89.72"', "package.json 應為 1.89.72");
 });
 
 console.log(`\n${pass} checks passed`);

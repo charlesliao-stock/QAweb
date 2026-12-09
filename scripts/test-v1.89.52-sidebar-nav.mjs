@@ -154,9 +154,9 @@ check("5. 設定頁左右兩方塊各 50%，專屬 class、不動共用 .org-lay
 
 check("6. 版號 v1.89.58（src/version.ts 與 package.json 同步）", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.71"'), "src/version.ts 應為 1.89.71");
+  assert(version.includes('VERSION = "1.89.72"'), "src/version.ts 應為 1.89.72");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.71", "package.json 應為 1.89.71");
+  assert(pkg.version === "1.89.72", "package.json 應為 1.89.72");
 });
 
 console.log(`\n${pass} checks passed`);

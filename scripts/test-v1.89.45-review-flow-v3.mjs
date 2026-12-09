@@ -8,7 +8,8 @@
  * 2. 解析／檢核預設走 v3：空設定退回 v3 八關；v2 模板在 v3 解析下濾空後退回 v3；
  *    顯式傳 "v2" 仍得五關。子類檢核 v3：專家少於 2 關擋下、缺組員審核擋下；
  *    廢止路徑（abolishPath）跳過組員審核亦通過、缺組長擋下。
- * 3. 專家候選推導（findExpertCandidates）：主治醫師／部定教職／N4 合格，停用排除。
+ * 3. 專家候選推導（findExpertCandidates）：v1.89.72 Q5 B 起主治醫師／部定教職
+ *    不認職稱（以識別證搜尋為準），N4 只認進階層級欄位；停用排除。
  * 4. 建案 v3：修訂八關、廢止四關（組長→召集人→副主任→公告）；新欄位預設值。
  * 5. 送組長 v3：未選定 2 位專家擋下；選定後非廢止直進審核中、廢止改待組長分派。
  * 6. 全程 v3：專家×2→督導（D10 覆蓋兩位專家關；督導核准不預檢組員審核關）→
@@ -239,14 +240,14 @@ check("模板檢核預設走 v3：v3 八關通過；v2 五關在 v3 下擋下、
 
 /* ---------------- 2. 專家候選推導 ---------------- */
 
-check("專家候選：主治醫師／教授／N4／講師合格，一般護理師不合格，停用排除", () => {
+check("專家候選（v1.89.72 Q5 B）：主治醫師／部定教職不認職稱，任何在職人員皆可，停用排除", () => {
   const found = lib.findExpertCandidates(users).map((u) => u.staffId);
-  assert(found.includes("1008") && found.includes("1009") && found.includes("1010") && found.includes("1011"), "四位合格者應全列");
-  assert(!found.includes("1012"), "一般護理師不應列入");
+  assert(found.includes("1008") && found.includes("1009") && found.includes("1010") && found.includes("1011"), "四位舊合格者應仍全列");
+  assert(found.includes("1012"), "一般護理師現亦可為主治醫師／部定教職身分（以識別證搜尋為準）");
   assert(!found.includes("1013"), "停用者不應列入");
   assert(lib.isExpertQualified({ staffId: "x", name: "y", unitCode: "", title: "副教授", memberships: [] }), "副教授應合格");
   assert(lib.isExpertQualified({ staffId: "x", name: "y", unitCode: "", title: "助理教授", memberships: [] }), "助理教授應合格");
-  assert(!lib.isExpertQualified({ staffId: "x", name: "y", unitCode: "", title: "護理師", memberships: [] }), "護理師不應合格");
+  assert(lib.isExpertQualified({ staffId: "x", name: "y", unitCode: "", title: "護理師", memberships: [] }), "護理師現亦合格（主治醫師／部定教職不認職稱）");
   const scope = scopeOf(makeDoc());
   assert(eq(scope.expertCandidateIds, found), "scope 應含專家候選職編");
 });
@@ -641,12 +642,12 @@ check("院外專家解析：兩位皆院外可並用；未填姓名／重複姓�
   );
   assert(!crossDup.ok, "院外姓名與系統內專家姓名相同應擋下");
   const notCandidate = lib.resolveExpertAssigneeDefaults(
-    [{ source: "internal", staffId: "1012" }, externalPick("王院外")],
+    [{ source: "internal", staffId: "9999" }, externalPick("王院外")],
     [0, 1],
     v3Defaults(),
     expertCandidates,
   );
-  assert(!notCandidate.ok, "系統內非候選者（資格不符）應擋下");
+  assert(!notCandidate.ok, "系統內非候選者（人員檔查無此職編）應擋下");
   const stopped = lib.resolveExpertAssigneeDefaults(
     [{ source: "internal", staffId: "1013" }, externalPick("王院外")],
     [0, 1],

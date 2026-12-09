@@ -44,6 +44,7 @@ import {
 } from "../lib/documents";
 import {
   autoReviewGroupForDoc,
+  buildFlowAssigneeOptions,
   topLevelGroups,
   workGroupsOf,
   type OrgGroupInput,
@@ -233,20 +234,14 @@ export default function SubCategoryFlowSettings({
   const [flowVocabulary, setFlowVocabulary] = useState<FlowTemplateVocabulary>(() =>
     defaultFlowVocabulary(),
   );
-  // v1.89.68：負責人預設建議——專家＋組織與人員管理的角色／職稱。
+  // v1.89.68：負責人預設建議——專家＋組織與人員管理的品管組角色／職稱
+  // （useOrgMeta 讀 roles／titles 集合，不手寫死清單；v1.89.72 補充定案：
+  // 只取品管組層級角色，不含單位級／委員會級角色，見 buildFlowAssigneeOptions）。
   const { roleTargets, titleTargets } = useOrgMeta();
-  const orgAssigneeSuggestions = useMemo(() => {
-    const out: string[] = ["專家"];
-    for (const role of roleTargets) {
-      const name = (role.name ?? "").trim();
-      if (name && !out.includes(name)) out.push(name);
-    }
-    for (const title of titleTargets) {
-      const name = (title.name ?? "").trim();
-      if (name && !out.includes(name)) out.push(name);
-    }
-    return out;
-  }, [roleTargets, titleTargets]);
+  const orgAssigneeSuggestions = useMemo(
+    () => buildFlowAssigneeOptions(roleTargets, titleTargets),
+    [roleTargets, titleTargets],
+  );
   const flowTemplates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
   const categoryFlows: Record<string, CategoryFlowSetting> = normalizeCategoryFlows(
     settings?.categoryFlows,

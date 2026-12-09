@@ -490,9 +490,9 @@ check("UI：關卡編輯器 v4 白名單含副召集人；獨立流程設定頁�
 
 check("版號：v1.89.70", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.71"', "src/version.ts 應為 1.89.71");
+  has(version, '"1.89.72"', "src/version.ts 應為 1.89.72");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.71", "package.json 應為 1.89.71");
+  assert(pkg.version === "1.89.72", "package.json 應為 1.89.72");
 });
 
 console.log(`\nPASS ${pass} checks`);

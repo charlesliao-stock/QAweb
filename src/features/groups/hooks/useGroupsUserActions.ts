@@ -3,6 +3,7 @@ import { UNGROUPED_GROUP_ID, COMMITTEE_GROUP_ID, mergeMembership, applyMembershi
 import { getDoc, doc, writeBatch, collection, serverTimestamp, type WriteBatch, getDocs, query, where } from "../../../lib/db";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { isSupervisorTitleName } from "../../../lib/orgLevels";
+import { isNursingTitle, normalizeAdvancedLevel } from "../../../lib/orgStructure";
 import { syncReviewerDoc, backfillReviewerDocs } from "../../../lib/reviewerSync";
 import { toErrorMessage } from "../../../lib/errors";
 import type { UserRow } from "../model/types";
@@ -43,6 +44,8 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
       unitCode: row.unitCode,
       title: row.title,
       titleId: resolvedTitleId,
+      // v1.89.72：進階層級由人員檔帶入（舊資料無此欄＝未填，不由職稱遷移）。
+      advancedLevel: normalizeAdvancedLevel(row.advancedLevel),
       hireDate: "",
       email: "",
       phone: "",
@@ -85,6 +88,8 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
             hireDate: typeof data.hireDate === "string" ? data.hireDate : "",
             email: typeof data.email === "string" ? data.email : "",
             phone: typeof data.phone === "string" ? data.phone : "",
+            // v1.89.72：進階層級（loadUsers 已帶入，此處以文件值覆核為準）。
+            advancedLevel: normalizeAdvancedLevel(data.advancedLevel),
             titleUnitCodes: Array.isArray(data.titleUnitCodes)
               ? data.titleUnitCodes.map(String)
               : [],
@@ -286,6 +291,10 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
     const reviewerAccessExpiresAt = isReviewerRole(roles, roleMeta)
       ? userForm.reviewerAccessExpiresAt.trim()
       : "";
+    // v1.89.72：進階層級只限護理職類；非護理職類一律存空（不殘留舊值）。
+    const advancedLevel = isNursingTitle(selectedTitle?.name ?? userForm.title)
+      ? normalizeAdvancedLevel(userForm.advancedLevel)
+      : "";
     if (reviewerAccessExpiresAt && !/^\d{4}-\d{2}-\d{2}$/.test(reviewerAccessExpiresAt)) {
       setUserError("審查員效期請選擇有效日期；留白代表永久有效");
       return;
@@ -307,6 +316,8 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
         unitCode: userForm.unitCode,
         title: selectedTitle?.name ?? userForm.title,
         titleId: selectedTitle?.id ?? "",
+        // v1.89.72：進階層級（空字串＝未填；Firestore 以空字串儲存，載入時正規化）。
+        advancedLevel,
         hireDate: userForm.hireDate,
         email: userForm.email.trim(),
         phone: userForm.phone.trim(),
@@ -373,6 +384,7 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
           unitCode: typeof previous.unitCode === "string" ? previous.unitCode : "",
           titleId: typeof previous.titleId === "string" ? previous.titleId : "",
           title: typeof previous.title === "string" ? previous.title : "",
+          advancedLevel: typeof previous.advancedLevel === "string" ? previous.advancedLevel : "",
         };
         const afterPermissions = {
           roles,
@@ -382,6 +394,7 @@ export function useGroupsUserActions(props: GroupsPageProps, prev: ReturnType<ty
           unitCode: userForm.unitCode,
           titleId: selectedTitle?.id ?? "",
           title: selectedTitle?.name ?? userForm.title,
+          advancedLevel,
         };
         const permissionChanged = JSON.stringify(beforePermissions) !== JSON.stringify(afterPermissions);
         const batch = writeBatch(db);

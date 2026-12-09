@@ -429,8 +429,8 @@ check("通過意見非必填、退回必填；審閱案不走專家檢查即可�
 /* ---------------- 10. 版號 ---------------- */
 
 check("版號 1.89.70", () => {
-  assert(versionSrc.includes('"1.89.71"'), "src/version.ts 應為 1.89.71");
-  assert(packageJson.version === "1.89.71", "package.json 應為 1.89.71");
+  assert(versionSrc.includes('"1.89.72"'), "src/version.ts 應為 1.89.72");
+  assert(packageJson.version === "1.89.72", "package.json 應為 1.89.72");
 });
 
 console.log(`\nAll ${pass} checks passed.`);

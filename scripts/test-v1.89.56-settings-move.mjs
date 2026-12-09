@@ -17,7 +17,8 @@
  * 10. 適用對象：改某類別的審核表設定，不影響其他類別；子類 fallback（子類→類別→「預設」）正確。
  * 11. 權限：非管理員看不到審核設定入口，頁內再擋一次（與現行 ReviewSettingsPage 一致）。
  * 12. Word 版預設清單：審核表設定預設帶入 §7.3 Word 文字（非程式 §7.2 文字），著作權含攝影／錄音、肖像含聲音與其他個人資料註1；範例填寫值不得出現。
- * 13. Word 差異點：專家資格第 1 位／第 2 位分開（第 1 位含主治醫師，第 2 位只列部定教職或 N4）；程式多出的衛教兩項保留；品管類大綱收錄、標無入口；行政鏈不得拿 Word 鏈覆蓋公版新定案。
+ * 13. Word 差異點：專家資格第 1 位／第 2 位分開（第 1 位含主治醫師，第 2 位只列部定教職或 N4）——
+ *    v1.89.72 Q5 B 起不認職稱，兩位候選池不再區分，此項隨之失效；程式多出的衛教兩項保留；品管類大綱收錄、標無入口；行政鏈不得拿 Word 鏈覆蓋公版新定案。
  * 另：Q2 舊案影響範圍值完全不顯示（v1.89.55 定案 Q2 A：舊案已填的值也不顯示）——MyReviewPage 不再顯示／編輯影響範圍。
  */
 import { createRequire } from "node:module";
@@ -467,10 +468,12 @@ check("13. Word 差異點：專家資格分位、衛教多出兩項保留、品�
   const first = lib.findExpertCandidates(users, "first").map((u) => u.staffId);
   const second = lib.findExpertCandidates(users, "second").map((u) => u.staffId);
   assert(first.includes("A1"), "第 1 位專家候選應含主治醫師");
-  assert(!second.includes("A1"), "第 2 位專家候選不應含僅具主治醫師資格者");
+  // v1.89.72 Q5 B：主治醫師／部定教職不認職稱（以識別證搜尋為準），第 1／2 位
+  // 候選池不再以職稱區分；v1.89.56「第 2 位不含僅具主治醫師資格者」隨之失效。
+  assert(second.includes("A1"), "第 2 位專家候選現亦含主治醫師（Q5 B：不認職稱）");
   assert(second.includes("A2") && second.includes("A3"), "第 2 位專家候選應含部定教職與 N4");
   assert(!first.includes("A4") && !second.includes("A4"), "停用者兩格皆應排除");
-  // 逐格核對：第 2 格選主治醫師應擋下。
+  // 逐格核對：第 2 格選主治醫師現應通過（Q5 B）。
   const resolved = lib.resolveExpertAssigneeDefaults(
     [{ source: "internal", staffId: "A2" }, { source: "internal", staffId: "A1" }],
     [0, 1],
@@ -478,7 +481,7 @@ check("13. Word 差異點：專家資格分位、衛教多出兩項保留、品�
     lib.findExpertCandidates(users, "first"),
     [lib.findExpertCandidates(users, "first"), lib.findExpertCandidates(users, "second")],
   );
-  assert(!resolved.ok, "第 2 格選主治醫師應被逐格核對擋下");
+  assert(resolved.ok, "第 2 格選主治醫師現應通過逐格核對（Q5 B）");
   const resolvedOk = lib.resolveExpertAssigneeDefaults(
     [{ source: "internal", staffId: "A1" }, { source: "internal", staffId: "A2" }],
     [0, 1],
@@ -508,8 +511,8 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 
 /* ---------- 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.71"'), "src/version.ts 應為 1.89.71");
-  assert(pkg.version === "1.89.71", "package.json 應為 1.89.71");
+  assert(versionTs.includes('VERSION = "1.89.72"'), "src/version.ts 應為 1.89.72");
+  assert(pkg.version === "1.89.72", "package.json 應為 1.89.72");
 });
 
 console.log(`\nPASS ${pass} checks`);

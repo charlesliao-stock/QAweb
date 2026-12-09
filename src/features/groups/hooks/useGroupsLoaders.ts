@@ -7,6 +7,7 @@ import type { UnitRow, UserRow } from "../model/types";
 import { getFirebaseDb } from "../../../lib/firebase";
 import { getDocsFromServer, collection } from "../../../lib/db";
 import { parseMemberships } from "../../../lib/roleIdentity";
+import { normalizeAdvancedLevel } from "../../../lib/orgStructure";
 import { migrateOrgLevels, migrateTitleLevelsV187, migrateTitleLevelsV188, migrateTitleRoleOrderV188 } from "../../../lib/levelMigration";
 import type { GroupsPageProps } from "../model/pageProps";
 import type { useGroupsState } from "./useGroupsState";
@@ -325,6 +326,8 @@ export function useGroupsLoaders(props: GroupsPageProps, prev: ReturnType<typeof
             unitCode: typeof data.unitCode === "string" ? data.unitCode : "",
             title: typeof data.title === "string" ? data.title : "",
             titleId: typeof data.titleId === "string" ? data.titleId : "",
+            // v1.89.72：進階層級（N／N1／N2／N3／N4；舊資料無此欄＝未填）。
+            advancedLevel: normalizeAdvancedLevel(data.advancedLevel),
             roles,
             // v1.21：讀取以 memberships 為主，無則 fallback 舊 groupIds＋roles
             memberships: parseMemberships(data.memberships, {

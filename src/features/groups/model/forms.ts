@@ -29,6 +29,7 @@ export function emptyUserForm(): UserForm {
     unitCode: "",
     title: "",
     titleId: "",
+    advancedLevel: "",
     hireDate: "",
     email: "",
     phone: "",

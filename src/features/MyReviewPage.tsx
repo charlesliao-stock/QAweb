@@ -411,6 +411,8 @@ export function MyReviewPage({
             title: typeof data.title === "string" ? data.title : "",
             // v1.89.43 Q6：membersWithRole 依此過濾停用者（組長分派組員＋呈報鏈 holder 查找）。
             status: typeof data.status === "string" ? data.status : "在職",
+            // v1.89.72：進階層級（專家 N4 資格只認此欄位）。
+            advancedLevel: typeof data.advancedLevel === "string" ? data.advancedLevel : "",
             memberships: parseMemberships(data.memberships, {
               roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
               groupIds: Array.isArray(data.groupIds) ? data.groupIds.map(String) : [],
