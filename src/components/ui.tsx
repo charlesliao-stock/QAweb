@@ -61,6 +61,11 @@ export const PAGE_COPY: Record<PageId, { title: string; description: string }> =
       title: "指標管理設定",
       description: "指標子類、每分開單位修審提醒設定與送審設定（共用設定或分開設定）；品管組別共用組織與人員管理的品管組",
     },
+    // v1.89.61，Q2 B：文件與指標對應設定獨立頁（側邊欄「系統管理」區，僅管理員）。
+    "doc-indicator-link-settings": {
+      title: "文件與指標對應設定",
+      description: "選一份文件、選對應指標（最多 2 支），儲存寫回文件主檔；也可由指標反查對應到它的文件；改對應不影響審核表內容",
+    },
     indicators: {
       title: "指標管理",
       description: "管理指標版本、閾值與審核狀態",

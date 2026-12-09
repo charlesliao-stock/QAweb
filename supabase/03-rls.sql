@@ -220,7 +220,12 @@ language sql stable as $$
     when 'special' then case c
       when 'users' then app.is_admin()
       when 'reviewSummaries' then false
-      when 'notifications' then false
+      -- v1.89.61，Q6 B：對應指標提醒通知可由提出人本人建立（createdBy＝登入者、
+      -- type 固定 linked-indicator-reminder、收件人非空、未讀）；其餘通知仍不可由用戶端建立。
+      when 'notifications' then coalesce(d->>'createdBy', '') = app.staff_id()
+          and coalesce(d->>'type', '') = 'linked-indicator-reminder'
+          and coalesce(d->>'userId', '') <> ''
+          and coalesce(d->>'read', 'false') = 'false'
       when 'auditLogs' then true
       when 'reviewTasks' then app.can_manage_schedule() or coalesce(d->>'reviewerId', '') = app.staff_id()
       when 'reviewQuotaGroups' then app.can_manage_schedule()

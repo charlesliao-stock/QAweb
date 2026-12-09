@@ -135,9 +135,12 @@ import {
   documentCategoryTarget,
   labelForDocumentCategory,
   isReviewMonthOpen,
+  createLinkedIndicatorReminders,
   linkDocToIndicators,
+  linkedIndicatorReminderTargets,
   linkedIndicatorsForDoc,
   resolveApprovalTemplateSteps,
+  resolveRevisionLinkedIndicatorIds,
   resolveDocumentCategories,
   resolveDocumentSubCategories,
   resolveReviewFormFields,
@@ -868,6 +871,12 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       }
       expertDefaults = resolved.defaults;
     }
+    // v1.89.61，Q1 B：修訂提案對應指標單選（UI 為 radio；已有 2 支對應時
+    // 整組保留、不可再加，見 resolveRevisionLinkedIndicatorIds）。
+    const revisionLinkedIds =
+      kind === "修訂"
+        ? resolveRevisionLinkedIndicatorIds(item.relatedIndicatorIds ?? [], reviewFormLinkedIds[0] ?? "")
+        : reviewFormLinkedIds;
     const result = buildReviewCaseForDoc(
       item,
       kind,
@@ -891,7 +900,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
         flowVersion: "v4",
         // v4 Q1／Q6：申請時選擇記在案內（不回寫主檔子類）。
         needsLinkedIndicatorRevision: kind === "修訂" ? reviewFormNeedsIndicator : false,
-        linkedIndicatorIds: kind === "修訂" ? reviewFormLinkedIds : [...(item.relatedIndicatorIds ?? [])],
+        linkedIndicatorIds: kind === "修訂" ? revisionLinkedIds : [...(item.relatedIndicatorIds ?? [])],
         indicatorSubCategoryChoice: item.category === "護理指標" ? reviewFormIndicatorChoice : "",
         eduMediaKind: item.category === "衛教教材" ? reviewFormEduMedia : "",
       },
@@ -900,7 +909,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     // v4 Q6：提出修訂時一併建立／更新文件↔指標對應（只影響主檔對應欄位）。
     const docToSave =
       kind === "修訂" && (item.category === "照護標準" || item.category === "護理技術" || item.category === "作業指導書")
-        ? linkDocToIndicators(result.doc, reviewFormLinkedIds)
+        ? linkDocToIndicators(result.doc, revisionLinkedIds)
         : result.doc;
     setReviewFormSaving(true);
     setError("");
@@ -935,12 +944,51 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
     try {
       await saveApprovalCase(caseToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜${item.name}｜待完成內容（提出人填完審查表內容後送組長）`);
       await saveGuidelineDoc(docToSave, { id: actorId, name: actorName }, `提出${kind}審查表`, `${item.code}｜已送審中（審查表案待完成內容）`);
+      // v1.89.61，Q6 B：送出修訂（且勾選需要修改對應護理指標）時，送出當下
+      // 真的發提醒給對應指標負責人（做法 A 寫 notifications＋做法 B 案件內嵌紀錄）。
+      // 提醒寫入失敗／無對應／無負責人都不擋送出：案件已建立，失敗者只留稽核。
+      let remindedCount = 0;
+      if (kind === "修訂" && reviewFormNeedsIndicator) {
+        try {
+          const reminderTargets = linkedIndicatorReminderTargets(
+            { relatedIndicatorIds: revisionLinkedIds },
+            reviewFormIndicators.map((indicator) => ({
+              ...indicator,
+              ownerNames: indicator.owners.map((id) => reviewFormUsers.find((user) => user.staffId === id)?.name ?? id),
+            })),
+          );
+          if (reminderTargets.some((target) => target.ownerIds.some((id) => id.trim()))) {
+            const sent = await createLinkedIndicatorReminders({
+              reviewCaseId: caseToSave.id,
+              docId: item.id,
+              docCode: item.code,
+              docName: item.name,
+              targets: reminderTargets,
+              createdBy: actorId,
+              createdByName: actorName,
+            });
+            remindedCount = sent.notifiedStaffIds.length;
+            if (sent.records.length > 0) {
+              const caseWithReminders: ReviewCase = { ...caseToSave, linkedIndicatorReminders: sent.records };
+              try {
+                await saveApprovalCase(caseWithReminders, { id: actorId, name: actorName }, "建立對應指標提醒", `${item.code}｜已提醒對應指標負責人 ${sent.notifiedStaffIds.length} 位`);
+                caseToSave = caseWithReminders;
+              } catch {
+                // 提醒紀錄寫回失敗不擋送出：通知本身已發出，案件詳情暫不顯示已提醒；
+                // 寫入失敗已由 createLinkedIndicatorReminders 記稽核，此處不再重記。
+              }
+            }
+          }
+        } catch {
+          // 提醒整段失敗不擋送出（案件已建立）；失敗已在寫入層記稽核。
+        }
+      }
       setApprovalCases((current) => [caseToSave!, ...current]);
       setDocs((current) => [docToSave, ...current.filter((row) => row.id !== docToSave.id)]);
       setReviewFormTarget(null);
       setReviewFormExperts([emptyExpertPick(), emptyExpertPick()]);
       setReviewFormFiles([]);
-      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）`);
+      onAction(`已提出${kind}審查表，案件已暫存為「待完成內容」，已為你展開該案的審查表，請完成內容後送出（開始專家審查，核准才生效）${remindedCount > 0 ? `；已提醒對應指標負責人 ${remindedCount} 位` : ""}`);
       // 提出後直接導向審核作業並自動展開新建案件的 wizard（不再只留吐司提示）。
       onGoToReview?.(caseToSave.id);
     } catch (cause) {
@@ -1467,7 +1515,8 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       setSelectedId(value.id);
       setFormOpen(false);
       setDraft(null);
-      onAction(isNew ? "文件已建立" : "文件已儲存");
+      // v1.89.61：新建草稿不只建完就不見了——下一步就是在內頁按「提出制定審查表」送審。
+      onAction(isNew ? "文件草稿已建立，請在內頁按「提出制定審查表」送審（全部核准後才列正式文件）" : "文件已儲存");
     } catch (cause) {
       setError(toErrorMessage(cause, "儲存失敗，請確認文件管理權限與資料庫連線。"));
     } finally {
@@ -1873,7 +1922,7 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
             <span><b>修訂日期</b>{selected.lastRevisionDate || "—"}</span>
             <span><b>審閱日期</b>{selected.lastReviewDate || "—"}</span>
             <span><b>工讀生備註</b>{formatWorkNotes(selected.workNotes)}</span>
-            <span><b>關聯指標</b>{selected.relatedIndicatorIds.length > 0 ? `${selected.relatedIndicatorIds.length} 支` : "無（接指標模組後系統自動產生）"}</span>
+            <span><b>關聯指標</b>{selected.relatedIndicatorIds.length > 0 ? `${selected.relatedIndicatorIds.length} 支` : "尚未設定對應指標"}</span>
           </div>
           {selected.revisionSummary && <p><b>修訂摘要：</b>{selected.revisionSummary}</p>}
           {selected.attachments.length > 0 && <p><b>附件：</b>{selected.attachments.join("、")}</p>}
@@ -2202,20 +2251,41 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               <label className="form-field">
                 <input type="checkbox" checked={reviewFormNeedsIndicator} onChange={(event) => setReviewFormNeedsIndicator(event.target.checked)} /> 需要修改對應護理指標（勾選時只提醒對應指標的負責人）
               </label>
-              <div className="form-field">對應護理指標（可勾選建立／調整對應，送出時一併存入文件）
+              <div className="form-field">對應護理指標（單選一支，送出時一併存入文件；已有 2 支時請到「文件與指標對應設定」調整）
                 {reviewFormIndicators.length === 0 ? (
                   <p className="settings-note">尚無指標資料可對應。</p>
+                ) : (reviewFormTarget.doc.relatedIndicatorIds ?? []).length >= 2 ? (
+                  <>
+                    <p className="settings-note">此文件已對應 2 支指標（上限），修訂提案不可再加，兩支皆保留。</p>
+                    {linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormTarget.doc.relatedIndicatorIds ?? [] }, reviewFormIndicators).map((indicator) => (
+                      <label key={indicator.id} className="review-wizard-check">
+                        <input type="checkbox" checked disabled /> {indicator.code} · {indicator.name}
+                        {indicator.ownerIds.length > 0 ? `（負責人：${indicator.ownerIds.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                      </label>
+                    ))}
+                  </>
                 ) : (
-                  reviewFormIndicators.map((indicator) => (
-                    <label key={indicator.id} className="review-wizard-check">
+                  <>
+                    <label className="review-wizard-check">
                       <input
-                        type="checkbox"
-                        checked={reviewFormLinkedIds.includes(indicator.id)}
-                        onChange={(event) => setReviewFormLinkedIds((current) => event.target.checked ? [...current, indicator.id] : current.filter((id) => id !== indicator.id))}
-                      /> {indicator.code} · {indicator.name}
-                      {indicator.owners.length > 0 ? `（負責人：${indicator.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                        type="radio"
+                        name="review-linked-indicator"
+                        checked={reviewFormLinkedIds.length === 0}
+                        onChange={() => setReviewFormLinkedIds([])}
+                      /> 不對應指標
                     </label>
-                  ))
+                    {reviewFormIndicators.map((indicator) => (
+                      <label key={indicator.id} className="review-wizard-check">
+                        <input
+                          type="radio"
+                          name="review-linked-indicator"
+                          checked={reviewFormLinkedIds[0] === indicator.id}
+                          onChange={() => setReviewFormLinkedIds([indicator.id])}
+                        /> {indicator.code} · {indicator.name}
+                        {indicator.owners.length > 0 ? `（負責人：${indicator.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id).join("、")}）` : ""}
+                      </label>
+                    ))}
+                  </>
                 )}
                 {reviewFormNeedsIndicator && reviewFormLinkedIds.length > 0 && (
                   <p className="settings-note">送出後將提醒對應指標負責人：{linkedIndicatorsForDoc({ relatedIndicatorIds: reviewFormLinkedIds }, reviewFormIndicators.map((item) => ({ ...item, ownerNames: item.owners.map((id) => reviewFormUsers.find((u) => u.staffId === id)?.name ?? id) }))).flatMap((item) => item.ownerNames).filter((name, index, list) => list.indexOf(name) === index).join("、") || "（對應指標尚無負責人）"}</p>

@@ -539,8 +539,8 @@ export function MyReviewPage({
     };
   };
 
-  /** 核准生效後把 effect 套用到目標文件／指標（指標案：審閱→更新審閱日期；
-   * 修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）。 */
+  /** 核准生效後把 effect 套用到目標文件／指標（指標案：制定→改啟用＋制定日期；
+   * 審閱→更新審閱日期；修訂→更新修訂日期、不升版；廢止→改停用，歷史區間資料保留查詢）。 */
   const applyEffect = async (effect: ReviewCaseEffect, reviewCase: ReviewCase): Promise<string> => {
     if (effect.targetKind === "指標") {
       const target = indicators.find((item) => item.id === effect.targetId);
@@ -549,6 +549,8 @@ export function MyReviewPage({
       const patch: Record<string, string> = { status: next.status };
       if (next.lastReviewDate) patch.lastReviewDate = next.lastReviewDate;
       if (next.lastRevisionDate) patch.lastRevisionDate = next.lastRevisionDate;
+      // v1.89.61，Q4 A：指標制定核准生效＝狀態改啟用、制定日期＝核准日。
+      if (next.createdDate) patch.createdDate = next.createdDate;
       await updateDoc(doc(getFirebaseDb(), "indicators", target.id), patch);
       logAudit(getFirebaseDb(), {
         actor: actorId,
@@ -558,16 +560,19 @@ export function MyReviewPage({
             ? "審閱核准生效"
             : effect.type === "abolish"
               ? "廢止核准生效"
-              : "修訂核准生效",
+              : effect.type === "create"
+                ? "制定核准生效"
+                : "修訂核准生效",
         targetType: "indicator",
         targetId: target.id,
-        detail: `${target.code}｜狀態改為 ${next.status}${next.lastReviewDate ? `，審閱日期更新為 ${next.lastReviewDate}` : ""}${next.lastRevisionDate ? `，修訂日期更新為 ${next.lastRevisionDate}` : ""}`,
+        detail: `${target.code}｜狀態改為 ${next.status}${next.createdDate ? `，制定日期更新為 ${next.createdDate}` : ""}${next.lastReviewDate ? `，審閱日期更新為 ${next.lastReviewDate}` : ""}${next.lastRevisionDate ? `，修訂日期更新為 ${next.lastRevisionDate}` : ""}`,
       });
       setIndicators((current) =>
         current.map((row) => (row.id === target.id ? { ...row, status: next.status } : row)),
       );
       if (effect.type === "review") return `審閱核准生效：審閱日期已更新為 ${effect.approvedAt}`;
       if (effect.type === "abolish") return "廢止核准生效：指標狀態已改停用（歷史區間資料保留查詢）";
+      if (effect.type === "create") return `制定核准生效：指標已列為啟用，制定日期 ${effect.approvedAt}`;
       return `修訂核准生效：修訂日期已更新為 ${effect.approvedAt}`;
     }
     const target = docs.find((item) => item.id === effect.targetId);
@@ -2193,8 +2198,13 @@ export function MyReviewPage({
                 <p>
                   <b>需要修改對應護理指標：</b>
                   {item.needsLinkedIndicatorRevision ? "是" : "否"}
-                  {item.linkedIndicatorIds && item.linkedIndicatorIds.length > 0
-                    ? `（對應指標：${item.linkedIndicatorIds.join("、")}，已提醒負責人）`
+                  {/* v1.89.61，Q6 B：只認真的提醒紀錄——linkedIndicatorReminders
+                      非空才顯示「已提醒」；勾「否」、無對應、無負責人、寫入失敗時
+                      紀錄為空，一律不顯示（舊寫法只看 linkedIndicatorIds 會假陽性）。 */}
+                  {item.needsLinkedIndicatorRevision === true &&
+                  item.linkedIndicatorReminders &&
+                  item.linkedIndicatorReminders.length > 0
+                    ? `（對應指標：${[...new Set(item.linkedIndicatorReminders.map((row) => row.indicatorCode || row.indicatorId))].join("、")}，已提醒負責人：${[...new Set(item.linkedIndicatorReminders.map((row) => row.ownerName || row.ownerStaffId))].join("、")}）`
                     : ""}
                 </p>
               )}

@@ -106,6 +106,12 @@ const IndicatorSettingsPage = lazy(() =>
     default: m.IndicatorSettingsPage,
   })),
 );
+// v1.89.61，Q2 B：文件與指標對應設定獨立頁（側邊欄「系統管理」區，僅管理員）。
+const DocIndicatorLinkSettingsPage = lazy(() =>
+  import("../features/DocIndicatorLinkSettingsPage").then((m) => ({
+    default: m.DocIndicatorLinkSettingsPage,
+  })),
+);
 const ResultsPage = lazy(() =>
   import("../features/ResultsPage").then((m) => ({
     default: m.ResultsPage,
@@ -192,6 +198,8 @@ const NAV_GROUPS = [
     items: [
       { id: "groups", label: "組織人員管理", kind: "groups" as BottomNavIconKind },
       { id: "admin", label: "系統設定", kind: "admin" as BottomNavIconKind },
+      // v1.89.61，Q2 B：文件與指標對應設定（僅管理員，page.admin）。
+      { id: "doc-indicator-link-settings", label: "文件與指標對應設定", kind: "admin" as BottomNavIconKind },
       { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
     ],
   },
@@ -539,6 +547,8 @@ function Sidebar({
   // 側邊欄高亮才跟得上）與直達回呼；其餘頁維持 onPage。
   reviewTab,
   onReviewTab,
+  // v1.89.61，Q6 B：點按對應指標提醒通知導向該審查表案（有 reviewCaseId 時）。
+  onGoToReview,
   onExit,
   onAction,
   mobileOpen,
@@ -549,6 +559,7 @@ function Sidebar({
   onPage: (page: PageId) => void;
   reviewTab: ReviewWorkbenchTab;
   onReviewTab: (tab: ReviewWorkbenchTab) => void;
+  onGoToReview?: (caseId?: string) => void;
   onExit: () => void;
   onAction: (message: string) => void;
   mobileOpen: boolean;
@@ -561,13 +572,14 @@ function Sidebar({
   const [fontSize, setFontSizeChoice] = useState<FontSizeOption>(() => getFontSize());
   const [notifications, setNotifications] = useState<{
     id: string; title: string; message: string; read: boolean; createdAt: unknown;
+    type?: string; reviewCaseId?: string;
   }[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
-  async function toggleNotifications() {
-    const opening = !notificationsOpen;
-    setNotificationsOpen(opening);
-    if (!opening || !staffId) return;
+  // v1.89.61，Q6 B：未讀數登入後自動載入（舊寫法只在點開鈴鐺時才 getDocs，
+  // 登入後未讀數恆為 0）；點開鈴鐺時再重新整理一次。
+  const loadNotifications = useCallback(async () => {
+    if (!staffId) return;
     setNotificationsLoading(true);
     try {
       const snapshot = await getDocs(
@@ -586,6 +598,8 @@ function Sidebar({
           message: typeof data.message === "string" ? data.message : "",
           read: data.read === true,
           createdAt: data.createdAt,
+          type: typeof data.type === "string" ? data.type : undefined,
+          reviewCaseId: typeof data.reviewCaseId === "string" ? data.reviewCaseId : undefined,
         };
       }));
     } catch {
@@ -593,6 +607,15 @@ function Sidebar({
     } finally {
       setNotificationsLoading(false);
     }
+  }, [staffId]);
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
+  async function toggleNotifications() {
+    const opening = !notificationsOpen;
+    setNotificationsOpen(opening);
+    if (!opening) return;
+    await loadNotifications();
   }
   async function markNotificationRead(id: string) {
     try {
@@ -656,6 +679,19 @@ function Sidebar({
                   {!item.read && (
                     <button type="button" className="notification-mark-read" onClick={() => void markNotificationRead(item.id)}>
                       標記已讀
+                    </button>
+                  )}
+                  {item.type === "linked-indicator-reminder" && item.reviewCaseId && (
+                    <button
+                      type="button"
+                      className="notification-mark-read"
+                      onClick={() => {
+                        void markNotificationRead(item.id);
+                        setNotificationsOpen(false);
+                        onGoToReview?.(item.reviewCaseId);
+                      }}
+                    >
+                      查看審查表案
                     </button>
                   )}
                 </article>
@@ -860,6 +896,16 @@ function Shell() {
   // 提出審查表後導向審核作業並自動展開新建案件的 wizard（文件／指標共用；
   // 直接由導覽進審核作業時為 null，行為與現行完全相同）。
   const [reviewLaunch, setReviewLaunch] = useState<{ caseId: string; nonce: number } | null>(null);
+  // v1.89.61，Q4 A：指標內頁「提出制定審查表」／新建草稿儲存後帶入——
+  // 回指標管理時自動開啟該指標的制定審查表提案 Modal（消耗後即清除）。
+  const [indicatorReviewProposal, setIndicatorReviewProposal] = useState<{ id: string; nonce: number } | null>(null);
+  const openIndicatorReviewProposal = useCallback((id: string) => {
+    setIndicatorReviewProposal({ id, nonce: Date.now() });
+    setPage("overview");
+  }, []);
+  const consumeIndicatorReviewProposal = useCallback(() => {
+    setIndicatorReviewProposal(null);
+  }, []);
   // v1.89.46：審核作業子頁直達（側邊欄五子項之四子頁；nonce 只在側邊欄直達
   // 時換，強制重新掛載套用 initialTab；頁內切換只改 tab，不換 nonce）。
   const [reviewTab, setReviewTab] = useState<{ tab: ReviewWorkbenchTab; nonce: number } | null>(null);
@@ -870,6 +916,7 @@ function Shell() {
     setIndicatorEdit(null);
     setIndicatorCreate(null);
     setIndicatorBatch(null);
+    setIndicatorReviewProposal(null);
     setScheduleLaunch(null);
     setReviewLaunch(null);
     setReviewTab(null);
@@ -902,7 +949,8 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   // MORE_PAGE_IDS 只決定「更多」鈕在使用中頁面時是否亮起；"indicators"
   // 雖不在更多選單內，但由總覽深連進指標頁時仍要亮起，故保留。
-  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions"];
+  // v1.89.61：文件與指標對應設定在更多選單內，亮起比照辦理。
+  const MORE_PAGE_IDS: PageId[] = ["indicators", "documents", "my-review", "schedule", "capa", "handoff", "groups", "admin", "permissions", "doc-indicator-link-settings"];
   // 從指標管理進指標編輯頁的返回：清掉帶入參數、回到指標管理
   // （不經指標管理清單；指標頁內部以 fromOverview 決定返回目的地）。
   const backToOverview = useCallback(() => {
@@ -1108,6 +1156,7 @@ function Shell() {
         onPage={goPage}
         reviewTab={reviewTab?.tab ?? "review"}
         onReviewTab={goToReviewTab}
+        onGoToReview={goToReview}
         onExit={() => void logout()}
         onAction={notify}
         mobileOpen={mobileOpen}
@@ -1219,6 +1268,8 @@ function Shell() {
                     onCreateIndicator={openIndicatorCreate}
                     onBatchCreateIndicator={openIndicatorBatch}
                     onGoToIndicatorSettings={() => goPage("indicator-settings")}
+                    initialReviewProposal={indicatorReviewProposal}
+                    onReviewProposalConsumed={consumeIndicatorReviewProposal}
                   />
                 )}
                 {page === "indicators" && (
@@ -1239,11 +1290,13 @@ function Shell() {
                     fromOverview={Boolean(indicatorEdit || indicatorCreate || indicatorBatch)}
                     onBackToOverview={backToOverview}
                     onGoToIndicatorSettings={() => goPage("indicator-settings")}
+                    onProposeCreateReview={openIndicatorReviewProposal}
                   />
                 )}
                 {page === "documents" && <DocumentsPage onAction={notify} onGoToReview={goToReview} onGoToDocumentSettings={() => goPage("document-settings")} />}
                 {page === "document-settings" && <DocumentSettingsPage onAction={notify} />}
                 {page === "indicator-settings" && <IndicatorSettingsPage onAction={notify} />}
+                {page === "doc-indicator-link-settings" && <DocIndicatorLinkSettingsPage onAction={notify} />}
                 {page === "my-review" && (
                   <MyReviewPage
                     key={`my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}`}
@@ -1372,6 +1425,8 @@ function Shell() {
                 { id: "handoff", label: "任務交接", kind: "handoff" as BottomNavIconKind },
                 { id: "groups", label: "組織與人員管理", kind: "groups" as BottomNavIconKind },
                 { id: "admin", label: "系統管理", kind: "admin" as BottomNavIconKind },
+                // v1.89.61，Q2 B：文件與指標對應設定（僅管理員）。
+                { id: "doc-indicator-link-settings", label: "文件與指標對應設定", kind: "admin" as BottomNavIconKind },
                 { id: "permissions", label: "權限管理", kind: "permissions" as BottomNavIconKind },
               ].filter((item) => canViewPage(item.id as PageId)).map((item) => {
                 return (

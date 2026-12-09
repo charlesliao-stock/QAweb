@@ -246,6 +246,59 @@ export function newReviewCaseAttachmentId(): string {
   return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/**
+ * 對應指標負責人提醒紀錄（v1.89.61，Q6 B；做法 B：案件內嵌）。
+ * 一筆＝一個（指標 × 負責人）配對，且對應的 notifications 文件已成功寫入
+ * （notificationId 即該文件 id；同一負責人對多指標只收一則通知時，
+ * 該負責人的多筆紀錄共用同一個 notificationId）。
+ * createdAt 為寫入當下的 ISO 字串（案件內嵌欄位不存 serverTimestamp）。
+ */
+export interface LinkedIndicatorReminder {
+  reviewCaseId: string;
+  docId: string;
+  docCode: string;
+  indicatorId: string;
+  indicatorCode: string;
+  indicatorName: string;
+  ownerStaffId: string;
+  ownerName: string;
+  notificationId: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+/** 提醒紀錄正規化（舊案無欄位時為空陣列；缺 notificationId／ownerStaffId 者捨棄，不算已提醒）。 */
+export function normalizeLinkedIndicatorReminders(raw: unknown): LinkedIndicatorReminder[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LinkedIndicatorReminder[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const indicatorId = asString(row.indicatorId);
+    const ownerStaffId = asString(row.ownerStaffId);
+    const notificationId = asString(row.notificationId);
+    if (!indicatorId || !ownerStaffId || !notificationId) continue;
+    const key = `${indicatorId}｜${ownerStaffId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      reviewCaseId: asString(row.reviewCaseId),
+      docId: asString(row.docId),
+      docCode: asString(row.docCode),
+      indicatorId,
+      indicatorCode: asString(row.indicatorCode),
+      indicatorName: asString(row.indicatorName),
+      ownerStaffId,
+      ownerName: asString(row.ownerName),
+      notificationId,
+      createdBy: asString(row.createdBy),
+      createdAt: asString(row.createdAt),
+    });
+  }
+  return out;
+}
+
 /** 公告狀態（v3 接縫，Q4 C／Q5 A）：召集人手動按按鈕公告，系統同步公告 KM
  * 與站內公告。公告關核准時由 decideCaseStep 寫入 announcedAt／announcedBy／
  * announceChannels（["KM", "站內公告"]）；實際公告寫入動作（KM＋站內公告、
@@ -293,6 +346,13 @@ export interface ReviewCase {
   needsLinkedIndicatorRevision: boolean;
   /** 對應護理指標 id（文件主檔 relatedIndicatorIds 的當下快照）。 */
   linkedIndicatorIds: string[];
+  /**
+   * 對應指標負責人提醒紀錄（v1.89.61，Q6 B；做法 B：案件內嵌）。
+   * 只有真的成功寫入 notifications 的（指標 × 負責人）配對才列入；
+   * 空陣列＝未提醒（無對應、無負責人、勾「否」、或寫入全失敗）。
+   * 案件詳情「已提醒」只認此欄位非空（見 MyReviewPage）。
+   */
+  linkedIndicatorReminders: LinkedIndicatorReminder[];
   /** 護理指標案申請時另選的類別（結構類／過程類／結果類；不回寫主檔子類）。 */
   indicatorSubCategoryChoice: string;
   /** 衛教教材案申請時另選的媒體形式（書面／影音／電子書；不回寫主檔子類）。 */
@@ -564,6 +624,8 @@ export function buildReviewCase(args: {
   /** v4 申請時選擇（見 ReviewCase 欄位說明；未傳＝預設值）。 */
   needsLinkedIndicatorRevision?: boolean;
   linkedIndicatorIds?: string[];
+  /** 對應指標負責人提醒紀錄（v1.89.61，Q6 B；建案時一律空陣列，送出後寫入成功才補，見 documents.createLinkedIndicatorReminders）。 */
+  linkedIndicatorReminders?: LinkedIndicatorReminder[];
   indicatorSubCategoryChoice?: string;
   eduMediaKind?: string;
   /**
@@ -655,6 +717,7 @@ export function buildReviewCase(args: {
     impactScope: flowVersion === "v4" ? "" : args.impactScope,
     needsLinkedIndicatorRevision: args.needsLinkedIndicatorRevision ?? false,
     linkedIndicatorIds: [...(args.linkedIndicatorIds ?? [])],
+    linkedIndicatorReminders: [...(args.linkedIndicatorReminders ?? [])],
     indicatorSubCategoryChoice: (args.indicatorSubCategoryChoice ?? "").trim(),
     eduMediaKind: (args.eduMediaKind ?? "").trim(),
     alternativeDoc: args.alternativeDoc,
@@ -735,6 +798,8 @@ export function buildReviewCaseForDoc(
     /** v4 申請時選擇（見 ReviewCase 欄位說明）。 */
     needsLinkedIndicatorRevision?: boolean;
     linkedIndicatorIds?: string[];
+    /** 對應指標負責人提醒紀錄（v1.89.61，Q6 B；建案時一律空陣列，送出後寫入成功才補）。 */
+    linkedIndicatorReminders?: LinkedIndicatorReminder[];
     indicatorSubCategoryChoice?: string;
     eduMediaKind?: string;
   },
@@ -806,6 +871,7 @@ export function buildReviewCaseForDoc(
     stepAssigneeDefaults: options?.stepAssigneeDefaults,
     needsLinkedIndicatorRevision: options?.needsLinkedIndicatorRevision,
     linkedIndicatorIds: options?.linkedIndicatorIds,
+    linkedIndicatorReminders: options?.linkedIndicatorReminders,
     indicatorSubCategoryChoice: options?.indicatorSubCategoryChoice,
     eduMediaKind: options?.eduMediaKind,
     actor,
@@ -1564,8 +1630,10 @@ export function canDecideCaseStep(
 }
 
 /** 核准生效後對目標主檔的套用動作（由呼叫端執行，本檔只算、不寫主檔）。
- * type "create"＝制定案：初版列正式（見 buildCreateEffect／applyCreateEffectToDoc）。
- * 注意：MyReviewPage.applyEffect 目前沒有 create 分支，UI 路須先補上。 */
+ * type "create"＝制定案：初版列正式（文件）／列為啟用（指標，見
+ * indicatorStatusAfterCaseEffect create 分支；MyReviewPage.applyEffect
+ * 文件與指標兩路皆有 create 分支）。
+ */
 export interface ReviewCaseEffect {
   type: "review" | "revision" | "abolish" | "create";
   targetKind: ReviewCaseTargetKind;
@@ -1744,10 +1812,9 @@ export function buildCreateEffect(
  * 制定案核准生效後，文件主檔應改的內容（純函式，由呼叫端寫入主檔）：
  * 狀態改正式、制定日期＝核准日、版號不變、revisionOfVersion 清空、記一筆歷史。
  * 呼叫端另須寫版本快照（saveGuidelineDocVersionSnapshot，初版全文快照），
- * 本函式只算主檔 patch、不寫庫、不寫快照。
- * 注意：MyReviewPage.applyEffect 目前沒有 create 分支——UI 路須補分支：
- * 以本函式算出 next 後 saveGuidelineDoc＋寫版本快照，不可把 create effect
- * 餵給現行的修訂分支（會誤升版）。
+ * 本函式只算主檔 patch、不寫庫、不寫快照（MyReviewPage.applyEffect 文件路
+ * 有 create 分支：以本函式算出 next 後 saveGuidelineDoc＋寫版本快照，
+ * 不可把 create effect 餵給修訂分支，會誤升版）。
  */
 export function applyCreateEffectToDoc(
   target: GuidelineDoc,
@@ -1866,7 +1933,10 @@ export function isCasePendingFor(
 
 /**
  * 提出審查表（純函式，指標案用）：建案＋指標狀態改送審。
- * - 制定不走指標審查表案（第一期只做文件制定，指標制定另案）。
+ * - 制定（v1.89.61，Q4 A）：草稿指標走審查表案（與文件制定同規格：公版
+ *   制定鏈 7 關、專家 1 位，見 documents.resolveIndicatorApprovalTemplateSteps
+ *   依案由取公版／類別自訂模板再裁切為 1 位專家）；核准後狀態改啟用、
+ *   制定日期＝核准日（見 indicatorStatusAfterCaseEffect create 分支）。
  * - 修訂：只有啟用中的指標可發起（指標無 startRevision／revisionOfVersion 欄位，
  *   修訂核准後只更新修訂日期、不升版）；修訂內容與理由必填。
  * - 審閱／廢止：啟用或草稿可提出；廢止理由必填，核准後狀態才改停用。
@@ -1912,8 +1982,9 @@ export function buildReviewCaseForIndicator(
     eduMediaKind?: string;
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
-  if (kind === "制定") {
-    return { ok: false, reason: "指標制定不走審查表案（第一期只做文件制定）。" };
+  // v1.89.61，Q4 A：指標制定走審查表案（草稿限定；其餘狀態擋下）。
+  if (kind === "制定" && item.status !== "草稿") {
+    return { ok: false, reason: "只有草稿可以提出制定。" };
   }
   if (openCases.some((c) => c.targetId === item.id && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(c.status))) {
     return { ok: false, reason: "此指標已有進行中的審查表案，請先到「待我審核」追蹤。" };
@@ -1968,6 +2039,7 @@ export function buildReviewCaseForIndicator(
 
 /**
  * 指標案核准生效後，指標主檔應改的狀態（純函式，由呼叫端寫入主檔）：
+ * - 制定：狀態改啟用、制定日期（createdDate）＝核准日（v1.89.61，Q4 A）；
  * - 審閱：狀態恢復提出前狀態，審閱日期＝核准日；
  * - 修訂：狀態恢復提出前狀態（啟用），修訂日期＝核准日（指標修訂不升版）；
  * - 廢止：狀態改停用（歷史區間資料保留查詢）。
@@ -1975,10 +2047,10 @@ export function buildReviewCaseForIndicator(
 export function indicatorStatusAfterCaseEffect(
   effect: ReviewCaseEffect,
   docStatusBefore: string,
-): { status: string; lastReviewDate: string; lastRevisionDate: string } {
+): { status: string; lastReviewDate: string; lastRevisionDate: string; createdDate?: string } {
   if (effect.type === "create") {
-    // 指標制定不走審查表案（buildReviewCaseForIndicator 已擋）；防禦性分支：狀態不動。
-    return { status: docStatusBefore || "啟用", lastReviewDate: "", lastRevisionDate: "" };
+    // v1.89.61，Q4 A：指標制定核准生效＝初版列為啟用指標、制定日期＝核准日。
+    return { status: "啟用", lastReviewDate: "", lastRevisionDate: "", createdDate: effect.approvedAt };
   }
   if (effect.type === "review") {
     return { status: docStatusBefore || "啟用", lastReviewDate: effect.approvedAt, lastRevisionDate: "" };
@@ -2214,6 +2286,7 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
     impactScope: asString(data.impactScope),
     needsLinkedIndicatorRevision: data.needsLinkedIndicatorRevision === true,
     linkedIndicatorIds: asStringArray(data.linkedIndicatorIds),
+    linkedIndicatorReminders: normalizeLinkedIndicatorReminders(data.linkedIndicatorReminders),
     indicatorSubCategoryChoice: asString(data.indicatorSubCategoryChoice),
     eduMediaKind: asString(data.eduMediaKind),
     alternativeDoc: asString(data.alternativeDoc),

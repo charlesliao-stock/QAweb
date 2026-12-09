@@ -1105,6 +1105,7 @@ export function IndicatorsPage({
   fromOverview,
   onBackToOverview,
   onGoToIndicatorSettings,
+  onProposeCreateReview,
 }: {
   onAction: (message: string) => void;
   /**
@@ -1126,6 +1127,12 @@ export function IndicatorsPage({
   fromOverview?: boolean;
   onBackToOverview?: () => void;
   onGoToIndicatorSettings?: () => void;
+  /**
+   * v1.89.61，Q4 A：指標制定走審查表案——內頁「提出制定審查表」按鈕與
+   * 新建草稿儲存後的下一步皆走此回呼（App 帶指標 id 回指標管理、
+   * 自動開啟制定審查表提案 Modal）。
+   */
+  onProposeCreateReview?: (indicatorId: string) => void;
 }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
@@ -1982,6 +1989,9 @@ export function IndicatorsPage({
       };
 
       let savedDocId = "";
+      // v1.89.61，Q4 A：新建草稿儲存後直開制定審查表提案（只在本次為新建
+      // 草稿、且未被 v1.22 啟用提示直接改為啟用時成立；編輯不觸發）。
+      let autoProposeCreate = false;
       if (view.kind === "create") {
         const code = form.code.trim();
         // v1.21：文件 ID＝`${groupId}__${code}`；code 另存欄位供顯示
@@ -2034,6 +2044,9 @@ export function IndicatorsPage({
           targetId: docId,
           detail: form.name.trim(),
         });
+        // v1.89.61，Q4 A：新建草稿儲存成功——下一步直開制定審查表提案，
+        // 草稿不只建完就不見了；狀態非草稿（建立時已選啟用）不直開。
+        autoProposeCreate = form.status === "草稿";
       } else {
         const docId = view.kind === "edit" ? view.id : "";
         if (!docId) {
@@ -2162,6 +2175,8 @@ export function IndicatorsPage({
             updatedAt: serverTimestamp(),
             updatedBy: user.staffId,
           });
+          // v1.89.61：已直接改為啟用，不再直開制定提案（制定限草稿）。
+          autoProposeCreate = false;
           logAudit(db, {
             actor: user.staffId,
             actorName: user.name,
@@ -2174,8 +2189,11 @@ export function IndicatorsPage({
         }
       }
       setWasEnableEligible(nowEligible);
-      // 從指標管理進來：存檔後回總覽，不回清單；否則回清單並重載（現行行為）。
-      if (fromOverview && onBackToOverview) {
+      // v1.89.61，Q4 A：從指標管理新建草稿儲存後，回總覽並直開制定審查表
+      // 提案 Modal（送出建案後自動導向 wizard）；其餘情況照現行返回。
+      if (autoProposeCreate && savedDocId && fromOverview && onProposeCreateReview) {
+        onProposeCreateReview(savedDocId);
+      } else if (fromOverview && onBackToOverview) {
         onBackToOverview();
       } else {
         setView({ kind: "list" });
@@ -2391,6 +2409,9 @@ export function IndicatorsPage({
   };
 
   const isEditing = view.kind === "edit";
+  // v1.89.61，Q4 A：提出制定與總覽頁同一寫入權限（管理員或品管組執行幹事）。
+  const canProposeReview =
+    isAdmin || (user?.roles ?? []).includes("品管組執行幹事");
 
   return (
     <>
@@ -3191,6 +3212,19 @@ export function IndicatorsPage({
                 onClick={() => void handleExportSingle()}
               >
                 <Download size={14} /> 匯出指標（Excel）
+              </button>
+            )}
+            {/* v1.89.61，Q4 A：內頁「提出制定」入口（草稿限定）——回指標管理
+                自動開啟制定審查表提案 Modal，與總覽頁操作選單同一入口。 */}
+            {isEditing && form.status === "草稿" && onProposeCreateReview && (
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={saving || !canProposeReview}
+                title={canProposeReview ? "" : "無指標管理寫入權限，請聯絡系統管理員"}
+                onClick={() => onProposeCreateReview(view.kind === "edit" ? view.id : "")}
+              >
+                提出制定審查表
               </button>
             )}
             <button

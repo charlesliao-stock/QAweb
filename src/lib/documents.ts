@@ -26,9 +26,10 @@
  *   指標改版的三元組凍結見 src/lib/indicators.ts 的 pickFrozenAuditForm
  *   與 src/features/ReviewExecutePage.tsx 的凍結讀取。
  */
-import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where } from "./db";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
+import type { LinkedIndicatorReminder } from "./reviewCases";
 import { maskName } from "./mask";
 import { parseImportDate } from "./dateParse";
 import {
@@ -2859,6 +2860,57 @@ export function linkDocToIndicators<T extends { relatedIndicatorIds: string[] }>
 }
 
 /**
+ * 文件對應指標上限（v1.89.61，Q1 B／Q2 B）：一份文件最多對應 2 支指標。
+ * 修訂提案時單選（一次只改一支，見 resolveRevisionLinkedIndicatorIds）；
+ * 對應設定頁可建 1–2 支，超過要擋下（見 validateLinkedIndicatorIds）。
+ * 底層仍是 relatedIndicatorIds: string[] 陣列，不改模型，預留日後擴充。
+ */
+export const MAX_DOC_LINKED_INDICATORS = 2;
+
+/** 對應指標清單檢核（去重、去空白後計數；超過上限擋下並說明，不靜默截斷）。 */
+export function validateLinkedIndicatorIds(indicatorIds: string[]): {
+  ok: boolean;
+  reason: string;
+} {
+  const next = [...new Set(indicatorIds.map((id) => id.trim()).filter(Boolean))];
+  if (next.length > MAX_DOC_LINKED_INDICATORS) {
+    return {
+      ok: false,
+      reason: `對應指標最多 ${MAX_DOC_LINKED_INDICATORS} 支（現選 ${next.length} 支），請先取消多餘的再儲存。`,
+    };
+  }
+  return { ok: true, reason: "" };
+}
+
+/**
+ * 修訂提案的對應指標單選解析（v1.89.61，Q1 B）：
+ * - 文件已有 2 支對應（由對應設定頁建的）：整組原樣保留、修訂提案不可再加，
+ *   UI 以唯讀顯示兩支（見 DocumentsPage 修訂 Modal）。
+ * - 未滿 2 支：單選一支（selectedId 為空＝不對應），回傳 0 或 1 支。
+ */
+export function resolveRevisionLinkedIndicatorIds(
+  existingIds: string[],
+  selectedId: string,
+): string[] {
+  const existing = [...new Set(existingIds.map((id) => id.trim()).filter(Boolean))];
+  if (existing.length >= MAX_DOC_LINKED_INDICATORS) {
+    return existing.slice(0, MAX_DOC_LINKED_INDICATORS);
+  }
+  const selected = selectedId.trim();
+  return selected ? [selected] : [];
+}
+
+/** 反查：對應到某支指標的全部文件（讀各文件的 relatedIndicatorIds，不另建對應表）。 */
+export function linkedDocsForIndicator<T extends { relatedIndicatorIds?: string[] }>(
+  docs: T[],
+  indicatorId: string,
+): T[] {
+  const wanted = indicatorId.trim();
+  if (!wanted) return [];
+  return docs.filter((item) => (item.relatedIndicatorIds ?? []).includes(wanted));
+}
+
+/**
  * 對應指標負責人提醒對象（Q6 A）：勾選需要修改對應護理指標時，
  * 提醒對象＝對應指標的負責人（去重）；無對應指標時回空陣列
  * （不提醒任何人，但修訂本身仍可送出）。
@@ -2874,6 +2926,145 @@ export function linkedIndicatorReminderTargets(
     ownerIds: item.ownerIds,
     ownerNames: item.ownerNames,
   }));
+}
+
+/** 對應指標提醒通知的集合名（App.tsx 鈴鐺讀端；寫入端見下方）。 */
+export const LINKED_INDICATOR_NOTIFICATIONS_COLLECTION = "notifications";
+/** 對應指標提醒通知的 type（規則層白名單只放行此 type，見 firestore.rules／supabase/03-rls.sql）。 */
+export const LINKED_INDICATOR_REMINDER_NOTIFICATION_TYPE = "linked-indicator-reminder";
+
+/**
+ * 對應指標提醒通知內容（v1.89.61，Q6 B；做法 A：送出當下寫入 notifications，純函式）。
+ * - 同一負責人對多支指標只發一筆通知（去重）：notification 以負責人為單位，
+ *   message 內列出該負責人的全部對應指標編號；提醒紀錄則以（指標 × 負責人）
+ *   為單位，同一負責人的多筆紀錄共用同一個 notificationId。
+ * - 無對應指標、或對應指標皆無負責人時回空陣列（呼叫端不寫任何通知、不擋送出）。
+ */
+export function buildLinkedIndicatorNotificationPayloads(args: {
+  reviewCaseId: string;
+  docId: string;
+  docCode: string;
+  docName: string;
+  targets: { indicatorId: string; indicatorCode: string; indicatorName: string; ownerIds: string[]; ownerNames: string[] }[];
+  createdBy: string;
+}): {
+  notifications: { notificationId: string; userId: string; ownerName: string; indicatorIds: string[]; indicatorCodes: string[]; title: string; message: string }[];
+  reminders: LinkedIndicatorReminder[];
+} {
+  const now = new Date().toISOString();
+  const byOwner = new Map<string, { ownerName: string; indicatorIds: string[]; indicatorCodes: string[] }>();
+  const reminders: LinkedIndicatorReminder[] = [];
+  const seenPairs = new Set<string>();
+  for (const target of args.targets) {
+    target.ownerIds.forEach((ownerStaffId, index) => {
+      const ownerId = ownerStaffId.trim();
+      if (!ownerId) return;
+      const pairKey = `${target.indicatorId}｜${ownerId}`;
+      if (seenPairs.has(pairKey)) return;
+      seenPairs.add(pairKey);
+      const ownerName = (target.ownerNames[index] ?? "").trim() || ownerId;
+      const slot = byOwner.get(ownerId) ?? { ownerName, indicatorIds: [], indicatorCodes: [] };
+      if (!slot.indicatorIds.includes(target.indicatorId)) {
+        slot.indicatorIds.push(target.indicatorId);
+        slot.indicatorCodes.push(target.indicatorCode);
+      }
+      if (!slot.ownerName || slot.ownerName === ownerId) slot.ownerName = ownerName;
+      byOwner.set(ownerId, slot);
+      reminders.push({
+        reviewCaseId: args.reviewCaseId,
+        docId: args.docId,
+        docCode: args.docCode,
+        indicatorId: target.indicatorId,
+        indicatorCode: target.indicatorCode,
+        indicatorName: target.indicatorName,
+        ownerStaffId: ownerId,
+        ownerName,
+        notificationId: "",
+        createdBy: args.createdBy,
+        createdAt: now,
+      });
+    });
+  }
+  const notifications = [...byOwner.entries()].map(([userId, slot]) => {
+    const notificationId = `notif-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    for (const reminder of reminders) {
+      if (reminder.ownerStaffId === userId) reminder.notificationId = notificationId;
+    }
+    return {
+      notificationId,
+      userId,
+      ownerName: slot.ownerName,
+      indicatorIds: slot.indicatorIds,
+      indicatorCodes: slot.indicatorCodes,
+      title: "對應指標需配合修訂",
+      message: `文件 ${args.docCode}「${args.docName}」已提出修訂，需修改對應護理指標 ${slot.indicatorCodes.join("、")}，請留意。`,
+    };
+  });
+  return { notifications, reminders };
+}
+
+/**
+ * 對應指標負責人提醒寫入（v1.89.61，Q6 B；做法 A＋B 併用）。
+ * 送出修訂當下由提出人前端寫入：每位負責人一筆 notifications 文件
+ * （type 為 linked-indicator-reminder，欄位白名單見 firestore.rules），
+ * 成功者才產生案件內嵌提醒紀錄（做法 B）回傳給呼叫端寫回案件。
+ * - 寫入失敗不拋錯、不擋送出：逐筆 try／catch，失敗的負責人不產生提醒紀錄，
+ *   並以稽核（fire-and-forget）留下可追蹤的失敗紀錄；回傳 failures 供呼叫端記錄。
+ * - 提醒紀錄只認成功寫入者：失敗者的紀錄不在回傳內，案件詳情「已提醒」
+ *   不會把失敗者算進去（見 MyReviewPage）。
+ */
+export async function createLinkedIndicatorReminders(args: {
+  reviewCaseId: string;
+  docId: string;
+  docCode: string;
+  docName: string;
+  targets: { indicatorId: string; indicatorCode: string; indicatorName: string; ownerIds: string[]; ownerNames: string[] }[];
+  createdBy: string;
+  createdByName: string;
+}): Promise<{
+  records: LinkedIndicatorReminder[];
+  notifiedStaffIds: string[];
+  failures: { ownerStaffId: string; ownerName: string; reason: string }[];
+}> {
+  const { notifications, reminders } = buildLinkedIndicatorNotificationPayloads(args);
+  const records: LinkedIndicatorReminder[] = [];
+  const notifiedStaffIds: string[] = [];
+  const failures: { ownerStaffId: string; ownerName: string; reason: string }[] = [];
+  for (const item of notifications) {
+    try {
+      await setDoc(doc(getFirebaseDb(), LINKED_INDICATOR_NOTIFICATIONS_COLLECTION, item.notificationId), {
+        userId: item.userId,
+        title: item.title,
+        message: item.message,
+        read: false,
+        createdAt: serverTimestamp(),
+        type: LINKED_INDICATOR_REMINDER_NOTIFICATION_TYPE,
+        reviewCaseId: args.reviewCaseId,
+        indicatorId: item.indicatorIds[0] ?? "",
+        docId: args.docId,
+        createdBy: args.createdBy,
+      });
+      notifiedStaffIds.push(item.userId);
+      for (const reminder of reminders) {
+        if (reminder.ownerStaffId === item.userId) records.push(reminder);
+      }
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : "寫入失敗";
+      failures.push({ ownerStaffId: item.userId, ownerName: item.ownerName, reason });
+    }
+  }
+  if (failures.length > 0) {
+    // 失敗不擋送出，但必須留下可追蹤的稽核（logAudit 本身 fire-and-forget）。
+    logAudit(getFirebaseDb(), {
+      actor: args.createdBy,
+      actorName: args.createdByName,
+      action: "建立對應指標提醒失敗",
+      targetType: "reviewCase",
+      targetId: args.reviewCaseId,
+      detail: `${args.docCode}｜${failures.map((f) => `${f.ownerStaffId}（${f.reason.slice(0, 40)}）`).join("、")}`,
+    });
+  }
+  return { records, notifiedStaffIds, failures };
 }
 
 /** 到期清單：只列正式文件，且每年審閱或 3 年修訂任一為即將到期／逾期者。 */

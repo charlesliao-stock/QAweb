@@ -19,6 +19,9 @@ export const PAGE_PERMISSION_KEYS = {
   // 獨立成頁後可見範圍維持管理員不變。
   "document-settings": "page.admin",
   "indicator-settings": "page.admin",
+  // v1.89.61，Q2 B：文件與指標對應設定獨立頁同樣沿用「系統管理」權限
+  //（不新增權限鍵，權限模型不變；側邊欄入口僅管理員可見）。
+  "doc-indicator-link-settings": "page.admin",
   indicators: "page.indicators",
   schedule: "page.schedule",
   audit: "page.audit",

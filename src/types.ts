@@ -13,6 +13,9 @@ export type PageId =
   // 進入，入口僅管理員）。
   | "document-settings"
   | "indicator-settings"
+  // v1.89.61，Q2 B：文件與指標對應設定獨立頁（側邊欄「系統管理」區，
+  // 入口僅管理員）。
+  | "doc-indicator-link-settings"
   | "indicators"
   | "schedule"
   | "audit"

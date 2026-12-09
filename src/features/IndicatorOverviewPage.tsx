@@ -9,13 +9,13 @@
  * 2026-12-07 定案 Q2 B，清單與篩選器皆拿掉子類）。篩選列右上角
  * 無搜尋按鈕（v1.89.29：與文件管理同版式去除，唯一搜尋按鈕在關鍵字旁）。
  * 名稱下方小字：閾值＋每年 4 區間。清單分頁每頁 50 筆（與文件管理頁同）。
- * 操作選單四項（編輯／審閱／修訂／廢止；審閱／修訂／廢止開審查表，走
- * reviewCases 流程，targetKind=指標）；現況五項功能入口收進選單下方的
+ * 操作選單五項（編輯／提出制定／提出審閱／發起修訂／發起廢止；審閱／修訂／廢止／制定開審查表，走
+ * reviewCases 流程，targetKind=指標；制定限草稿、專家 1 位，v1.89.61 Q4 A）；現況五項功能入口收進選單下方的
  * 「更多功能」分組，「管理」深連現有編輯頁。備註同文件機制（多筆歷史，
  * 清單只顯示最後一筆，點鉛筆開 Modal 新增＋看歷史）。
  * 年份僅為排程／審查／結果的年度上下文，不隱藏指標列（見 lib/indicatorOverview）。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, Plus, Settings } from "lucide-react";
 import {
   EmptyState,
@@ -77,6 +77,7 @@ import {
   buildReviewCaseForIndicator,
   emptyExpertPick,
   emptyExternalExpert,
+  expertPickComplete,
   expertPicksValid,
   loadReviewCases,
   openReviewCaseForTarget,
@@ -127,6 +128,8 @@ export function IndicatorOverviewPage({
   onCreateIndicator,
   onBatchCreateIndicator,
   onGoToIndicatorSettings,
+  initialReviewProposal,
+  onReviewProposalConsumed,
 }: {
   onAction: (message: string) => void;
   /** 提出審查表成功後導向審核作業並自動展開新建案件的 wizard（與文件管理頁同）。 */
@@ -137,6 +140,13 @@ export function IndicatorOverviewPage({
   onBatchCreateIndicator?: () => void;
   /** v1.89.51：頁首「設定」導向指標管理設定獨立頁（不再開舊的送審設定 Modal）。 */
   onGoToIndicatorSettings?: () => void;
+  /**
+   * v1.89.61，Q4 A：指標內頁「提出制定審查表」／新建草稿儲存後帶入——
+   * 掛載且清單載入完成後，自動為該指標開啟制定審查表提案 Modal；
+   * 消耗後由 onReviewProposalConsumed 清除（不論是否找到該列，只開一次）。
+   */
+  initialReviewProposal?: { id: string; nonce: number } | null;
+  onReviewProposalConsumed?: () => void;
 }) {
   const { user } = useAuth();
   const { can, isAdmin } = usePermissions();
@@ -579,11 +589,16 @@ export function IndicatorOverviewPage({
     return <span className={cls}>{text}</span>;
   };
 
-  // 審查表提出守衛：審閱／廢止限啟用或草稿；修訂限啟用；已有進行中案件時擋下。
+  // 審查表提出守衛：審閱／廢止限啟用或草稿；修訂限啟用；制定限草稿
+  //（v1.89.61，Q4 A）；已有進行中案件時擋下。
   const reviewGuard = (row: OverviewRow, kind: ReviewCaseKind): string => {
     if (!canEdit) return "無指標管理寫入權限，請聯絡系統管理員";
     if (openReviewCaseForTarget(row.id, approvalCases)) {
       return "此指標已有進行中的審查表案，請先到「審核作業」追蹤。";
+    }
+    if (kind === "制定") {
+      if (row.status !== "草稿") return "只有草稿可以提出制定。";
+      return "";
     }
     if (kind === "修訂") {
       if (row.status !== "啟用") return "只有啟用中的指標可以發起修訂。";
@@ -617,6 +632,20 @@ export function IndicatorOverviewPage({
     setReviewFormTarget({ row, kind });
     setError("");
   };
+
+  // v1.89.61，Q4 A：指標內頁「提出制定審查表」／新建草稿儲存後帶入的
+  // 制定提案——清單載入完成後自動開制定 Modal，只開一次。
+  const proposalNonceRef = useRef(0);
+  useEffect(() => {
+    if (!initialReviewProposal || loading) return;
+    if (proposalNonceRef.current === initialReviewProposal.nonce) return;
+    proposalNonceRef.current = initialReviewProposal.nonce;
+    const row = rows.find((item) => item.id === initialReviewProposal.id);
+    if (row) openReviewForm(row, "制定");
+    onReviewProposalConsumed?.();
+    // 只在清單載入完成／提案帶入時跑一次；openReviewForm 守衛內建。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReviewProposal, loading]);
 
   // 送出審查表——建審查表案（待指派）、指標改送審，進七階。
   const submitReviewForm = async () => {
@@ -703,7 +732,7 @@ export function IndicatorOverviewPage({
       {
         revisionContent: kind === "修訂" ? reviewFormMain : "",
         abolishReason: kind === "廢止" ? reviewFormMain : "",
-        submitNote: kind === "審閱" ? reviewFormMain : "",
+        submitNote: kind === "審閱" || kind === "制定" ? reviewFormMain : "",
         impactScope: "",
         alternativeDoc: reviewFormAlternative,
         revisionDiff: [],
@@ -844,7 +873,7 @@ export function IndicatorOverviewPage({
     ? rows.find((r) => r.id === notesEditId) ?? null
     : null;
 
-  // 操作選單：審核流程四項（編輯基本資料／提出審閱／發起修訂／發起廢止）＋「更多功能」分組
+  // 操作選單：審核流程五項（編輯基本資料／提出制定／提出審閱／發起修訂／發起廢止）＋「更多功能」分組
   // （現況五項功能入口；「管理」深連現有編輯頁）。
   const renderActions = (row: OverviewRow) => {
     const reviewDisabledReason = (kind: ReviewCaseKind) =>
@@ -857,6 +886,12 @@ export function IndicatorOverviewPage({
             disabled: !canManage,
             title: canManage ? "" : "無此頁面權限，請聯絡系統管理員",
             onSelect: () => onOpenAction("manage", row, year),
+          },
+          {
+            label: "提出制定",
+            disabled: reviewDisabledReason("制定") !== "",
+            title: reviewDisabledReason("制定"),
+            onSelect: () => openReviewForm(row, "制定"),
           },
           {
             label: "提出審閱",
@@ -1439,12 +1474,12 @@ export function IndicatorOverviewPage({
         </Modal>
       )}
 
-      {/* 審查表 Modal（提出審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。
-          v1.89.45 包 C：專家自選 2 位（廢止案除外）＋提出時夾帶送審檔案。 */}
+      {/* 審查表 Modal（提出制定／審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。
+          v1.89.45 包 C：專家自選 2 位（廢止案除外；制定 1 位，v1.89.61 Q4 A）＋提出時夾帶送審檔案。 */}
       {reviewFormTarget && (
         <Modal
           title={`提出${reviewFormTarget.kind}審查表（${reviewFormTarget.row.code || "未填編號"}）`}
-          note="送出後建立審查表案（待完成內容）、指標改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（修訂／審閱 2 位專家＋督導；制定 1 位專家），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效；廢止核准後狀態才改停用。"
+          note="送出後建立審查表案（待完成內容）、指標改送審中；請在「審核作業」完成審查表內容後送出，開始專家審查（修訂／審閱 2 位專家＋督導；制定 1 位專家），專業審查通過後由組長派工、組員審核，再經組長→副召集人→召集人，召集人手動公告才生效；制定核准後指標列為啟用、制定日期為核准日；廢止核准後狀態才改停用。"
           onClose={() => setReviewFormTarget(null)}
         >
           <p className="settings-note">
@@ -1462,7 +1497,9 @@ export function IndicatorOverviewPage({
               ? "修訂內容與理由（選填）"
               : reviewFormTarget.kind === "廢止"
                 ? "廢止理由（必填）"
-                : "審閱說明"}
+                : reviewFormTarget.kind === "制定"
+                  ? "制定說明"
+                  : "審閱說明"}
             <textarea
               className="text-input"
               value={reviewFormMain}
@@ -1472,7 +1509,9 @@ export function IndicatorOverviewPage({
                   ? "填寫修訂內容與理由（可空）"
                   : reviewFormTarget.kind === "廢止"
                     ? "填寫廢止理由"
-                    : "填寫審閱說明（可空）"
+                    : reviewFormTarget.kind === "制定"
+                      ? "填寫制定說明（可空）"
+                      : "填寫審閱說明（可空）"
               }
             />
           </label>
@@ -1503,9 +1542,9 @@ export function IndicatorOverviewPage({
           )}
           {reviewFormTarget.kind !== "廢止" && (
             <>
-              <p className="settings-note">專家由送審人自選 2 位（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊 2 位無法送出）。院外專家無職編，審查時由申請人代寫（代勾審查結果）。督導由系統自動配對申請人所屬督導。</p>
+              <p className="settings-note">專家由送審人自選{reviewFormTarget.kind === "制定" ? " 1 位" : " 2 位"}（系統內候選或手填院外專家並用；資格：主治醫師／具教育部部定教職者／護理層級 N4；候選名單由系統依資格帶出，未選齊{reviewFormTarget.kind === "制定" ? " 1 位" : " 2 位"}無法送出）。院外專家無職編，審查時由申請人代寫（代勾審查結果）。督導由系統自動配對申請人所屬督導。</p>
               {expertPickField(0, "專家 1")}
-              {expertPickField(1, "專家 2")}
+              {reviewFormTarget.kind !== "制定" && expertPickField(1, "專家 2")}
             </>
           )}
           <label className="form-field">
@@ -1541,7 +1580,9 @@ export function IndicatorOverviewPage({
                 reviewFormSaving ||
                 (reviewFormTarget.kind === "廢止" && !reviewFormMain.trim()) ||
                 (reviewFormTarget.kind !== "廢止" &&
-                  !expertPicksValid(reviewFormExperts)) ||
+                  (reviewFormTarget.kind === "制定"
+                    ? !expertPickComplete(reviewFormExperts[0])
+                    : !expertPicksValid(reviewFormExperts))) ||
                 (reviewFormTarget.kind !== "廢止" && reviewFormFiles.length === 0)
               }
             >

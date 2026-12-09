@@ -492,14 +492,32 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 持久化通知：僅文件所屬使用者可讀取／標記已讀；不得由用戶端建立或刪除。
+    // 持久化通知：僅文件所屬使用者可讀取／標記已讀；刪除一律不得。
+    // v1.89.61，Q6 B：建立改為白名單放行——僅限提出人本人（createdBy＝登入職編）
+    // 建立對應指標提醒通知（type 固定 linked-indicator-reminder，欄位固定 10 欄、
+    // 未讀、建立時間不得晚於伺服器時間）；其餘 type／欄位／他人代建一律擋下，
+    // 避免用戶端濫發通知。更新仍只限本人改 read／readAt。
     match /notifications/{id} {
       allow get, list: if isAuthed() && resource.data.get('userId', '') == staffId();
       allow update: if isAuthed()
         && resource.data.get('userId', '') == staffId()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
         && request.resource.data.get('read', false) is bool;
-      allow create, delete: if false;
+      allow create: if isAuthed()
+        && request.resource.data.keys().hasOnly(['userId', 'title', 'message', 'read', 'createdAt', 'type', 'reviewCaseId', 'indicatorId', 'docId', 'createdBy'])
+        && request.resource.data.userId is string
+        && request.resource.data.userId.size() > 0 && request.resource.data.userId.size() <= 32
+        && request.resource.data.createdBy == staffId()
+        && request.resource.data.type == 'linked-indicator-reminder'
+        && request.resource.data.read == false
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 60
+        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 500
+        && request.resource.data.reviewCaseId is string && request.resource.data.reviewCaseId.size() > 0
+        && request.resource.data.indicatorId is string && request.resource.data.indicatorId.size() > 0
+        && request.resource.data.docId is string && request.resource.data.docId.size() > 0
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdAt <= request.time;
+      allow delete: if false;
     }
 
     // 系統公告（v1.88.35 儀表板設定）：登入者可讀（前端再依對象／有效期過濾）；
