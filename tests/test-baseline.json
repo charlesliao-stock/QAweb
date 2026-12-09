@@ -512,6 +512,10 @@
     "scripts/test-v1.89.64-flow-settings-compact.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.65-health-edu-category-fix.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

@@ -78,6 +78,9 @@ export const DOCUMENT_CATEGORY_TARGETS: Record<string, { category: string; subCa
   專科照護標準: { category: "照護標準", subCategory: "專科" },
   作業指導書: { category: "作業指導書", subCategory: "" },
   衛教教材: { category: "衛教教材", subCategory: "" },
+  // 2026-12-09：3.xlsx 衛教教材的類別欄寫「衛教指導教材」，舊對照表無此鍵，
+  // 寬鬆匯入時被改存為「照護標準」（276 筆）；補別名對應回衛教教材。
+  衛教指導教材: { category: "衛教教材", subCategory: "" },
   "照護標準(管路)": { category: "照護標準", subCategory: "管路" },
   護理技術: { category: "護理技術", subCategory: "" },
 };
@@ -139,9 +142,22 @@ export const DOCUMENT_SUBCATEGORIES: Record<DocumentCategory, string[]> = {
 };
 
 
+/**
+ * 衛教教材編號規則（2026-12-09）：編號含「護理-衛教」者一律為衛教教材，
+ * 不受 Excel 類別欄影響。3.xlsx 的 276 筆衛教教材類別欄寫「衛教指導教材」，
+ * 曾被寬鬆匯入改存為「照護標準」；此規則用於匯入解析（見
+ * parseGuidelineDocImportRows）、讀取正規化（見 storedDocumentCategory）
+ * 與已入庫資料的批次更正（見 batchFixHealthEduCategory）。
+ */
+export function isHealthEduCode(code: string): boolean {
+  return (code ?? "").includes("護理-衛教");
+}
+
 /** 匯入／舊資料的類別值轉底層儲存值：六類標籤對應到底層類別，底層五值不變，
- * 其餘未知值退回「照護標準」（與既有寬鬆匯入行為一致）。 */
-export function storedDocumentCategory(category: string): DocumentCategory {
+ * 其餘未知值退回「照護標準」（與既有寬鬆匯入行為一致）。
+ * 編號規則優先：編號含「護理-衛教」時一律為「衛教教材」（見 isHealthEduCode）。 */
+export function storedDocumentCategory(category: string, code = ""): DocumentCategory {
+  if (isHealthEduCode(code)) return "衛教教材";
   const target = DOCUMENT_CATEGORY_TARGETS[(category ?? "").trim()];
   if (target) return target.category as DocumentCategory;
   return (DOCUMENT_CATEGORIES as readonly string[]).includes(category)
@@ -3976,6 +3992,14 @@ export function parseGuidelineDocImportRows(
         rowErrors.push(`類別「${categoryRaw}」不在文件類別清單`);
       }
     }
+    // 編號規則（2026-12-09）：編號含「護理-衛教」者類別一律為「衛教教材」，
+    // 不受 Excel 類別欄影響（3.xlsx 衛教教材類別欄寫「衛教指導教材」，
+    // 舊邏輯經對照表查無、寬鬆模式改存為「照護標準」；對照表已補別名，
+    // 此規則另覆蓋類別欄填其他值的情況，例如誤填「照護標準」）。
+    if (isHealthEduCode(code) && category !== "衛教教材") {
+      rowWarnings.push(`編號含「護理-衛教」，類別已改為「衛教教材」（Excel 類別欄為「${categoryRaw || "未填"}」）`);
+      category = "衛教教材";
+    }
     // 六類標籤自帶子類（例如專科照護標準→專科）：子類欄未填時以標籤子類為準。
     let subCategory = cell(row, col("子類")) || (labelTarget?.subCategory ?? "");
     const allowedSubs = (subCategoryMap as Record<string, string[]>)[category] ?? [];
@@ -4269,7 +4293,7 @@ export function buildImportedGuidelineDoc(
     id: newGuidelineDocId(),
     code: row.code,
     name: row.name,
-    category: storedDocumentCategory(row.category),
+    category: storedDocumentCategory(row.category, row.code),
     subCategory: storedDocumentSubCategory(row.category, row.subCategory),
     ownerUnit: row.ownerUnit,
     ownerId: "",
@@ -4378,7 +4402,7 @@ export function buildOverwriteGuidelineDoc(
     ...oldDoc,
     code: row.code,
     name: row.name,
-    category: storedDocumentCategory(row.category),
+    category: storedDocumentCategory(row.category, row.code),
     subCategory: storedDocumentSubCategory(row.category, row.subCategory),
     ownerUnit: row.ownerUnit,
     ownerName: row.ownerName,
@@ -4802,7 +4826,7 @@ export function normalizeGuidelineDoc(id: string, raw: unknown): GuidelineDoc {
     id,
     code: asString(data.code),
     name: asString(data.name),
-    category: storedDocumentCategory(category),
+    category: storedDocumentCategory(category, asString(data.code)),
     subCategory: asString(data.subCategory),
     ownerUnit: asString(data.ownerUnit),
     ownerId: asString(data.ownerId),
@@ -4872,6 +4896,54 @@ export async function saveGuidelineDoc(
     targetId: id,
     detail: detail || `${item.code}｜${item.name}｜${item.status}`,
   });
+}
+
+/**
+ * 衛教教材類別批次更正的待辦清單（純函式，可單元測試）：
+ * matched＝編號含「護理-衛教」的全部文件；toUpdate＝其中類別尚未為
+ * 「衛教教材」者（子類不動）。已是衛教教材者不重寫，保證冪等。
+ */
+export function planHealthEduCategoryFix(docs: GuidelineDoc[]): {
+  matched: GuidelineDoc[];
+  toUpdate: GuidelineDoc[];
+} {
+  const matched = docs.filter((item) => isHealthEduCode(item.code));
+  return { matched, toUpdate: matched.filter((item) => item.category !== "衛教教材") };
+}
+
+/**
+ * 批次更正已入庫文件的衛教教材類別（給文件管理頁按鈕呼叫，v1.89.65 資料層）：
+ * Firestore 不支援子字串查詢，故先以既有讀取路徑全量取回
+ * （loadGuidelineDocs，與清單同一路徑），再在前端依編號過濾；
+ * 只改 category 為「衛教教材」，子類不動；寫入走 setDoc merge
+ * （與 saveGuidelineDoc 同一寫入原語、同一 rules，不繞過權限）。
+ * 單筆寫入失敗時把該編號列入 failed，不靜默跳過；其餘繼續寫。
+ * 冪等：已是衛教教材者不重寫，重跑應為 updated 0、failed []。
+ * 注意：本函式簽名不帶操作人，故不寫 auditLogs；按鈕端若需稽核，
+ * 請以點擊的管理者身分另記一筆（見 UI 棒）。
+ */
+export async function batchFixHealthEduCategory(): Promise<{
+  matched: number;
+  updated: number;
+  failed: string[];
+}> {
+  const docs = await loadGuidelineDocs();
+  const { matched, toUpdate } = planHealthEduCategoryFix(docs);
+  const failed: string[] = [];
+  let updated = 0;
+  for (const item of toUpdate) {
+    try {
+      await setDoc(
+        doc(db(), DOCUMENTS_COLLECTION, item.id),
+        { category: "衛教教材", updatedAt: new Date().toISOString() },
+        { merge: true },
+      );
+      updated += 1;
+    } catch {
+      failed.push(item.code);
+    }
+  }
+  return { matched: matched.length, updated, failed };
 }
 
 /**

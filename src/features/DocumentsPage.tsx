@@ -44,6 +44,9 @@
  * 五關／廢止三關；options.responsibleGroup 帶入解析後的負責組別）。
  * 資料走 guidelineDocs 集合，經 src/lib/db.ts 雙寫；
  * 模板與 T4 設定存 systemParams/documentApprovalSettings（管理員可寫）。
+ * v1.89.65：清單上方加管理員專用「批次更正衛教類別」按鈕——呼叫
+ *   batchFixHealthEduCategory（編號含「護理-衛教」者類別改回衛教教材，
+ *   子類不動、冪等），跑完顯示更正筆數與失敗編號並重新載入清單。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Pencil, Plus, RefreshCw, Settings, X } from "lucide-react";
@@ -94,6 +97,7 @@ import {
   abolishPrecheck,
   addDocNote,
   autoAssignReviewCases,
+  batchFixHealthEduCategory,
   buildBatchReview,
   countDocStats,
   deleteGuidelineDoc,
@@ -448,6 +452,9 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteText, setBatchDeleteText] = useState("");
   const [batchBusy, setBatchBusy] = useState(false);
+  // v1.89.65：衛教教材類別批次更正（僅管理員按鈕）——執行中／執行結果。
+  const [healthEduFixRunning, setHealthEduFixRunning] = useState(false);
+  const [healthEduFixResult, setHealthEduFixResult] = useState<{ matched: number; updated: number; failed: string[] } | null>(null);
 
   // 回傳載入的列（成功）或 null（失敗，錯誤已顯示）；匯入前需先確保資料已載入時用。
   const reload = useCallback(async (): Promise<GuidelineDoc[] | null> => {
@@ -498,6 +505,25 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
       setLoading(false);
     }
   }, [canEdit, actorId, actorName]);
+
+  // v1.89.65：衛教教材類別批次更正（僅管理員）——呼叫資料層批次函式，
+  // 跑完重新載入清單，讓更正後的類別立刻顯示；結果顯示更正筆數與
+  // 失敗編號；重跑應為 0 筆更新（冪等）。執行中按鈕 disable 防重複點擊。
+  // 批次函式簽名不帶操作人，故本處不寫 auditLogs（不以假身分偽造稽核）。
+  const runHealthEduCategoryFix = useCallback(async () => {
+    if (healthEduFixRunning) return;
+    setHealthEduFixRunning(true);
+    setHealthEduFixResult(null);
+    try {
+      const result = await batchFixHealthEduCategory();
+      setHealthEduFixResult(result);
+      await reload();
+    } catch (cause) {
+      setError(toErrorMessage(cause, "批次更正衛教類別失敗；請稍後再試。"));
+    } finally {
+      setHealthEduFixRunning(false);
+    }
+  }, [healthEduFixRunning, reload]);
 
   // 七篩選統一草稿化（2026-12-06）：草稿條件按「搜尋」才一次套用為正式條件；
   // 統計卡點卡亦走同一套用（卡片只動狀態／逾期／原始狀態條件，其餘不動）。
@@ -1764,6 +1790,22 @@ export function DocumentsPage({ onAction, onGoToReview, onGoToDocumentSettings }
               {canEdit && selectedIds.size === 0 && <small className="muted-text">請先勾選要刪除的文件。</small>}
               {!canEdit && <small className="muted-text">批次處理限系統管理員／品管組執行幹事。</small>}
             </div>
+          )}
+
+          {/* v1.89.65：衛教教材類別批次更正（僅管理員）——編號含「護理-衛教」但類別非衛教教材者一次改回；子類不動；重跑為 0 筆更新。 */}
+          {isAdmin && (
+            <div className="doc-batch-bar">
+              <button type="button" className="button button-outline button-sm" disabled={healthEduFixRunning} onClick={() => void runHealthEduCategoryFix()}>
+                {healthEduFixRunning ? "更正中…" : "批次更正衛教類別"}
+              </button>
+              <small className="muted-text">將編號含「護理-衛教」的文件類別一次改為「衛教教材」（子類不動）。</small>
+            </div>
+          )}
+          {isAdmin && healthEduFixResult && (
+            <p className="doc-counter-line" role="status">
+              批次更正完成：符合 {healthEduFixResult.matched} 筆、已更正 {healthEduFixResult.updated} 筆、失敗 {healthEduFixResult.failed.length} 筆
+              {healthEduFixResult.failed.length > 0 ? `；失敗編號：${healthEduFixResult.failed.join("、")}` : "。"}
+            </p>
           )}
 
           <ListPanel title="文件清單" className="doc-list-panel" actions={<button className="icon-button" onClick={() => void reload()} title="重新載入" aria-label="重新載入"><RefreshCw size={16} /></button>}>
