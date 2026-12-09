@@ -73,6 +73,8 @@ import {
   type OrgUserInput,
 } from "./orgStructure";
 import {
+  isReviewFormSignatureDone,
+  isRowSignatureNotApplicable,
   normalizeReviewCheckItems,
   type ReviewFormCheckItem,
 } from "./reviewFormWizard";
@@ -1204,7 +1206,9 @@ export function startAbolishAdminReview(
  * - readiness 有傳時以它為準（UI 路先以 reviewFormWizard.isReviewFormReadyForLeader
  *   算出完整判定：適用關 100% 才算完成；非衛教類民眾簽名不適用不計入；
  *   廢止案只要廢止理由有填即算完成）；未傳時只做案內最小檢查
- *   （廢止看廢止理由；其餘看申請必填欄＋確認事項逐項皆已勾選或標不適用；
+ *   （廢止看廢止理由；其餘看申請必填欄＋確認事項逐項皆已勾選或標不適用＋
+ *   民眾簽名全部完成（v1.89.75：列級簽名欄須姓名＋手寫圖齊全、案級民眾簽名
+ *   須兩項了解＋姓名＋簽屬日齊全，不適用者除外）；
  *   無模板對照時，未列入 formChecklist 的確認項目檢查不到——完整判定請走
  *   isReviewFormReadyForLeader）。
  */
@@ -1310,6 +1314,34 @@ function minimalFormReadiness(item: ReviewCase): { ready: boolean; reasons: stri
   }
   const unresolved = item.formChecklist.filter((row) => !row.checked && !row.notApplicable);
   if (unresolved.length > 0) reasons.push(`確認事項尚有 ${unresolved.length} 項未勾選或標不適用`);
+  // v1.89.75（第 1 點）：最小檢查以往只看確認事項勾選，未看民眾簽名——
+  // 沒傳 readiness 時，簽名欄全空也能送組長。改為與 proposalChecklistProgress
+  // 同一口徑：非不適用狀態的列級簽名欄須姓名＋手寫圖齊全；衛教教材的案級
+  // 民眾簽名（public-validity 未標不適用時）須兩項了解＋姓名＋簽屬日齊全。
+  // （UI 三路皆傳 readiness，本分支實務上走不到；此處為模型層最後防線。）
+  const sigById = new Map(item.formSignatures.map((sig) => [sig.fieldId, sig]));
+  for (const field of item.checkItems) {
+    for (const sigField of field.signatureFields ?? []) {
+      if (isRowSignatureNotApplicable(item.checkItems, item.formChecklist, field.id)) continue;
+      if (!isReviewFormSignatureDone(sigById.get(sigField.id))) {
+        reasons.push(`「${sigField.title}」民眾簽名尚未完成（須姓名＋手寫圖齊全）`);
+      }
+    }
+  }
+  const hasPublicItem = item.checkItems.some((entry) => entry.id === "public-validity");
+  const publicRowNA =
+    item.formChecklist.find((row) => row.id === "public-validity")?.notApplicable === true;
+  if (hasPublicItem && !publicRowNA) {
+    const pub = item.publicSignature;
+    const pubDone =
+      pub !== null &&
+      pub !== undefined &&
+      pub.contentUnderstood === true &&
+      pub.wordingUnderstood === true &&
+      pub.signerName.trim() !== "" &&
+      pub.signedAt.trim() !== "";
+    if (!pubDone) reasons.push("民眾簽名尚未完成（須內容／字義了解＋姓名＋簽屬日齊全）");
+  }
   return { ready: reasons.length === 0, reasons };
 }
 

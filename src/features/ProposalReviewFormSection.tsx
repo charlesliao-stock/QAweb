@@ -31,6 +31,7 @@ import {
   REQUIRED_CHECK_ITEM_IDS,
   isPublicSignatureNotApplicable,
   isRowSignatureNotApplicable,
+  toggleChecklistNotApplicable,
   type PublicSignatureState,
   type ReviewFormCheckItem,
 } from "../lib/reviewFormWizard";
@@ -225,19 +226,10 @@ export function ProposalReviewFormSection({
       ),
     );
   };
+  // v1.89.75：父項切不適用時全部子項跟著變（共用 toggleChecklistNotApplicable，
+  // 與 wizard 同一行為）；取消時子項恢復未勾選、未不適用。
   const toggleNotApplicable = (id: string) => {
-    const row = stateById.get(id);
-    if (!row) {
-      onChecklistChange([...checklist, { id, checked: false, notApplicable: true }]);
-      return;
-    }
-    onChecklistChange(
-      checklist.map((entry) =>
-        entry.id === id
-          ? { ...entry, notApplicable: !entry.notApplicable, checked: false }
-          : entry,
-      ),
-    );
+    onChecklistChange(toggleChecklistNotApplicable(items, checklist, id));
   };
   const updateSigField = (fieldId: string, patch: Partial<ReviewFormSignatureState>) => {
     const row = sigById.get(fieldId);
@@ -378,7 +370,9 @@ export function ProposalReviewFormSection({
                       {(field.subItems ?? []).map((sub) => {
                         const subState = stateById.get(sub.id);
                         const subChecked = subState?.checked ?? false;
-                        const subNotApplicable = subState?.notApplicable ?? false;
+                        // v1.89.75：父項不適用時子項跟著不適用（灰階、不可勾選）。
+                        const subNotApplicable =
+                          (subState?.notApplicable ?? false) || notApplicable;
                         return (
                           <div
                             key={sub.id}
@@ -403,6 +397,7 @@ export function ProposalReviewFormSection({
                               <button
                                 type="button"
                                 className="button button-outline button-sm"
+                                disabled={notApplicable}
                                 onClick={() => toggleNotApplicable(sub.id)}
                                 aria-pressed={subNotApplicable}
                                 title={subNotApplicable ? "取消不適用" : "本項不適用"}

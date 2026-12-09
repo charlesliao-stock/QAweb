@@ -99,6 +99,7 @@ import {
   resolveCaseReviewFormTemplate,
   resolveWizardCheckItems,
   reviewAuthMode,
+  toggleChecklistNotApplicable,
   REQUIRED_CHECK_ITEM_IDS,
   type PublicSignatureState,
   type ReviewFormCheckItem,
@@ -1126,19 +1127,11 @@ export function MyReviewPage({
     });
   };
 
-  /** v4：確認事項「不適用」切換（非必要項目可勾；必要項目由模型判定不採計）。 */
-  const toggleNotApplicable = (id: string) => {
-    setChecklistDraft((current) => {
-      const row = current.find((entry) => entry.id === id);
-      if (!row) {
-        return [...current, { id, checked: false, notApplicable: true }];
-      }
-      return current.map((entry) =>
-        entry.id === id
-          ? { ...entry, notApplicable: !entry.notApplicable, checked: false }
-          : entry,
-      );
-    });
+  /** v4：確認事項「不適用」切換（非必要項目可勾；必要項目由模型判定不採計）。
+   * v1.89.75：父項切不適用時全部子項跟著變（共用 toggleChecklistNotApplicable，
+   * 與提案 Modal 同一行為）；取消時子項恢復未勾選、未不適用。 */
+  const toggleNotApplicable = (id: string, items: ReviewFormCheckItem[]) => {
+    setChecklistDraft((current) => toggleChecklistNotApplicable(items, current, id));
   };
 
   /** 列級簽名欄草稿更新（v1.89.60）：以簽名欄 id 為鍵；無該筆時新增一筆空骨架。 */
@@ -2380,7 +2373,7 @@ export function MyReviewPage({
                           type="button"
                           className="button button-outline"
                           disabled={!canEditForm}
-                          onClick={() => toggleNotApplicable(field.id)}
+                          onClick={() => toggleNotApplicable(field.id, fields)}
                           aria-pressed={notApplicable}
                           title={notApplicable ? "取消不適用" : "本項不適用"}
                         >
@@ -2393,9 +2386,14 @@ export function MyReviewPage({
                     {(field.subItems ?? []).map((sub) => {
                       const subState = draftById.get(sub.id);
                       const subChecked = subState?.checked ?? false;
-                      const subNotApplicable = subState?.notApplicable ?? false;
+                      // v1.89.75：父項不適用時子項跟著不適用（灰階、不可勾選）。
+                      const subNotApplicable =
+                        (subState?.notApplicable ?? false) || notApplicable;
                       return (
-                        <div key={sub.id} className="review-wizard-check review-wizard-subcheck">
+                        <div
+                          key={sub.id}
+                          className={`review-wizard-check review-wizard-subcheck${subNotApplicable ? " na" : ""}`}
+                        >
                           <button
                             type="button"
                             className="review-wizard-check-btn"
@@ -2414,8 +2412,8 @@ export function MyReviewPage({
                             <button
                               type="button"
                               className="button button-outline"
-                              disabled={!canEditForm}
-                              onClick={() => toggleNotApplicable(sub.id)}
+                              disabled={!canEditForm || notApplicable}
+                              onClick={() => toggleNotApplicable(sub.id, fields)}
                               aria-pressed={subNotApplicable}
                               title={subNotApplicable ? "取消不適用" : "本項不適用"}
                             >

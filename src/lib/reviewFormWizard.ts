@@ -635,7 +635,8 @@ export interface ConfirmProgressUnit {
   id: string;
   canBeNotApplicable: boolean;
   required: boolean;
-  /** 簽名欄所屬父項 id（僅 kind="signature" 有值）。 */
+  /** 簽名欄所屬父項 id（僅 kind="signature" 有值）；v1.89.75 起子項目
+   * 亦帶父項 id（僅 kind="check" 的子項目有值），供父項不適用連動判定。 */
   parentId?: string;
   /** "check"＝父項／子項目勾選單位；"signature"＝簽名欄單位。 */
   kind: "check" | "signature";
@@ -657,6 +658,7 @@ export function flattenConfirmProgressUnits(
         id: sub.id,
         canBeNotApplicable: sub.canBeNotApplicable !== false,
         required: false,
+        parentId: field.id,
         kind: "check",
       });
     }
@@ -716,6 +718,48 @@ export function isPublicSignatureNotApplicable(
 }
 
 /**
+ * 確認事項「不適用」切換連動（v1.89.75；提案 Modal 與 wizard 共用同一
+ * helper，兩邊行為一致）：
+ * - 勾不適用：父項＋全部子項一起變不適用（checked=false、notApplicable=true），
+ *   子項灰階、不可勾選、不計進度；父項的簽名欄亦隨之免填（見
+ *   isRowSignatureNotApplicable 規則 A／B，計分不另改，兩規則不打架）。
+ * - 取消不適用：父項與全部子項恢復為未勾選、未不適用（不自動恢復成已勾選，
+ *   也不保留舊的不適用狀態）；簽名欄隨之恢復必填。
+ * - 只切單一子項時不動父項與其他子項；必要項目不可勾不適用（UI 本來就不
+ *   顯示該按鈕，誤傳時原樣回傳）。
+ * 舊狀態（父項已不適用、子項仍未勾選／未不適用）由 proposalChecklistProgress
+ * 另行視同不適用（見 isDone），不依賴本函式重寫舊資料。
+ */
+export function toggleChecklistNotApplicable(
+  items: ReviewFormCheckItem[],
+  checklist: ReviewFormChecklistState[],
+  id: string,
+): ReviewFormChecklistState[] {
+  const target = items.find((entry) => entry.id === id);
+  const current = checklist.find((row) => row.id === id);
+  const nextNA = !(current?.notApplicable ?? false);
+  // 必要父項不可勾不適用。
+  if (target && REQUIRED_CHECK_ITEM_IDS.includes(target.id)) return checklist;
+  // 非父項（子項或未知 id）：只切自己。
+  if (!target) {
+    if (!current) return [...checklist, { id, checked: false, notApplicable: true }];
+    return checklist.map((row) =>
+      row.id === id ? { ...row, notApplicable: !row.notApplicable, checked: false } : row,
+    );
+  }
+  const touched = new Set([id, ...(target.subItems ?? []).map((entry) => entry.id)]);
+  const next = checklist.map((row) =>
+    touched.has(row.id) ? { ...row, checked: false, notApplicable: nextNA } : row,
+  );
+  for (const touchId of touched) {
+    if (!next.some((row) => row.id === touchId)) {
+      next.push({ id: touchId, checked: false, notApplicable: nextNA });
+    }
+  }
+  return next;
+}
+
+/**
  * 簽名欄是否算完成（v1.89.60，Q6 A）：
  * 手寫圖＋簽名人姓名皆有才算簽了；圖或姓名任一為空即未完成。
  * 與案級 publicSignature 分開算（不同 id、不同單位，不重複計算、不互相覆蓋）。
@@ -762,6 +806,9 @@ export function resolveWizardCheckItems(
  * 時整列含簽名欄一起算不適用；衛教教材另計案級民眾簽名 1 單位）。
  * v1.89.74：父項子項目全部勾不適用時該列簽名欄免填（不計分母、不進遺漏清單）；
  * 案級民眾簽名所屬項目 public-validity 勾不適用時案級簽名亦免填。
+ * v1.89.75：父項勾不適用時全部子項視同不適用（UI 切換由
+ * toggleChecklistNotApplicable 一併寫入；舊狀態父項已不適用、子項尚未跟著改
+ * 時，計分亦視同不適用，不進遺漏清單）。
  * 提案 Modal 以此判定送出鈕是否放行；confirmStepProgress 的 v4 分支亦走此
  * 函式，兩邊計分永遠一致。
  */
@@ -823,6 +870,19 @@ export function proposalChecklistProgress(args: {
       unit.canBeNotApplicable !== false
     )
       return true;
+    // v1.89.75：父項勾不適用時，子項視同不適用（舊狀態父項已不適用、子項
+    // 尚未跟著改時亦然；UI 切換時由 toggleChecklistNotApplicable 一併寫入）。
+    if (unit.parentId) {
+      const parentRow = stateById.get(unit.parentId);
+      const parentUnit = units.find((entry) => entry.id === unit.parentId);
+      if (
+        parentRow?.notApplicable === true &&
+        parentUnit &&
+        !parentUnit.required &&
+        parentUnit.canBeNotApplicable !== false
+      )
+        return true;
+    }
     return false;
   };
   // v1.89.74：子項目全勾不適用的列級簽名欄不計入進度分母、不算未完成、
