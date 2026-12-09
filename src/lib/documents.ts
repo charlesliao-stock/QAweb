@@ -18,7 +18,8 @@
  *   （修訂日期或制定日期）＋修訂間隔月數。
  *   批次匯入（匯入時登錄資料及版本，版本快照全文一併寫入）。
  * - 第 6 期（2026-12-04，T5 未定，先做「只列管、不擋」）：閱讀簽收，
- *   完成度以「人×版本」追蹤。
+ *   完成度以「人×版本」追蹤；v1.89.62 起整功能移除（helper 已刪，
+ *   guidelineDocReceipts 舊資料與規則層保留，不動資料庫）。
  * - 第 3 期（2026-12-03，版本凍結）：正式文件核准時寫入
  *   guidelineDocs/{id}/versions/{版號} 全文快照（append-only）；
  *   正式文件修訂須走「發起修訂→草稿→送審（附舊版快照全文與新舊
@@ -26,7 +27,7 @@
  *   指標改版的三元組凍結見 src/lib/indicators.ts 的 pickFrozenAuditForm
  *   與 src/features/ReviewExecutePage.tsx 的凍結讀取。
  */
-import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where } from "./db";
+import { collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc } from "./db";
 import { getFirebaseDb } from "./firebase";
 import { logAudit } from "./audit";
 import type { LinkedIndicatorReminder } from "./reviewCases";
@@ -4376,153 +4377,6 @@ export async function deleteGuidelineDoc(
   });
   return { versionsDeleted };
 }
-
-
-/* ------------------------------------------------------------------ */
-/* 第 6 期：閱讀簽收（T5 未定，先做「只列管、不擋」）                  */
-/* ------------------------------------------------------------------ */
-
-/**
- * 第 6 期規則（T5 未定）：
- * - 文件生效（列正式文件）後，適用人員簽收；完成度以「人×版本」追蹤，
- *   不是只追蹤文件標題（同一文件改版後，舊版簽收不算新版已簽收）。
- * - 簽收範圍與未完成處置未定案（T5）：先做「只列管、不擋」——簽收逾期
- *   只列在未簽收清單，不擋審查、不擋使用、不擋文件本身；不寫死全員 14 天。
- * - 適用人員＝適用單位範圍內的人員（全院＝全部人員，指定單位＝該單位人員）；
- *   人員名單以 users 集合為準，頁面開啟內頁時才載入（不做後台派案）。
- * - 簽收方式三種並列（系統簽核／手機／平板簽名／輸入記名，T4-4 定案「都可以」）；
- *   簽收紀錄 append-only（簽收後不可改寫，管理員刪除重簽除外，見規則層）。
- */
-export const RECEIPTS_COLLECTION = "guidelineDocReceipts";
-
-/** 閱讀簽收一筆（人×版本；id＝文件 id＋版次＋職編，同一人同一版只一筆）。 */
-export interface DocumentReceipt {
-  id: string;
-  docId: string;
-  code: string;
-  name: string;
-  version: string;
-  staffId: string;
-  staffName: string;
-  unitCode: string;
-  method: "" | "系統簽核" | "手機／平板簽名" | "輸入記名";
-  signedAt: string;
-  note: string;
-}
-
-export function receiptIdFor(docId: string, version: string, staffId: string): string {
-  return `${docId}__${version}__${staffId}`;
-}
-
-/** 簽收對象（純函式）：適用範圍內的人員；全院＝全部，指定單位＝單位代碼在列者。 */
-export function receiptAudience(
-  doc: GuidelineDoc,
-  users: { staffId: string; name: string; unitCode: string }[],
-): { staffId: string; name: string; unitCode: string }[] {
-  if (doc.scope !== "指定單位") return users;
-  const codes = new Set(doc.scopeUnitCodes);
-  return users.filter((user) => codes.has(user.unitCode));
-}
-
-/** 簽收進度（人×版本）：已簽人數／應簽人數／未簽名單（列管用，不擋事）。 */
-export function receiptProgress(
-  audience: { staffId: string; name: string; unitCode: string }[],
-  receipts: DocumentReceipt[],
-): {
-  total: number;
-  signed: number;
-  pending: { staffId: string; name: string; unitCode: string }[];
-} {
-  const signedIds = new Set(receipts.map((item) => item.staffId));
-  const pending = audience.filter((user) => !signedIds.has(user.staffId));
-  return { total: audience.length, signed: audience.length - pending.length, pending };
-}
-
-/** 建簽收紀錄（純函式）：同一人同一版只一筆，重複簽收由呼叫端先查 receiptProgress 擋下。 */
-export function buildReceipt(
-  doc: GuidelineDoc,
-  user: { staffId: string; name: string; unitCode: string },
-  method: DocumentReceipt["method"],
-  note = "",
-): DocumentReceipt {
-  return {
-    id: receiptIdFor(doc.id, doc.version, user.staffId),
-    docId: doc.id,
-    code: doc.code,
-    name: doc.name,
-    version: doc.version,
-    staffId: user.staffId,
-    staffName: user.name,
-    unitCode: user.unitCode,
-    method,
-    signedAt: new Date().toISOString(),
-    note,
-  };
-}
-
-/** 簽收前置檢查（純函式）：正式文件才可簽收、須在適用範圍內、同一版不可重複簽收。 */
-export function canSignReceipt(
-  doc: GuidelineDoc,
-  user: { staffId: string; name: string; unitCode: string },
-  receipts: DocumentReceipt[],
-  method: string,
-): { ok: boolean; reason: string } {
-  if (doc.status !== "正式") return { ok: false, reason: "只有正式文件開放簽收。" };
-  const audience = receiptAudience(doc, [user]);
-  if (audience.length === 0) return { ok: false, reason: "此文件適用範圍不含你的單位，不用簽收。" };
-  if (method !== "系統簽核" && method !== "手機／平板簽名" && method !== "輸入記名") {
-    return { ok: false, reason: "請先選簽收方式（系統簽核／手機／平板簽名／輸入記名）。" };
-  }
-  if (receipts.some((item) => item.staffId === user.staffId && item.version === doc.version)) {
-    return { ok: false, reason: `此版 ${doc.version} 你已簽收，不可重複簽收。` };
-  }
-  return { ok: true, reason: "" };
-}
-
-export function normalizeReceipt(id: string, raw: unknown): DocumentReceipt {
-  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const method = asString(data.method);
-  return {
-    id,
-    docId: asString(data.docId),
-    code: asString(data.code),
-    name: asString(data.name),
-    version: asString(data.version, "v1.0"),
-    staffId: asString(data.staffId),
-    staffName: asString(data.staffName),
-    unitCode: asString(data.unitCode),
-    method:
-      method === "系統簽核" || method === "手機／平板簽名" || method === "輸入記名"
-        ? method
-        : "",
-    signedAt: asString(data.signedAt),
-    note: asString(data.note),
-  };
-}
-
-/** 讀取某份文件某版的簽收紀錄（人×版本；只讀該版，不含舊版簽收）。 */
-export async function loadReceiptsForDoc(docId: string, version: string): Promise<DocumentReceipt[]> {
-  const snapshot = await getDocs(
-    query(collection(db(), RECEIPTS_COLLECTION), where("docId", "==", docId), where("version", "==", version)),
-  );
-  return snapshot.docs.map((item) => normalizeReceipt(item.id, item.data()));
-}
-
-export async function saveReceipt(
-  item: DocumentReceipt,
-  actor: { id: string; name: string },
-): Promise<void> {
-  await setDoc(doc(db(), RECEIPTS_COLLECTION, item.id), { ...item }, { merge: true });
-  logAudit(db(), {
-    actor: actor.id,
-    actorName: actor.name,
-    action: "文件閱讀簽收",
-    targetType: "guidelineDocReceipt",
-    targetId: item.id,
-    detail: `${item.code}｜${item.name}｜${item.version}｜${item.staffName}｜${item.method}`,
-  });
-}
-
 
 export interface GuidelineDoc {
   id: string;

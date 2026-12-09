@@ -492,6 +492,14 @@
     "scripts/test-v1.89.61-linked-indicator-reminders.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.62-row-action-menu.mjs": {
+      "suite": "static",
+      "expect": "pass"
+    },
+    "scripts/test-v1.89.62-doc-detail-cleanup.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

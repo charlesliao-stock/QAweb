@@ -6,10 +6,11 @@
  *    （到期才派、已有進行中案件不重複派）、手動催繳只記軌跡。
  * 2. 第 5 期編號與匯入：編號沿用既有編號、重複編號改為覆蓋舊檔（v1.89.30 新檔蓋舊檔）、版次預設 v1.0、
  *    匯入成正式文件＋版本快照欄位齊全。
- * 3. 第 6 期閱讀簽收：適用範圍篩選、人×版本進度、同一版不可重複簽收、
- *    非正式文件不可簽收。
+ * 3. 第 6 期閱讀簽收：v1.89.62 起整功能移除（documents.ts 簽收 helper
+ *    與文件頁閱讀簽收區塊皆刪；firestore.rules／Supabase RLS 的
+ *    guidelineDocReceipts 規則層保留，舊資料不動）。
  * 4. 靜態接線：新集合規則層放行（Firestore rules＋Supabase RLS）、
- *    文件頁有定期修審／批次匯入／閱讀簽收區塊。
+ *    文件頁有定期修審／批次匯入區塊（閱讀簽收已於 v1.89.62 移除）。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -38,7 +39,7 @@ const { build } = await import(
 writeFileSync(
   "/tmp/documents-phases4-6-test.ts",
   `export { pickLegacyFrozenAuditForm, parseTimestampMs } from "${ROOT}/src/lib/indicators";\n` +
-  `export { reviewDueDates, reviewDueState, reviewDueStatus, dueReviewDocs, buildReviewCase, shouldAutoAssign, autoAssignReviewCases, manualRemindReviewCase, completeReviewCase, refreshReviewCaseStatus, parseGuidelineDocImportRows, buildImportedGuidelineDoc, documentImportTemplateRows, receiptAudience, receiptProgress, buildReceipt, canSignReceipt, emptyGuidelineDoc, DEFAULT_DOCUMENT_REVIEW_SETTINGS } from "${ROOT}/src/lib/documents";`,
+  `export { reviewDueDates, reviewDueState, reviewDueStatus, dueReviewDocs, buildReviewCase, shouldAutoAssign, autoAssignReviewCases, manualRemindReviewCase, completeReviewCase, refreshReviewCaseStatus, parseGuidelineDocImportRows, buildImportedGuidelineDoc, documentImportTemplateRows, emptyGuidelineDoc, DEFAULT_DOCUMENT_REVIEW_SETTINGS } from "${ROOT}/src/lib/documents";`,
 );
 await build({
   entryPoints: ["/tmp/documents-phases4-6-test.ts"],
@@ -234,40 +235,20 @@ check("第 5 期：匯入成正式文件，版次於匯入時登錄、軌跡記�
   if (!doc.history.some((entry) => entry.action === "批次匯入")) throw new Error("軌跡應記批次匯入");
 });
 
-/* ---------------- 3. 第 6 期閱讀簽收 ---------------- */
+/* ---------------- 3. 第 6 期閱讀簽收（v1.89.62 已移除） ---------------- */
 
-const users = [
-  { staffId: "N1", name: "護理師甲", unitCode: "9B" },
-  { staffId: "N2", name: "護理師乙", unitCode: "9C" },
-  { staffId: "N3", name: "護理師丙", unitCode: "9B" },
-];
-
-check("第 6 期：適用範圍篩選——全院全員，指定單位只列該單位人員", () => {
-  if (lib.receiptAudience(makeDoc(), users).length !== 3) throw new Error("全院應含全部人員");
-  const scoped = lib.receiptAudience(makeDoc({ scope: "指定單位", scopeUnitCodes: ["9B"] }), users);
-  if (scoped.length !== 2) throw new Error("指定單位應只列 9B 人員");
+check("第 6 期已移除：documents.ts 無簽收 helper、文件頁無閱讀簽收區塊", () => {
+  const libSrc = readFileSync(resolve(ROOT, "src/lib/documents.ts"), "utf8");
+  for (const name of ["receiptAudience", "receiptProgress", "buildReceipt", "canSignReceipt", "loadReceiptsForDoc", "saveReceipt", "RECEIPTS_COLLECTION", "DocumentReceipt"]) {
+    if (libSrc.includes(name)) throw new Error(`documents.ts 不應再有 ${name}`);
+  }
+  const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
+  if (page.includes("閱讀簽收（") || page.includes("signReceipt") || page.includes("loadReceiptsForDoc")) {
+    throw new Error("文件頁不應再有閱讀簽收區塊或簽收接線");
+  }
 });
 
-check("第 6 期：人×版本進度——已簽／未簽分開，同一版不可重複簽收", () => {
-  const doc = makeDoc();
-  const receipt = lib.buildReceipt(doc, users[0], "系統簽核");
-  if (receipt.id !== "gd-1__v1.0__N1") throw new Error(`簽收 id 應為文件＋版次＋職編，實為 ${receipt.id}`);
-  if (receipt.version !== "v1.0") throw new Error("簽收應記版次");
-  const progress = lib.receiptProgress(users, [receipt]);
-  if (progress.total !== 3 || progress.signed !== 1 || progress.pending.length !== 2) {
-    throw new Error(`進度應為 1／3、未簽 2 人，實為 ${progress.signed}／${progress.total}、未簽 ${progress.pending.length} 人`);
-  }
-  if (!lib.canSignReceipt(doc, users[1], [receipt], "輸入記名").ok) throw new Error("未簽者應可簽收");
-  if (lib.canSignReceipt(doc, users[0], [receipt], "系統簽核").ok) throw new Error("同一版已簽收不可重複簽收");
-  if (lib.canSignReceipt(doc, users[1], [receipt], "").ok) throw new Error("未選簽收方式不可簽收");
-  if (lib.canSignReceipt(makeDoc({ status: "草稿" }), users[1], [], "系統簽核").ok) {
-    throw new Error("非正式文件不可簽收");
-  }
-  const scoped = makeDoc({ scope: "指定單位", scopeUnitCodes: ["9B"] });
-  if (lib.canSignReceipt(scoped, users[1], [], "系統簽核").ok) throw new Error("適用範圍外不須簽收");
-});
-
-check("靜態接線：新集合規則層放行、文件頁有定期修審／批次匯入／閱讀簽收區塊", () => {
+check("靜態接線：新集合規則層放行、文件頁有定期修審／批次匯入區塊（閱讀簽收已移除）", () => {
   const rules = readFileSync(resolve(ROOT, "firestore.rules"), "utf8");
   if (!rules.includes("match /guidelineDocReviews/{id}")) throw new Error("firestore.rules 應放行 guidelineDocReviews");
   if (!rules.includes("match /guidelineDocReceipts/{id}")) throw new Error("firestore.rules 應放行 guidelineDocReceipts");
@@ -281,9 +262,8 @@ check("靜態接線：新集合規則層放行、文件頁有定期修審／批�
   const page = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   if (!page.includes("定期修審")) throw new Error("文件頁應有定期修審區塊");
   if (!page.includes("批次匯入")) throw new Error("文件頁應有批次匯入區塊");
-  if (!page.includes("閱讀簽收")) throw new Error("文件頁應有閱讀簽收區塊");
-  if (!page.includes("loadReviewCases") || !page.includes("loadReceiptsForDoc")) {
-    throw new Error("文件頁應載入審閱案與簽收紀錄");
+  if (!page.includes("loadReviewCases")) {
+    throw new Error("文件頁應載入審閱案");
   }
   const exec = readFileSync(resolve(ROOT, "src/features/ReviewExecutePage.tsx"), "utf8");
   if (!exec.includes("pickLegacyFrozenAuditForm")) throw new Error("執行頁舊任務應走沿用舊版選題");

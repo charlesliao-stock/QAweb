@@ -900,6 +900,37 @@ th[aria-sort="descending"] .th-sort .lucide {
 .indicator-overview-table .data-table tbody tr:hover td {
   background: #f6f9fa;
 }
+/* 指標總覽：操作欄凍結右欄（v1.89.62；比照文件管理 .doc-col-actions）。
+ * 12 欄自然寬約 1700px 超過容器寬時，操作欄（約 110px）原本被裁在右緣之外、
+ * 要往右捲才看得到（截圖每列最右邊的鉛筆是備註欄的「編輯備註」，不是操作鈕）；
+ * 凍結後表格再怎麼橫捲，操作按鈕永遠釘在右緣。只凍右欄（勾選欄不動，
+ * 沿用 v1.89.38 不 sticky）；表頭同步凍結（th 亦 sticky right，角落格 z-index 4）。
+ * 注意：portal 化只解決「選單被蓋住」，不能解決「觸發鈕本身被捲出視野」，兩者併做。
+ * 底色須跟斑馬紋／hover 一致，否則凍結格會透出捲動中的欄位：奇數列白底、
+ * 偶數列 #fbfcfc、hover #f6f9fa。 */
+.indicator-overview-table .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.indicator-overview-table .indicator-overview-col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -1px 0 0 #edf0f1;
+}
+.indicator-overview-table thead .indicator-overview-col-actions {
+  z-index: 4;
+}
+.indicator-overview-table .data-table tbody tr td.indicator-overview-col-actions {
+  background: #fff;
+}
+.indicator-overview-table .data-table tbody tr:nth-child(even) td.indicator-overview-col-actions {
+  background: #fbfcfc;
+}
+.indicator-overview-table .data-table tbody tr:hover td.indicator-overview-col-actions {
+  background: #f6f9fa;
+}
 .indicator-overview-code {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

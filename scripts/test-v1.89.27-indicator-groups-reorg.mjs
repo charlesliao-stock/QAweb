@@ -410,7 +410,10 @@ check("指標管理頁：11 欄順序（無子類）、統計卡、五篩選草�
   const heads = ["編號", "名稱", "負責單位", "負責人", "制定日期", "修訂日期", "審閱日期", "修審排程", "狀態", "備註", "操作"];
   let lastAt = -1;
   for (const h of heads) {
-    const at = page.indexOf(`<th>${h}</th>`);
+    // v1.89.62：操作欄加凍結 class（<th className="indicator-overview-col-actions">），
+    // 表頭仍為 11 欄、順序不變；比對時容許 th 帶屬性。
+    const m = page.match(new RegExp(`<th(\\s[^>]*)?>${h}</th>`));
+    const at = m?.index ?? -1;
     assert(at > lastAt, `清單表頭應依序含「${h}」欄（11 欄）`);
     lastAt = at;
   }

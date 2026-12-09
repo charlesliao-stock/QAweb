@@ -513,9 +513,12 @@ check("接線（靜態）：三檔含 v2 入口與按鈕文字", () => {
   assert(!settings.includes("恢復預設五關"), "舊子類編輯器已移除，不應再有恢復預設五關");
   const docsPage = readFileSync(resolve(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
   assert(docsPage.includes("提出制定"), "文件清單操作選單應有提出制定");
-  assert(docsPage.includes("本次建案負責品管組"), "提出 modal 應有本次建案負責組別改選");
-  assert(docsPage.includes("reviewFormGroupSource"), "提出 modal 應顯示負責組別來源");
-  assert(docsPage.includes("提出制定審查表"), "內頁草稿送審鈕應改為提出制定審查表");
+  // v1.89.62：內頁審核流程區塊與提案視窗負責組／小組顯示皆移除——
+  // modal 不再有負責組別改選／來源顯示，內頁不再有「提出制定審查表」鈕
+  //（草稿改走清單操作選單「提出制定」）；解析與建案邏輯不變。
+  assert(!docsPage.includes("本次建案負責品管組"), "v1.89.62 起提案 modal 不應再有負責品管組改選");
+  assert(!docsPage.includes("reviewFormGroupSource"), "v1.89.62 起提案 modal 不應再顯示負責組別來源");
+  assert(!docsPage.includes(">提出制定審查表</button>"), "v1.89.62 起內頁不應再有提出制定審查表按鈕");
   // v1.89.50：設定改為獨立設定頁；子類流程設定器未傳 groups 時自行讀取
   // groups 集合（見 SubCategoryFlowSettings 內部載入），負責組別下拉仍可用。
   assert(settings.includes('loadRefCollection("groups")'), "子類流程設定器未傳 groups 時應自行讀取 groups 集合");

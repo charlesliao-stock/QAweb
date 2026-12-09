@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
   type SelectHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ArrowDown,
@@ -460,7 +462,11 @@ export function FilterPanel({
 
 /** 列表每列的「操作」下拉選單（2026-12-05：指標管理五項操作、文件管理
  * 編輯／修訂／廢止皆收進下拉，不再平鋪）。選單以 fixed 定位跟著按鈕走，
- * 不受表格捲動容器裁切；點選項目／點外部／按 Esc／捲動／改尺寸即關閉。 */
+ * 不受表格捲動容器裁切；點選項目／點外部／按 Esc／捲動／改尺寸即關閉。
+ * v1.89.62：選單＋遮罩經 createPortal 掛到 document.body，脫離操作欄
+ * sticky td（z-index 2）的 stacking context，不再被下列表格列或表頭蓋住；
+ * 遮罩真正蓋住全視窗，點別列按鈕先關舊選單；另以全域事件單例化（開一個
+ * 關其他）當雙保險。 */
 export interface RowActionMenuItem {
   label: string;
   disabled?: boolean;
@@ -472,6 +478,27 @@ export interface RowActionMenuItem {
   onSelect: () => void;
 }
 
+/** RowActionMenu 單例事件（v1.89.62）：任一選單開啟時廣播，其他已開的
+ * 選單收到即關閉。遮罩已由 portal 蓋住全視窗、點別列按鈕先關舊選單，
+ * 此事件為雙保險（防遮罩未攔截到的開啟路徑同時開兩個）。 */
+export const ROW_ACTION_MENU_OPEN_EVENT = "row-action-menu:open";
+
+/** 選單實際高度（v1.89.62）：每項 36px＋每組分組標題 28px＋上下 padding 8px。
+ * 分組標題只在同組第一項前顯示一次，連續同組不重複計（總覽選單 10 項＋1 組
+ * ＝396px，舊算法 368px 會晚約 28px 才翻轉）。 */
+export function rowActionMenuHeight(items: RowActionMenuItem[]): number {
+  let groupTitles = 0;
+  for (let index = 0; index < items.length; index++) {
+    if (
+      items[index].group &&
+      (index === 0 || items[index - 1].group !== items[index].group)
+    ) {
+      groupTitles++;
+    }
+  }
+  return items.length * 36 + groupTitles * 28 + 8;
+}
+
 export function RowActionMenu({
   label = "操作",
   items,
@@ -481,6 +508,7 @@ export function RowActionMenu({
 }) {
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     if (!anchor) return;
@@ -488,15 +516,20 @@ export function RowActionMenu({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
+    const onOtherOpen = (e: Event) => {
+      if ((e as CustomEvent<{ id: string }>).detail?.id !== menuId) close();
+    };
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     window.addEventListener("keydown", onKey);
+    window.addEventListener(ROW_ACTION_MENU_OPEN_EVENT, onOtherOpen);
     return () => {
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener(ROW_ACTION_MENU_OPEN_EVENT, onOtherOpen);
     };
-  }, [anchor]);
+  }, [anchor, menuId]);
 
   const toggle = () => {
     if (anchor) {
@@ -506,11 +539,14 @@ export function RowActionMenu({
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const menuWidth = 160;
-    const menuHeight = items.length * 36 + 8;
+    const menuHeight = rowActionMenuHeight(items);
     let top = rect.bottom + 4;
     if (top + menuHeight > window.innerHeight - 8) {
       top = Math.max(8, rect.top - menuHeight - 4);
     }
+    window.dispatchEvent(
+      new CustomEvent(ROW_ACTION_MENU_OPEN_EVENT, { detail: { id: menuId } }),
+    );
     setAnchor({
       top,
       left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
@@ -530,48 +566,50 @@ export function RowActionMenu({
         {label}
         <ChevronDown size={14} />
       </button>
-      {anchor && (
-        <>
-          <button
-            type="button"
-            className="row-action-menu-backdrop"
-            aria-label="關閉操作選單"
-            onClick={() => setAnchor(null)}
-          />
-          <div
-            className="row-action-menu"
-            role="menu"
-            style={{ top: anchor.top, left: anchor.left }}
-          >
-            {items.map((item, index) => {
-              const showGroup =
-                item.group && (index === 0 || items[index - 1].group !== item.group);
-              return (
-                <span key={item.label} className="row-action-menu-group-wrap">
-                  {showGroup && (
-                    <span className="row-action-menu-group" role="presentation">
-                      {item.group}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={`row-action-menu-item${item.danger ? " danger" : ""}`}
-                    disabled={item.disabled}
-                    title={item.title ?? (item.disabled ? "" : undefined)}
-                    onClick={() => {
-                      setAnchor(null);
-                      item.onSelect();
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        </>
-      )}
+      {anchor &&
+        createPortal(
+          <>
+            <button
+              type="button"
+              className="row-action-menu-backdrop"
+              aria-label="關閉操作選單"
+              onClick={() => setAnchor(null)}
+            />
+            <div
+              className="row-action-menu"
+              role="menu"
+              style={{ top: anchor.top, left: anchor.left }}
+            >
+              {items.map((item, index) => {
+                const showGroup =
+                  item.group && (index === 0 || items[index - 1].group !== item.group);
+                return (
+                  <span key={item.label} className="row-action-menu-group-wrap">
+                    {showGroup && (
+                      <span className="row-action-menu-group" role="presentation">
+                        {item.group}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`row-action-menu-item${item.danger ? " danger" : ""}`}
+                      disabled={item.disabled}
+                      title={item.title ?? (item.disabled ? "" : undefined)}
+                      onClick={() => {
+                        setAnchor(null);
+                        item.onSelect();
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          </>,
+          document.body,
+        )}
     </span>
   );
 }

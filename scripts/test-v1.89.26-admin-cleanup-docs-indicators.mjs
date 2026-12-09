@@ -302,7 +302,10 @@ const dbLib = src("src/lib/db.ts");
 check("靜態：集合名稱與權威來源一致（未猜集合名）", () => {
   assert(src("src/lib/documents.ts").includes('DOCUMENTS_COLLECTION = "guidelineDocs"'), "guidelineDocs");
   assert(src("src/lib/documents.ts").includes('REVIEW_CASES_COLLECTION = "guidelineDocReviews"'), "guidelineDocReviews");
-  assert(src("src/lib/documents.ts").includes('RECEIPTS_COLLECTION = "guidelineDocReceipts"'), "guidelineDocReceipts");
+  // v1.89.62：閱讀簽收整功能移除，documents.ts 的 RECEIPTS_COLLECTION 已刪；
+  // guidelineDocReceipts 集合名權威來源改為清理掃描模組（仍讀舊簽收資料）＋規則層。
+  assert(src("src/lib/adminCleanupScan.ts").includes('DOC_RECEIPTS_COLLECTION = "guidelineDocReceipts"'), "guidelineDocReceipts");
+  assert(src("firestore.rules").includes("match /guidelineDocReceipts/{id}"), "rules 仍放行 guidelineDocReceipts");
   assert(src("firestore.rules").includes("match /guidelineDocs/{id}/versions/{vid}"), "rules 有文件 versions");
   assert(src("firestore.rules").includes("match /indicators/{id}/versions/{vid}"), "rules 有指標 versions");
   assert(src("src/lib/scheduling.ts").includes('"indicatorYearSchedules"'), "indicatorYearSchedules");

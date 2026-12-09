@@ -596,11 +596,13 @@ check("核准閘門未擅改：canDecideCaseStep／decideCaseStep 仍不檢查 w
   assert(!reviewCases.includes("publishable"), "reviewCases 不得引用 publishable（未改硬擋）");
 });
 
-check("submitDoc 死碼已刪：修訂草稿只走 openReviewForm，不再重算修訂 diff", () => {
+check("submitDoc 已刪：修訂草稿改走清單「發起修訂」重提，不再重算修訂 diff", () => {
   const docs = readFileSync(join(ROOT, "src/features/DocumentsPage.tsx"), "utf8");
-  assert(docs.includes('if (selected.revisionOfVersion) { openReviewForm(selected, "修訂"); return; }'), "修訂草稿仍應轉開審查表");
+  assert(!docs.includes("const submitDoc"), "v1.89.62 起內頁審核流程區塊與 submitDoc 一併移除");
   assert(!docs.includes("僅重新送審"), "submitDoc 內 unreachable 的修訂 diff 死碼應已刪除");
-  assert((docs.match(/if \(selected\.revisionOfVersion\)/g) ?? []).length === 1, "submitDoc 內 revisionOfVersion 判斷應只剩提前返回的一處");
+  // 修訂草稿（被退回，revisionOfVersion 有值）重提：reviewGuard 放行，模型層亦接受。
+  assert(docs.includes('if (kind === "修訂" && item.revisionOfVersion) return "";'), "修訂草稿應可由清單「發起修訂」重提");
+  assert(docs.includes('label: "發起修訂"'), "清單操作選單應有「發起修訂」");
 });
 
 console.log(`\nPASS ${pass} checks`);

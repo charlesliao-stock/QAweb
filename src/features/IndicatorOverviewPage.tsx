@@ -159,7 +159,6 @@ export function IndicatorOverviewPage({
 
   const [rows, setRows] = useState<OverviewRow[]>([]);
   const [groups, setGroups] = useState<Array<{ id: string; name: string }>>([]);
-  const [workGroups, setWorkGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [users, setUsers] = useState<OrgUserInput[]>([]);
   const [approvalCases, setApprovalCases] = useState<ReviewCase[]>([]);
   const [settings, setSettings] = useState<DocumentApprovalSettings | null>(null);
@@ -339,16 +338,14 @@ export function IndicatorOverviewPage({
         if (cancelled) return;
         const groupName = new Map<string, string>();
         const groupList: Array<{ id: string; name: string }> = [];
-        const workGroupList: Array<{ id: string; name: string }> = [];
         gSnap.docs.forEach((d) => {
           const data = d.data() as Record<string, unknown>;
           const name =
             typeof data.name === "string" && data.name
               ? (data.name as string)
               : d.id;
-          // 工作小組（有 parentGroupId）不混進品管組清單，另存清單供審查表顯示。
+          // 工作小組（有 parentGroupId）不混進品管組清單。
           if (typeof data.parentGroupId === "string" && data.parentGroupId) {
-            workGroupList.push({ id: d.id, name });
             return;
           }
           groupName.set(d.id, name);
@@ -356,7 +353,6 @@ export function IndicatorOverviewPage({
         });
         groupList.sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
         setGroups(groupList);
-        setWorkGroups(workGroupList);
         const userList: OrgUserInput[] = uSnap.docs.map((entry) => {
           const data = entry.data() as Record<string, unknown>;
           return {
@@ -1302,7 +1298,7 @@ export function IndicatorOverviewPage({
                   <th>修審排程</th>
                   <th>狀態</th>
                   <th>備註</th>
-                  <th>操作</th>
+                  <th className="indicator-overview-col-actions">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1336,7 +1332,7 @@ export function IndicatorOverviewPage({
                     <td>{renderSchedule(row)}</td>
                     <td>{renderStatus(row.status)}</td>
                     <td>{renderNoteCell(row)}</td>
-                    <td>{renderActions(row)}</td>
+                    <td className="indicator-overview-col-actions">{renderActions(row)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1474,7 +1470,7 @@ export function IndicatorOverviewPage({
         </Modal>
       )}
 
-      {/* 審查表 Modal（提出制定／審閱／修訂／廢止；申請項目與負責組／小組自動帶入）。
+      {/* 審查表 Modal（提出制定／審閱／修訂／廢止；負責組／小組取指標主檔、送出時原樣寫入案件，v1.89.62 起 modal 不顯示）。
           v1.89.45 包 C：專家自選 2 位（廢止案除外；制定 1 位，v1.89.61 Q4 A）＋提出時夾帶送審檔案。 */}
       {reviewFormTarget && (
         <Modal
@@ -1487,10 +1483,7 @@ export function IndicatorOverviewPage({
             {reviewFormTarget.row.subCategory
               ? `子類 ${reviewFormTarget.row.subCategory} · `
               : ""}
-            版次 {reviewFormTarget.row.version} · 負責審核品管組{" "}
-            {reviewFormTarget.row.groupName || "—"} · 工作小組{" "}
-            {workGroups.find((g) => g.id === reviewFormTarget.row.reviewWorkGroupId)
-              ?.name || "—"}
+            版次 {reviewFormTarget.row.version}
           </p>
           <label className="form-field">
             {reviewFormTarget.kind === "修訂"

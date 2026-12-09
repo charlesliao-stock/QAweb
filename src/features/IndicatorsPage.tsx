@@ -9,12 +9,9 @@ import {
   useState,
 } from "react";
 import {
-  Ban,
-  Check,
   ChevronDown,
   ChevronUp,
   Download,
-  Pencil,
   Plus,
   Settings,
   Trash2,
@@ -30,6 +27,7 @@ import {
   LoadingState,
   Modal,
   PageHeading,
+  RowActionMenu,
   SectionTitle,
   SortableTh,
   FormSelect,
@@ -2652,39 +2650,45 @@ export function IndicatorsPage({
                         </td>
                         <td>
                           <div className={compact ? "row-actions row-actions-vertical" : undefined}>
-                          <button
-                            className="text-button"
-                            onClick={() => openEdit(row.id)}
-                          >
-                            <Pencil size={13} /> 編輯
-                          </button>{" "}
-                          {/* v1.45.0：操作列按狀態只顯示適用按鈕。
-                              草稿／送審／核准／退回／停用：[啟用]（僅具備啟用條件時）＋[刪除]；
-                              啟用：[停用]；啟用中不顯示 [啟用] 與 [刪除]（須先停用才能刪）。 */}
-                          {row.status !== "啟用" && row.canEnable && (
-                            <button
-                              className="text-button"
-                              onClick={() => handleEnable(row.id)}
-                            >
-                              <Check size={13} /> 啟用
-                            </button>
-                          )}{" "}
-                          {row.status === "啟用" && (
-                            <button
-                              className="text-button"
-                              onClick={() => handleDeactivate(row.id)}
-                            >
-                              <Ban size={13} /> 停用
-                            </button>
-                          )}{" "}
-                          {row.status !== "啟用" && (
-                            <button
-                              className="text-button"
-                              onClick={() => handleDelete(row.id)}
-                            >
-                              <Trash2 size={13} /> 刪除
-                            </button>
-                          )}
+                          {/* v1.89.62：操作收進 RowActionMenu 下拉（與總覽頁同一元件；
+                              選單＋遮罩 portal 到 body，不再被 sticky 操作欄裁切／蓋住）。
+                              四項與舊文字按鈕一致，依狀態與 canEnable 決定 disabled：
+                              草稿／送審／核准／退回／停用：啟用（僅具備啟用條件時可用）＋刪除；
+                              啟用：停用；啟用中啟用與刪除改為 disabled（須先停用才能刪）。
+                              無 canEdit 門檻（沿用總覽頁做法）。審查表入口不放內頁下拉，
+                              留在總覽頁操作選單與編輯表單的「提出制定審查表」按鈕。 */}
+                          <RowActionMenu
+                            items={[
+                              {
+                                label: "編輯",
+                                onSelect: () => openEdit(row.id),
+                              },
+                              {
+                                label: "啟用",
+                                disabled: row.status === "啟用" || !row.canEnable,
+                                title:
+                                  row.status === "啟用"
+                                    ? "此指標已啟用"
+                                    : row.canEnable
+                                      ? ""
+                                      : "此指標尚未完成基本資料與審核表，無法啟用",
+                                onSelect: () => handleEnable(row.id),
+                              },
+                              {
+                                label: "停用",
+                                disabled: row.status !== "啟用",
+                                title: row.status === "啟用" ? "" : "僅啟用狀態可停用",
+                                onSelect: () => handleDeactivate(row.id),
+                              },
+                              {
+                                label: "刪除",
+                                danger: true,
+                                disabled: row.status === "啟用",
+                                title: row.status === "啟用" ? "啟用中須先停用才能刪除" : "",
+                                onSelect: () => handleDelete(row.id),
+                              },
+                            ]}
+                          />
                           </div>
                         </td>
                       </tr>
