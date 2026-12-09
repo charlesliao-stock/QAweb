@@ -109,9 +109,9 @@ check("審核設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
 
 check("版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
+  assert(version.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\n${pass} checks passed`);

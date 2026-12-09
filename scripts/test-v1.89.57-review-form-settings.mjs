@@ -149,7 +149,7 @@ check("2. 移出：審核設定頁剩三區，無第 6 區、無舊寫入", () =
   has(reviewSettingsPage, "負責小組", "審核設定頁應有負責小組區");
   lacks(reviewSettingsPage, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區（v1.89.63 已移除）");
   lacks(reviewSettingsPage, "<h2>每類別審核關卡</h2>", "審核設定頁不應再有每類別審核關卡區（v1.89.63 已移除）");
-  has(reviewSettingsPage, "指標送審方式", "審核設定頁應有指標送審方式區");
+  lacks(reviewSettingsPage, "<h2>指標送審方式</h2>", "審核設定頁不應再有指標送審方式區（v1.89.66 已移除）");
   has(reviewSettingsPage, "修審提醒設定", "審核設定頁應有修審提醒單一設定區");
   lacks(reviewSettingsPage, "<h2>審核表設定</h2>", "審核設定頁不應再有審核表設定區（已移出為獨立頁）");
   lacks(reviewSettingsPage, "openCheckModal", "審核設定頁不應再有審核表彈窗開啟函式");
@@ -434,8 +434,8 @@ check("10. 關卡沿用現行解析：矩陣列不帶關卡；建案關卡改走
 
 /* ---------- 11. 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);

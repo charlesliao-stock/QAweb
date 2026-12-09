@@ -1,12 +1,13 @@
 /**
  * 審核設定頁（v1.89.57，設定搬移：審核作業區唯一審核設定入口，僅管理員）。
- * 同一頁三區（順序即頁面順序；原第 2 區「審核流程公版」與第 3 區
+ * 同一頁兩區（順序即頁面順序；原第 2 區「審核流程公版」與第 3 區
  * 「每類別／每單位審核關卡」已於 v1.89.63 移除——公版改為獨立「審核流程設定」
- * 頁的共通流程模板，關卡設定移到「設定負責小組」內各類帶入模板後個別設定；
- * 舊的每類別流程設定不遷移，管理者須重新帶入模板設定）：
- * (1) 負責小組（現有，六類全列，SubCategoryFlowSettings，含各類帶入審核流程）。
- * (2) 指標送審方式（共用／分開、依品管組／依子類）。
- * (3) 修審提醒單一設定（Q2 A 合併後：文件與指標共用同一套 settings.review）。
+ * 頁的共通流程模板，關卡設定移到「設定負責小組」內各類審核流程設定；
+ * 舊的每類別流程設定不遷移，管理者須重新帶入模板設定；
+ * v1.89.66：「指標送審方式」區已移除——指標流程已在六大類的審核流程
+ * 設定內各自設定，不再另設共用／分開）：
+ * (1) 負責小組（現有，六類全列，SubCategoryFlowSettings，含各類審核流程設定）。
+ * (2) 修審提醒單一設定（Q2 A 合併後：文件與指標共用同一套 settings.review）。
  * 五關呈現（wizard steps）現寫死於 reviewFormWizard.ts，不可編，僅決定關鏈可編。
  * 各區儲存一律走 updateApprovalSettings 欄位級合併寫入（先讀最新值再合併），
  * 不得以頁面舊快照覆寫他人欄位（§4.2）。入口僅管理員（權限鍵 page.admin；
@@ -17,15 +18,12 @@ import { PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { usePermissions } from "../lib/usePermissions";
 import {
-  DEFAULT_INDICATOR_APPROVAL_SETTINGS,
   formatRemindDaysBefore,
   loadApprovalSettings,
   normalizePerCategoryReviewReminder,
   parseRemindDaysBefore,
   updateApprovalSettings,
   type DocumentApprovalSettings,
-  type IndicatorApprovalMode,
-  type IndicatorApprovalSplitBy,
 } from "../lib/documents";
 import { toErrorMessage } from "../lib/errors";
 import SubCategoryFlowSettings from "./SubCategoryFlowSettings";
@@ -54,10 +52,7 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  // (2) 指標送審方式草稿
-  const [mode, setMode] = useState<IndicatorApprovalMode>("共用設定");
-  const [splitBy, setSplitBy] = useState<IndicatorApprovalSplitBy>("依品管組");
-  // (3) 修審提醒草稿
+  // (2) 修審提醒草稿
   const [reminder, setReminder] = useState<ReminderDraft>({
     daysText: "30",
     annualReviewMonths: 12,
@@ -71,9 +66,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
         const loaded = await loadApprovalSettings();
         if (cancelled) return;
         setSettings(loaded);
-        const indicator = loaded.indicator ?? { ...DEFAULT_INDICATOR_APPROVAL_SETTINGS };
-        setMode(indicator.mode);
-        setSplitBy(indicator.splitBy);
         setReminder(reminderDraftFrom(loaded));
       } catch (cause) {
         if (!cancelled) setError(toErrorMessage(cause, "審核設定載入失敗，請確認登入狀態與資料庫連線。"));
@@ -85,28 +77,6 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
       cancelled = true;
     };
   }, []);
-
-  const saveIndicatorMode = async () => {
-    if (!settings) return;
-    setSaving(true);
-    setError("");
-    try {
-      const next = await updateApprovalSettings(
-        { indicator: { mode, splitBy } },
-        { id: actorId, name: actorName },
-      );
-      setSettings(next);
-      onAction(
-        mode === "共用設定"
-          ? "指標送審方式已儲存（目前為共用設定，沿用文件同一套送審邏輯）"
-          : `指標送審方式已儲存（目前為分開設定，${splitBy}分開）`,
-      );
-    } catch (cause) {
-      setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const saveReminder = async () => {
     if (!settings) return;
@@ -159,7 +129,7 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
           {!loading && settings && (
             <>
               <p className="settings-note">
-                審核相關設定集中在此頁：負責小組（含各類帶入審核流程）、指標送審方式、修審提醒（文件與指標共用同一套）。改設定只影響新案，已送審案件照建案時快照走完。審核流程模板請見側邊欄「審核流程設定」。五關呈現（申請單位填寫、確認事項、專業審查1、專業審查2、行政審查）為固定流程，不可編輯。
+                審核相關設定集中在此頁：負責小組（含各類審核流程設定）、修審提醒（文件與指標共用同一套）。改設定只影響新案，已送審案件照建案時快照走完。審核流程模板請見側邊欄「審核流程設定」。五關呈現（申請單位填寫、確認事項、專業審查1、專業審查2、行政審查）為固定流程，不可編輯。
               </p>
 
               {/* (1) 負責小組 */}
@@ -176,50 +146,7 @@ export function ReviewSettingsPage({ onAction }: { onAction: (message: string) =
                 />
               </section>
 
-              {/* (2) 指標送審方式 */}
-              <section className="panel">
-                <h2>指標送審方式</h2>
-                <p className="settings-note">
-                  指標送審方式：共用設定沿用文件同一套；分開設定時依品管組或依子類區分送審對象。審核關卡請見「審核流程設定」與各類帶入的流程；舊的每單位關卡設定已不再於此頁編輯。
-                </p>
-                <div className="capa-form-grid two">
-                  <label className="form-field">
-                    送審設定方式
-                    <select
-                      className="text-input"
-                      value={mode}
-                      onChange={(event) => setMode(event.target.value as IndicatorApprovalMode)}
-                    >
-                      <option value="共用設定">共用設定（沿用文件同一套）</option>
-                      <option value="分開設定">分開設定</option>
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    分開設定的維度（分開設定時才生效）
-                    <select
-                      className="text-input"
-                      value={splitBy}
-                      disabled={mode !== "分開設定"}
-                      onChange={(event) => setSplitBy(event.target.value as IndicatorApprovalSplitBy)}
-                    >
-                      <option value="依品管組">依品管組</option>
-                      <option value="依子類">依子類</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="capa-action-bar">
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    onClick={() => void saveIndicatorMode()}
-                    disabled={saving}
-                  >
-                    {saving ? "儲存中…" : "儲存送審方式"}
-                  </button>
-                </div>
-              </section>
-
-              {/* (3) 修審提醒單一設定 */}
+              {/* (2) 修審提醒單一設定 */}
               <section className="panel">
                 <h2>修審提醒設定</h2>
                 <p className="settings-note">

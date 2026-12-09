@@ -207,10 +207,11 @@ check("5d. 修審提醒解析：單一設定為準，舊的每類別／每單位
 /* ---------- 5e. 送審設定彈窗 ---------- */
 // v1.89.56：送審設定已搬至審核設定頁；每類別／每單位一個方塊＋[設定審核關卡] 彈窗按鈕（負責小組另在同頁 (1) 區設定）。
 // v1.89.63：審核設定頁的公版區與每類別關卡區已移除；關卡設定改在設定負責小組
-// 內的「帶入審核流程」（從獨立「審核流程設定」共通模板複製一份再個別設定）。
-check("5e. 審核設定頁送審設定：每類別一個方塊，關卡在設定負責小組內帶入流程", () => {
+// 內的「審核流程設定」（從獨立「審核流程設定」共通模板複製一份再個別設定）。
+// v1.89.66：原「帶入審核流程」按鈕更名為「審核流程設定」。
+check("5e. 審核設定頁送審設定：每類別一個方塊，關卡在設定負責小組內審核流程設定", () => {
   const subCategoryFlowSettings = readFileSync(resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
-  has(subCategoryFlowSettings, "帶入審核流程", "設定負責小組內應有 [帶入審核流程] 按鈕");
+  has(subCategoryFlowSettings, "審核流程設定", "設定負責小組內應有 [審核流程設定] 按鈕（v1.89.66 更名）");
   has(subCategoryFlowSettings, "subcat-flow-grid", "送審設定應為每類別一個方塊");
   has(subCategoryFlowSettings, "ApprovalStepsEditor", "帶入後應沿用 ApprovalStepsEditor 設定審核關卡");
   has(reviewSettingsPage, "SubCategoryFlowSettings", "審核設定頁：應沿用 SubCategoryFlowSettings 設定負責小組");
@@ -223,8 +224,8 @@ check("5e. 審核設定頁送審設定：每類別一個方塊，關卡在設定
 
 /* ---------- 6. 版號 ---------- */
 check("6. 版號 v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
   assert(versionTs.includes('BUILD_DATE = "2026-12-09"'), "BUILD_DATE 應為 2026-12-09");
 });
 

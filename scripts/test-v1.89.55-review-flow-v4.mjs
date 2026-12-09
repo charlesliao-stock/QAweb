@@ -6,9 +6,9 @@
  *    品管組副召集人→品管組召集人→公告；制定 8 關（專家 2 位，v1.89.63 Q2 B）；廢止 4 關
  *    （行政鏈 only）；白名單含副召集人、仍可選副主任（副主任不在預設鏈）。
  * 2. 公版解析（Q8 B）：類別自訂模板優先於公版；未自訂依案由取公版。
- * 3. 指標分開設定生效（已知失效修復）：IndicatorOverviewPage 建案改走
- *    resolveIndicatorApprovalTemplateSteps，分開設定＋依品管組的自訂模板
- *    真的被讀到；共用設定退回公版。
+ * 3. 指標分開設定不再由解析器讀取（v1.89.66，已移除）：
+ *    指標一律走各類審核流程設定（resolveCategoryFlowSteps），
+ *    分開設定舊存值保留在資料裡、不再被讀到。
  * 4. Q2：影響範圍整欄刪除——v4 新案 impactScope 一律 ""、wizard 第 1 關
  *    不再要求、update 忽略舊值；v3 舊案相容保留。
  * 5. Q3：修訂內容整欄改選填——v4 修訂空修訂內容可建案、可清空；只有廢止
@@ -56,7 +56,7 @@ const { build } = await import(
 );
 writeFileSync(
   "/tmp/review-flow-v4-test.ts",
-  `export { DEFAULT_APPROVAL_TEMPLATE_STEPS, V3_APPROVAL_TEMPLATE_STEPS, V4_APPROVAL_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, V4_CREATE_TEMPLATE_STEPS, V4_ABOLISH_TEMPLATE_STEPS, V4_APPROVAL_TEMPLATE_STEP_KEYS, approvalTemplateStepKeysFor, cloneTemplateSteps, buildApprovalSteps, resolveApprovalTemplateSteps, resolveV4TemplateSteps, v4TemplateStepsForKind, deriveCategoryTemplateFromPublic, validateTemplateSteps, validateSubCategoryFlowSteps, resolveIndicatorApprovalTemplateSteps, emptyGuidelineDoc, templateKeyFor, isReviewMonthOpen, linkDocToIndicators, linkedIndicatorsForDoc, linkedIndicatorReminderTargets } from "${ROOT}/src/lib/documents";\n` +
+  `export { DEFAULT_APPROVAL_TEMPLATE_STEPS, V3_APPROVAL_TEMPLATE_STEPS, V4_APPROVAL_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, V4_CREATE_TEMPLATE_STEPS, V4_ABOLISH_TEMPLATE_STEPS, V4_APPROVAL_TEMPLATE_STEP_KEYS, approvalTemplateStepKeysFor, cloneTemplateSteps, buildApprovalSteps, resolveApprovalTemplateSteps, resolveV4TemplateSteps, v4TemplateStepsForKind, deriveCategoryTemplateFromPublic, validateTemplateSteps, validateSubCategoryFlowSteps, resolveCategoryFlowSteps, emptyGuidelineDoc, templateKeyFor, isReviewMonthOpen, linkDocToIndicators, linkedIndicatorsForDoc, linkedIndicatorReminderTargets } from "${ROOT}/src/lib/documents";\n` +
     `export { buildReviewCase, buildReviewCaseForDoc, buildReviewCaseForIndicator, assignCaseReviewer, startAbolishAdminReview, submitCaseToLeader, updateReviewCaseSubmission, canDecideCaseStep, decideCaseStep, requestCaseRevision, addCaseAttachment, currentCaseStepIndex, normalizeReviewCase, resolveExpertAssigneeDefaults, emptyExpertPick, OPEN_REVIEW_CASE_STATUSES } from "${ROOT}/src/lib/reviewCases";\n` +
     `export { buildApprovalScope, resolveStepAssigneeDefaults, stepHasCandidate, findExpertCandidates, findSupervisorForApplicant, findSupervisors } from "${ROOT}/src/lib/orgStructure";\n` +
     `export { resolveReviewFormTemplate, resolveWizardCheckItems, computeWizardProgress, isReviewFormReadyForLeader, V4_WIZARD_STEP_LABELS, WIZARD_STEP_LABELS } from "${ROOT}/src/lib/reviewFormWizard";\n`,
@@ -212,13 +212,15 @@ check("Q8 B：類別自訂模板優先於公版；未自訂依案由取公版", 
   assert(eq(lib.deriveCategoryTemplateFromPublic("修訂").map((s) => s.role), lib.V4_REVISION_TEMPLATE_STEPS.map((s) => s.role)), "套用公版應複製修訂鏈");
 });
 
-/* ---------------- 3. 指標分開設定生效 ---------------- */
+/* ---------------- 3. 指標分開設定不再由解析器讀取（v1.89.66） ---------------- */
 
-check("指標分開設定生效：依品管組自訂模板真的被讀到（已知失效修復）", () => {
+check("指標分開設定不再由解析器讀取：舊存值保留，走各類審核流程設定", () => {
   const splitSteps = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS);
   splitSteps.splice(5, 0, { phase: "行政審查", role: "副主任", enabled: true });
   const settings = {
-    templates: {},
+    categoryFlows: {},
+    reviewFlowTemplates: undefined,
+    publicTemplates: null,
     indicator: {
       mode: "分開設定",
       splitBy: "依品管組",
@@ -226,12 +228,10 @@ check("指標分開設定生效：依品管組自訂模板真的被讀到（已�
       templatesBySubCategory: {},
     },
   };
-  const resolved = lib.resolveIndicatorApprovalTemplateSteps(settings, { groupId: "g-ward", subCategory: "" });
-  assert(resolved.length === 9 && resolved.some((s) => s.role === "副主任"), "分開設定＋依品管組的自訂模板應被讀到");
-  const shared = lib.resolveIndicatorApprovalTemplateSteps(settings, { groupId: "g-other", subCategory: "" });
-  assert(shared.length === 8, "未設定的品管組應退回共用公版 8 關");
-  const sharedMode = lib.resolveIndicatorApprovalTemplateSteps({ templates: {}, indicator: { mode: "共用設定" } }, { groupId: "g-ward", subCategory: "" });
-  assert(sharedMode.length === 8, "共用設定應走公版 8 關");
+  const resolved = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
+  assert(resolved.length === 8 && !resolved.some((s) => s.role === "副主任"), "分開設定＋依品管組的自訂模板不應再被讀到，應退回修訂流程模板 8 關");
+  const abolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
+  assert(abolish.length === 4, "廢止應退回廢止流程模板 4 關");
 });
 
 /* ---------------- 4. Q2 影響範圍刪除 ---------------- */
@@ -477,9 +477,9 @@ check("UI：關卡編輯器 v4 白名單含副召集人；獨立流程設定頁�
 
 check("版號：v1.89.58", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.65"', "src/version.ts 應為 1.89.65");
+  has(version, '"1.89.66"', "src/version.ts 應為 1.89.66");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);

@@ -1286,13 +1286,14 @@ export function deriveCategoryTemplateFromPublic(
  * 審核流程先有一個共通的流程模板，再由各類帶入後個別設定。
  * - 流程模板：管理員在獨立「審核流程設定」頁新增／編輯／刪除，每個模板
  *   可設定關卡順序、關卡名稱、負責人員（品管組內的角色，下拉選取）。
- * - 各類流程：各類在「設定負責小組」內點「帶入審核流程」，從模板複製
+ * - 各類流程：各類在「設定負責小組」內點「審核流程設定」，從模板複製
  *   一份到該類自己改（深拷貝，Q6 A：模板改了不影響已帶入的；管理者
  *   手動同步各類，不做自動連動）。
  * - Q7 B：舊的每類別流程設定（settings.templates）不遷移，管理者要在
  *   新設定裡重新帶入模板再個別設定；進行中的案件照建案時快照走完。
  * 存檔位置：settings.reviewFlowTemplates（模板清單）＋
- * settings.categoryFlows[模板 key]（各類帶入後的流程）。
+ * settings.categoryFlows[模板 key]（各類帶入後的流程；v1.89.66 起每類
+ * 兩個獨立流程 { createReviseSteps, abolishSteps }）。
  */
 export type ReviewFlowKind = "制定" | "修訂" | "廢止";
 
@@ -1360,25 +1361,62 @@ export function normalizeReviewFlowTemplates(raw: unknown): ReviewFlowTemplate[]
 }
 
 /**
+ * 各類帶入的審核流程（v1.89.66）：每類各自設定兩個獨立流程——
+ * 制定／修訂流程（制定與修訂共用同一流程，預設 8 關、2 位專家）與
+ * 廢止流程（預設 4 關、行政鏈 only、無專家）。改 A 類的制定流程不影響
+ * A 類的廢止流程，也不影響 B 類；帶入時仍是複製語義（Q6 A）。
+ * 舊單一流程陣列（v1.89.63／64 存值）正規化時拆開：全為行政審查關者
+ * 視為廢止流程，其餘視為制定／修訂流程（標準 8 關流程含專業審查關，
+ * 廢止裁切後亦等於廢止模板，故預設行為不變；僅自訂的純行政鏈舊流程
+ * 會被歸到廢止流程，符合其關卡組成）。
+ */
+export interface CategoryFlowSetting {
+  /** 制定／修訂流程（制定與修訂共用，預設 8 關、2 位專家）。 */
+  createReviseSteps: DocumentApprovalTemplateStep[];
+  /** 廢止流程（預設 4 關、行政鏈 only、無專家）。 */
+  abolishSteps: DocumentApprovalTemplateStep[];
+}
+
+function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null {
+  if (Array.isArray(raw)) {
+    const steps = normalizeTemplateSteps(raw);
+    if (!steps) return null;
+    const abolishOnly = steps.length > 0 && steps.every((step) => step.phase === "行政審查");
+    return abolishOnly
+      ? { createReviseSteps: [], abolishSteps: steps }
+      : { createReviseSteps: steps, abolishSteps: [] };
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  return {
+    createReviseSteps: normalizeTemplateSteps(data.createReviseSteps) ?? [],
+    abolishSteps: normalizeTemplateSteps(data.abolishSteps) ?? [],
+  };
+}
+
+/**
  * 正規化各類帶入的流程（Q7 B：舊 settings.templates 不遷移進來，
  * 只認 categoryFlows 欄位本身；未存過時為空物件，各類皆未設定）。
+ * v1.89.66：每類改為 { createReviseSteps, abolishSteps } 兩個獨立流程。
  */
 export function normalizeCategoryFlows(
   raw: unknown,
-): Record<string, DocumentApprovalTemplateStep[]> {
-  const out: Record<string, DocumentApprovalTemplateStep[]> = {};
+): Record<string, CategoryFlowSetting> {
+  const out: Record<string, CategoryFlowSetting> = {};
   if (!raw || typeof raw !== "object") return out;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!key.trim()) continue;
-    const steps = normalizeTemplateSteps(value);
-    if (steps) out[key] = steps;
+    const setting = normalizeCategoryFlowSetting(value);
+    if (setting) out[key] = setting;
   }
   return out;
 }
 
 /**
- * 各類生效的審核流程（v1.89.63，供建案端接線用；Worker A 決定是否改用）：
- * 1. 該類有帶入流程（categoryFlows[模板 key]）→ 依案由裁切後回傳；
+ * 各類生效的審核流程（v1.89.63，供建案端接線用；v1.89.66 改為雙流程）：
+ * 1. 該類有帶入對應流程（categoryFlows[模板 key].createReviseSteps／
+ *    abolishSteps，依案由取其一）→ 直接回傳，不再裁切（兩流程已各自
+ *    按案由存好）；制定／修訂／審閱走制定／修訂流程，廢止走廢止流程；
  * 2. 未帶入 → 依案由取對應的流程模板（制定→制定流程、修訂／審閱→修訂流程、
  *    廢止→廢止流程），模板被刪光時退回 V4 常數／公版；
  * 3. 進行中的案件一律照建案時快照走完，不讀此函式。
@@ -1391,19 +1429,19 @@ export function resolveCategoryFlowSteps(
   kind: "審閱" | "修訂" | "廢止" | "制定" = "修訂",
 ): DocumentApprovalTemplateStep[] {
   const key = templateKeyFor(category, subCategory);
-  const stored = settings?.categoryFlows?.[key];
-  if (stored && stored.length > 0) {
-    const cut = v4TemplateStepsForKind(cloneTemplateSteps(stored), kind);
-    if (cut.length > 0) return cut;
-  }
+  const pickStored = (lookupKey: string): DocumentApprovalTemplateStep[] | null => {
+    const stored = settings?.categoryFlows?.[lookupKey];
+    if (!stored) return null;
+    const steps = kind === "廢止" ? stored.abolishSteps : stored.createReviseSteps;
+    return steps && steps.length > 0 ? cloneTemplateSteps(steps) : null;
+  };
+  const exact = pickStored(key);
+  if (exact) return exact;
   // v1.89.63：六類卡片以類別 key 存流程（指標＝「護理指標」，不帶子類）；
   // 指標子類（結構／過程／結果類）帶入時先找「類別／子類」，找不到再找類別 key。
   if (key !== category.trim()) {
-    const categoryStored = settings?.categoryFlows?.[category.trim()];
-    if (categoryStored && categoryStored.length > 0) {
-      const cut = v4TemplateStepsForKind(cloneTemplateSteps(categoryStored), kind);
-      if (cut.length > 0) return cut;
-    }
+    const byCategory = pickStored(category.trim());
+    if (byCategory) return byCategory;
   }
   const templates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
   const fallback = templates.find(
@@ -1821,8 +1859,9 @@ export function reviewSettingsForDoc(
  * - 品管組別不另設：共用「組織與人員管理」的品管組（兩邊同一份清單）。
  * - 子類可編輯增減，初始值為指標 3 子類（結構類／過程類／結果類），不混文件子類。
  * - 修審提醒（v1.89.51）：全體一致、只有單一設定（不分共用／分開單位）。
- * - 送審設定：共用設定＝沿用文件同一套 v3 邏輯；分開設定時依品管組或依子類
- *   各自一套關卡（templatesByGroup／templatesBySubCategory），未設定者沿用共用。
+ * - 送審設定：v1.89.66 起「共用／分開設定」已移除——指標流程在六大類的
+ *   審核流程設定內各自設定（見 resolveCategoryFlowSteps）；mode／splitBy／
+ *   templatesByGroup／templatesBySubCategory 舊存值保留在資料裡、解析器不再讀取。
  */
 export type IndicatorApprovalMode = "共用設定" | "分開設定";
 export type IndicatorApprovalSplitBy = "依品管組" | "依子類";
@@ -1836,6 +1875,8 @@ export interface IndicatorApprovalSettings {
   /** 舊版每分開單位修審提醒殘留（v1.89.50 存值），不再讀取，以 reviewReminder 為準。 */
   reviewReminders: Record<string, PerCategoryReviewReminder>;
   templatesByGroup: Record<string, DocumentApprovalTemplateStep[]>;
+  /** v1.89.66：舊存值保留在資料裡、解析器不再讀取（分開設定已移除，
+   * 新案一律走各類審核流程設定，見 resolveCategoryFlowSteps）。 */
   templatesBySubCategory: Record<string, DocumentApprovalTemplateStep[]>;
 }
 
@@ -1904,42 +1945,11 @@ export function normalizeIndicatorApprovalSettings(raw: unknown): IndicatorAppro
     : base.reviewReminders["共用設定"]
       ? { ...base.reviewReminders["共用設定"] }
       : { ...DEFAULT_PER_CATEGORY_REVIEW_REMINDER };
+  // v1.89.66：分開設定已移除，templatesByGroup／templatesBySubCategory
+  // 舊存值保留在資料裡（不刪除使用者已存的值），解析器不再讀取。
   base.templatesByGroup = normalizeIndicatorTemplates(data.templatesByGroup);
   base.templatesBySubCategory = normalizeIndicatorTemplates(data.templatesBySubCategory);
   return base;
-}
-
-/**
- * 指標送審關卡解析（執行面真的讀取分開設定）：
- * 共用設定 → 文件同一套 v3（護理指標類別模板，未設沿用 v3 預設八關）；
- * 分開設定＋依品管組 → templatesByGroup[品管組 id]，未設沿用共用；
- * 分開設定＋依子類 → templatesBySubCategory[子類]，未設沿用共用。
- */
-export function resolveIndicatorApprovalTemplateSteps(
-  settings: DocumentApprovalSettings | null | undefined,
-  args: { groupId: string; subCategory: string; kind?: "審閱" | "修訂" | "廢止" | "制定" },
-): DocumentApprovalTemplateStep[] {
-  const kind = args.kind ?? "修訂";
-  // v4 公版＋類別調整（Q8 B）：共用設定走 resolveV4TemplateSteps（類別模板優先於公版）。
-  const shared = resolveV4TemplateSteps(settings?.templates ?? {}, "護理指標", "", kind, settings?.publicTemplates);
-  const indicator = settings?.indicator;
-  if (!indicator || indicator.mode !== "分開設定") return shared;
-  const key = indicator.splitBy === "依子類" ? (args.subCategory ?? "").trim() : (args.groupId ?? "").trim();
-  if (!key) return shared;
-  const custom =
-    indicator.splitBy === "依子類"
-      ? indicator.templatesBySubCategory[key]
-      : indicator.templatesByGroup[key];
-  if (!custom || custom.length === 0) return shared;
-  const kept = cloneTemplateSteps(custom).filter((step) =>
-    new Set(approvalTemplateStepKeysFor("v4")).has(`${step.phase}／${step.role}`),
-  );
-  if (kept.length === 0) return shared;
-  // 只有裁切後為空才退回共用設定；缺核心關不丟棄已存設定（與
-  // resolveV4TemplateSteps 同理：核心關由編輯器儲存時檢核，v3 時代已存的
-  // 自訂模板在升級後不應無聲失效）。
-  const cut = v4TemplateStepsForKind(kept, kind);
-  return cut.length > 0 ? cut : shared;
 }
 
 /**
@@ -2017,11 +2027,13 @@ export interface DocumentApprovalSettings {
    */
   reviewFlowTemplates?: ReviewFlowTemplate[];
   /**
-   * 各類帶入的審核流程（v1.89.63）：模板 key → 該類自己的流程（從模板
-   * 深拷貝而來，模板改了不影響已帶入的；Q6 A）。Q7 B：舊 settings.templates
-   * 不遷移進來，未帶入的類為空，管理者須重新帶入模板設定。
+   * 各類帶入的審核流程（v1.89.63；v1.89.66 起每類兩個獨立流程）：
+   * 模板 key → 該類自己的流程 { createReviseSteps, abolishSteps }
+   * （從模板深拷貝而來，模板改了不影響已帶入的；Q6 A）。
+   * Q7 B：舊 settings.templates 不遷移進來，未帶入的類為空，管理者須重新帶入模板設定。
+   * v1.89.63／64 舊單一陣列存值正規化時拆開（全行政關→廢止流程，其餘→制定／修訂流程）。
    */
-  categoryFlows?: Record<string, DocumentApprovalTemplateStep[]>;
+  categoryFlows?: Record<string, CategoryFlowSetting>;
   /**
    * 審核表確認項目設定（v1.89.56，Q4 B）：模板 key → 可編確認項目清單
    * （文字可改寫、逐項可勾不適用開關）；缺 key 者沿用 Word 2024 預設清單

@@ -171,11 +171,11 @@ check("緊湊列樣式存在：切換鈕與展開編輯區有對應 CSS", () => 
   has(capaCss, ".approval-step-detail", "展開編輯區應有樣式");
 });
 
-/* ---------------- 5. 版號 1.89.65 ---------------- */
+/* ---------------- 5. 版號 1.89.66 ---------------- */
 
-check("版號升為 1.89.65：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.65"', "src/version.ts 應為 1.89.65");
-  has(packageJson, '"version": "1.89.65"', "package.json 應為 1.89.65");
+check("版號升為 1.89.66：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.66"', "src/version.ts 應為 1.89.66");
+  has(packageJson, '"version": "1.89.66"', "package.json 應為 1.89.66");
 });
 
 console.log(`\n${pass} checks passed`);

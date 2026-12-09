@@ -516,6 +516,10 @@
     "scripts/test-v1.89.65-health-edu-category-fix.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.66-two-flows-settings.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

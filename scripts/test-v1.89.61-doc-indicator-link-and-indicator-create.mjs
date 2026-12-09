@@ -61,7 +61,7 @@ const { build } = await import(
 );
 writeFileSync(
   "/tmp/doc-indicator-link-v18961-test.ts",
-  `export { MAX_DOC_LINKED_INDICATORS, validateLinkedIndicatorIds, resolveRevisionLinkedIndicatorIds, linkedDocsForIndicator, linkedIndicatorsForDoc, linkDocToIndicators, emptyGuidelineDoc, resolveIndicatorApprovalTemplateSteps, resolveV4TemplateSteps, V4_CREATE_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, cloneTemplateSteps } from "${ROOT}/src/lib/documents";\n` +
+  `export { MAX_DOC_LINKED_INDICATORS, validateLinkedIndicatorIds, resolveRevisionLinkedIndicatorIds, linkedDocsForIndicator, linkedIndicatorsForDoc, linkDocToIndicators, emptyGuidelineDoc, resolveCategoryFlowSteps, resolveV4TemplateSteps, V4_CREATE_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, cloneTemplateSteps } from "${ROOT}/src/lib/documents";\n` +
     `export { resolveEffectiveReviewCheckItems } from "${ROOT}/src/lib/reviewFormWizard";\n` +
     `export { buildReviewCaseForIndicator, buildReviewCaseForDoc, indicatorStatusAfterCaseEffect } from "${ROOT}/src/lib/reviewCases";\n`,
 );
@@ -187,11 +187,7 @@ check("4. 模型不變：linkDocToIndicators 回傳仍是 string[] 陣列", () =
 /* ---------- 5. 指標制定建案 ---------- */
 check("5. 指標制定建案：草稿可建（制定／指標／v4／專家 2 位）；非草稿與重複提案擋下", () => {
   lacks(reviewCasesTs, "指標制定不走審查表案", "舊制定阻擋文案應已移除");
-  const steps = lib.resolveIndicatorApprovalTemplateSteps(null, {
-    groupId: "g1",
-    subCategory: "結構類",
-    kind: "制定",
-  });
+  const steps = lib.resolveCategoryFlowSteps(null, "護理指標", "結構類", "制定");
   const built = lib.buildReviewCaseForIndicator(
     makeIndicator("草稿"),
     "制定",
@@ -236,11 +232,7 @@ check("5. 指標制定建案：草稿可建（制定／指標／v4／專家 2 �
 
 /* ---------- 5b. 修訂／審閱／廢止仍可建 ---------- */
 check("5b. 指標修訂／審閱／廢止仍可建；文件制定仍可建（不要動壞）", () => {
-  const reviseSteps = lib.resolveIndicatorApprovalTemplateSteps(null, {
-    groupId: "g1",
-    subCategory: "結構類",
-    kind: "修訂",
-  });
+  const reviseSteps = lib.resolveCategoryFlowSteps(null, "護理指標", "結構類", "修訂");
   const revised = lib.buildReviewCaseForIndicator(
     makeIndicator("啟用"),
     "修訂",
@@ -317,11 +309,7 @@ check("6. 指標制定生效：create effect → 啟用＋制定日期＝核准�
 
 /* ---------- 7. 模板 ---------- */
 check("7. 模板：無自訂用公版制定鏈（8 關、專家 2 位）；自訂模板不再裁切；修訂維持 2 位", () => {
-  const pub = lib.resolveIndicatorApprovalTemplateSteps(null, {
-    groupId: "",
-    subCategory: "",
-    kind: "制定",
-  });
+  const pub = lib.resolveCategoryFlowSteps(null, "護理指標", "", "制定");
   assert(pub.length === 8, `公版制定鏈應為 8 關，實際 ${pub.length} 關`);
   assert(expertCount(pub) === 2, "公版制定鏈專家應為 2 位");
   assert(
@@ -330,14 +318,26 @@ check("7. 模板：無自訂用公版制定鏈（8 關、專家 2 位）；自�
   );
   // 類別自訂模板存在時用模板的，不再裁切專家（v1.89.63 Q2 B：制定亦為 2 位；此處自訂為修訂鏈去尾一關，與預設不同故不被視為預設）。
   const custom = lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS).slice(0, 7);
-  const fromCustom = lib.resolveIndicatorApprovalTemplateSteps(
-    { templates: { "護理指標": custom } },
-    { groupId: "", subCategory: "", kind: "制定" },
+  const fromCustom = lib.resolveCategoryFlowSteps(
+    {
+      categoryFlows: {
+        "護理指標": { createReviseSteps: custom, abolishSteps: [] },
+      },
+    },
+    "護理指標",
+    "",
+    "制定",
   );
   assert(expertCount(fromCustom) === 2, "自訂模板制定案不再裁切專家，應為 2 位");
-  const reviseCustom = lib.resolveIndicatorApprovalTemplateSteps(
-    { templates: { "護理指標": custom } },
-    { groupId: "", subCategory: "", kind: "修訂" },
+  const reviseCustom = lib.resolveCategoryFlowSteps(
+    {
+      categoryFlows: {
+        "護理指標": { createReviseSteps: custom, abolishSteps: [] },
+      },
+    },
+    "護理指標",
+    "",
+    "修訂",
   );
   assert(expertCount(reviseCustom) === 2, "同一自訂模板修訂案應維持 2 位專家");
 });
@@ -406,8 +406,8 @@ check("9. 呈現：修訂 Modal 單選 radio、2 支唯讀；誤導文案已改�
 
 /* ---------- 10. 版號不動 ---------- */
 check("10. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);

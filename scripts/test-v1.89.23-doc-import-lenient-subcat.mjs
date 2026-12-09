@@ -247,11 +247,11 @@ check("設定頁：管理員設定區有「子類」小節、與送審關卡同�
 // key 仍為 templateKeyFor 的「類別／子類」；未設專屬模板者送審時退回類別模板）。
 // v1.89.56：關卡編輯器已搬至審核設定頁（文件設定頁只留類別／子類）。
 // v1.89.63：審核設定頁的公版區與每類別關卡區已移除；關卡編輯器改在獨立
-// 「審核流程設定」頁與設定負責小組內的「帶入審核流程」編輯器。
+// 「審核流程設定」頁與設定負責小組內的「審核流程設定」編輯器（v1.89.66 更名）。
 check("設定頁：每類別送審關卡編輯器，新子類可設專屬模板", () => {
   const settingsPage = readFileSync(resolve(ROOT, "src/features/SubCategoryFlowSettings.tsx"), "utf8");
-  assert(settingsPage.includes("ApprovalStepsEditor"), "每類別應有送審關卡編輯器（設定負責小組內帶入審核流程）");
-  assert(settingsPage.includes("帶入審核流程"), "每類應有「帶入審核流程」入口");
+  assert(settingsPage.includes("ApprovalStepsEditor"), "每類別應有送審關卡編輯器（設定負責小組內審核流程設定）");
+  assert(settingsPage.includes("審核流程設定"), "每類應有「審核流程設定」入口");
   assert(settingsPage.includes("templateKeyFor(target.category, target.subCategory)"), "關卡應以 templateKeyFor 的「類別／子類」為 key");
 });
 

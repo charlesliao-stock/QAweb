@@ -6,11 +6,13 @@
  *    可上下調整順序；專家關的角色包含醫療科主治醫師、教育部部定教職者、
  *    此領域照護護理師，可標示系統內或系統外。現有的三個公版保留為模板選項
  *    （制定／修訂皆 8 關、廢止 4 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同）。
- * 2. 設定負責小組內每類卡片加「帶入審核流程」：從模板複製一份到該類自己的流程
+ * 2. 設定負責小組內每類卡片加「審核流程設定」（v1.89.66 更名，原「帶入審核流程」）：
+ *    從模板複製一份到該類自己的流程
  *    （深拷貝，Q6 A：模板改了不影響已帶入的），再於當中增減關卡、改順序、改名稱、
  *    改負責人員。
  * 3. 移除審核設定中的審核流程公版區與每類別審核關卡區，關卡設定移到設定負責小組內；
- *    移除後剩下的區（負責小組、指標送審方式、修審提醒單一設定）不動壞。
+ *    移除後剩下的區（負責小組、修審提醒單一設定）不動壞（v1.89.66：
+ *    「指標送審方式」區亦移除）。
  * 4. Q7 B：舊的每類別流程設定不遷移（不把舊值自動搬過去）；設定頁給提示
  *    「舊流程設定已移除，請重新帶入模板設定」；進行中的案件照建案時快照走完。
  */
@@ -259,21 +261,24 @@ check("帶入是深拷貝：模板改了不影響已帶入的流程", () => {
   );
 });
 
-check("resolveCategoryFlowSteps：有帶入用帶入的流程，依案由裁切", () => {
+check("resolveCategoryFlowSteps：有帶入用帶入的流程，依案由取對應流程（v1.89.66 不再裁切）", () => {
   const settings = {
     categoryFlows: {
-      "護理指標": lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
+      "護理指標": {
+        createReviseSteps: lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
+        abolishSteps: lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS),
+      },
     },
     reviewFlowTemplates: lib.cloneReviewFlowTemplates(lib.DEFAULT_REVIEW_FLOW_TEMPLATES),
     publicTemplates: null,
   };
   const revise = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
-  eq(revise.length, 8, "修訂應取帶入的 8 關");
+  eq(revise.length, 8, "修訂應取帶入的制定／修訂流程 8 關");
   const abolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
   eq(
     abolish.map((s) => s.role),
     ["組長", "品管組副召集人", "品管組召集人", "公告"],
-    "廢止應裁切為行政鏈 4 關",
+    "廢止應取帶入的廢止流程 4 關（不再由制定／修訂流程裁切）",
   );
   const create = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "制定");
   eq(
@@ -281,6 +286,8 @@ check("resolveCategoryFlowSteps：有帶入用帶入的流程，依案由裁切"
     2,
     "制定自 Q2 B 起維持 2 位專家，不再裁切為 1 位",
   );
+  const review = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "審閱");
+  eq(review.length, 8, "審閱應走制定／修訂流程 8 關");
 });
 
 check("resolveCategoryFlowSteps：未帶入時退回對應流程模板，模板刪光退回 V4 常數", () => {
@@ -347,15 +354,34 @@ check("舊 templates 有值時不遷移進 categoryFlows（正規化只認新欄
   eq(resolved.length, 8, "未帶入時解析走流程模板，不讀舊 templates");
 });
 
-check("normalizeCategoryFlows 只認 categoryFlows 欄位本身", () => {
+check("normalizeCategoryFlows 只認 categoryFlows 欄位本身（v1.89.66 雙流程形狀）", () => {
   eq(lib.normalizeCategoryFlows(undefined), {}, "未存過為空物件");
   const flows = {
-    "護理指標": lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
-    "": lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS),
+    "護理指標": {
+      createReviseSteps: lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
+      abolishSteps: lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS),
+    },
+    "": {
+      createReviseSteps: lib.cloneTemplateSteps(lib.V4_CREATE_TEMPLATE_STEPS),
+      abolishSteps: [],
+    },
   };
   const out = lib.normalizeCategoryFlows(flows);
   eq(Object.keys(out), ["護理指標"], "空 key 應捨棄");
-  eq(out["護理指標"].length, 8, "有效流程應保留");
+  eq(out["護理指標"].createReviseSteps.length, 8, "制定／修訂流程應保留 8 關");
+  eq(out["護理指標"].abolishSteps.length, 4, "廢止流程應保留 4 關");
+  // 舊單一陣列存值（v1.89.63／64）正規化時拆開：含專業審查關者→制定／修訂流程。
+  const legacy = lib.normalizeCategoryFlows({
+    "衛教教材": lib.cloneTemplateSteps(lib.V4_REVISION_TEMPLATE_STEPS),
+  });
+  eq(legacy["衛教教材"].createReviseSteps.length, 8, "舊單一陣列應拆為制定／修訂流程 8 關");
+  eq(legacy["衛教教材"].abolishSteps.length, 0, "舊單一陣列的廢止流程應為空（退回廢止模板）");
+  // 舊純行政鏈陣列→廢止流程。
+  const legacyAbolish = lib.normalizeCategoryFlows({
+    "衛教教材": lib.cloneTemplateSteps(lib.V4_ABOLISH_TEMPLATE_STEPS),
+  });
+  eq(legacyAbolish["衛教教材"].abolishSteps.length, 4, "舊純行政鏈陣列應拆為廢止流程 4 關");
+  eq(legacyAbolish["衛教教材"].createReviseSteps.length, 0, "舊純行政鏈陣列的制定／修訂流程應為空");
 });
 
 /* ---------------- 5. 審核設定頁：公版與每類別關卡區移除，剩下三區正常 ---------------- */
@@ -373,32 +399,38 @@ check("審核設定頁已移除公版區與每類別關卡區（無公版編輯�
   lacks(reviewSettingsPage, "deriveCategoryTemplateFromPublic", "不應再引用公版派生函式");
 });
 
-check("審核設定頁剩下三區正常：負責小組、指標送審方式、修審提醒", () => {
+check("審核設定頁剩下兩區正常：負責小組、修審提醒（v1.89.66 指標送審方式區已移除）", () => {
   has(reviewSettingsPage, "負責小組", "負責小組區應保留");
-  has(reviewSettingsPage, "指標送審方式", "指標送審方式區應保留");
+  lacks(reviewSettingsPage, "<h2>指標送審方式</h2>", "不應再有指標送審方式區標題（v1.89.66 已移除）");
+  lacks(reviewSettingsPage, "saveIndicatorMode", "不應再有儲存送審方式函式（v1.89.66 已移除）");
+  lacks(reviewSettingsPage, "送審設定方式", "不應再有送審設定方式下拉（v1.89.66 已移除）");
+  lacks(reviewSettingsPage, "分開設定的維度", "不應再有分開設定維度下拉（v1.89.66 已移除）");
   has(reviewSettingsPage, "修審提醒設定", "修審提醒區應保留");
-  has(reviewSettingsPage, "saveIndicatorMode", "儲存送審方式應保留");
   has(reviewSettingsPage, "saveReminder", "儲存修審提醒應保留");
   has(reviewSettingsPage, "SubCategoryFlowSettings", "負責小組元件應保留");
   has(reviewSettingsPage, "審核流程模板請見側邊欄「審核流程設定」", "應導引至獨立審核流程設定頁");
-  has(reviewSettingsPage, "同一頁三區", "頁首註解應更新為三區");
+  has(reviewSettingsPage, "同一頁兩區", "頁首註解應更新為兩區");
 });
 
-/* ---------------- 6. 設定負責小組內帶入審核流程 ---------------- */
+/* ---------------- 6. 設定負責小組內審核流程設定（雙流程） ---------------- */
 
-check("設定負責小組每類卡片有「帶入審核流程」，未帶入顯示舊流程移除提示", () => {
-  has(subCategoryFlow, "帶入審核流程", "每類卡片應有帶入審核流程按鈕");
-  has(subCategoryFlow, "設定審核流程", "已帶入的類應有設定審核流程按鈕");
+check("設定負責小組每類卡片有「審核流程設定」，彈窗內兩個流程區各自獨立設定", () => {
+  has(subCategoryFlow, "審核流程設定", "每類卡片應有審核流程設定按鈕（v1.89.66：原「帶入審核流程」更名）");
+  lacks(subCategoryFlow, "設定審核流程", "不應再有舊的「設定審核流程」按鈕（v1.89.66：已併入單一「審核流程設定」入口）");
+  has(subCategoryFlow, "制定／修訂流程", "彈窗應有制定／修訂流程區");
+  has(subCategoryFlow, "廢止流程", "彈窗應有廢止流程區");
   has(
     subCategoryFlow,
-    "尚未設定流程（舊流程設定已移除，請帶入模板重新設定）",
-    "未帶入的類應顯示舊流程移除提示",
+    "尚未設定（舊流程設定已移除，請在審核流程設定內帶入模板）",
+    "未帶入的流程應顯示舊流程移除提示",
   );
-  has(subCategoryFlow, "舊的每類別流程設定已移除，請重新帶入模板設定", "區說明應有舊流程移除提示");
   has(subCategoryFlow, "categoryFlows", "流程應存 settings.categoryFlows");
+  has(subCategoryFlow, "createReviseSteps", "制定／修訂流程應存 createReviseSteps");
+  has(subCategoryFlow, "abolishSteps", "廢止流程應存 abolishSteps");
   has(subCategoryFlow, "normalizeReviewFlowTemplates", "帶入挑選器應讀流程模板清單");
   has(subCategoryFlow, "ApprovalStepsEditor", "帶入後應可用關卡編輯器調整");
-  has(subCategoryFlow, "清除流程（改回未帶入）", "應可清除已帶入的流程");
+  has(subCategoryFlow, "clearFlowDraft", "應可清除單一流程（改回未帶入）");
+  has(subCategoryFlow, "改回未帶入", "清除後應改回未帶入");
   has(subCategoryFlow, "模板改了不影響已帶入的流程", "應說明模板與帶入流程的複製關係");
 });
 
@@ -442,7 +474,7 @@ check("接線：類型、權限、頁首、桌機側邊欄、手機更多選單�
 
 check("documents.ts：新欄位進設定正規化、預設值與儲存", () => {
   has(docsLib, "reviewFlowTemplates?: ReviewFlowTemplate[]", "設定型別應有 reviewFlowTemplates");
-  has(docsLib, "categoryFlows?: Record<string, DocumentApprovalTemplateStep[]>", "設定型別應有 categoryFlows");
+  has(docsLib, "categoryFlows?: Record<string, CategoryFlowSetting>", "設定型別應有 categoryFlows（v1.89.66 雙流程形狀）");
   has(docsLib, "normalizeReviewFlowTemplates", "應有流程模板正規化");
   has(docsLib, "normalizeCategoryFlows", "應有各類流程正規化");
   has(docsLib, "resolveCategoryFlowSteps", "應有各類流程解析（供建案端接線）");

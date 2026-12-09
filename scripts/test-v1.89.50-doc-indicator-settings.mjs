@@ -51,7 +51,7 @@ const { build } = await import(
 );
 writeFileSync(
   "/tmp/doc-indicator-settings-v18950-test.ts",
-  `export { DEFAULT_DOCUMENT_CATEGORY_LABELS, DOCUMENT_CATEGORY_TARGETS, documentCategoryTarget, labelForDocumentCategory, normalizeDocumentCategories, resolveDocumentCategories, isAcceptedDocumentCategory, storedDocumentCategory, storedDocumentSubCategory, normalizeSubCategories, resolveSubCategories, resolveDocumentSubCategories, DEFAULT_PER_CATEGORY_REVIEW_REMINDER, parseRemindDaysBefore, formatRemindDaysBefore, reviewReminderCount, normalizePerCategoryReviewReminder, normalizeReviewReminders, resolveReviewSettingsForCategory, reviewSettingsForDoc, resolveApprovalTemplateSteps, validateTemplateSteps, V3_APPROVAL_TEMPLATE_STEPS, cloneTemplateSteps, reviewDueDates, isDocRevisionOverdue, countDocStats, autoAssignReviewCases, shouldAutoAssign, emptyGuidelineDoc, parseGuidelineDocImportRows, DEFAULT_DOCUMENT_APPROVAL_SETTINGS, normalizeDocumentApprovalSettings, DEFAULT_INDICATOR_SUBCATEGORIES, DEFAULT_INDICATOR_APPROVAL_SETTINGS, normalizeIndicatorSubCategories, resolveIndicatorSubCategories, normalizeIndicatorApprovalSettings, resolveIndicatorApprovalTemplateSteps, resolveIndicatorReviewSettings } from "${ROOT}/src/lib/documents";\n`,
+  `export { DEFAULT_DOCUMENT_CATEGORY_LABELS, DOCUMENT_CATEGORY_TARGETS, documentCategoryTarget, labelForDocumentCategory, normalizeDocumentCategories, resolveDocumentCategories, isAcceptedDocumentCategory, storedDocumentCategory, storedDocumentSubCategory, normalizeSubCategories, resolveSubCategories, resolveDocumentSubCategories, DEFAULT_PER_CATEGORY_REVIEW_REMINDER, parseRemindDaysBefore, formatRemindDaysBefore, reviewReminderCount, normalizePerCategoryReviewReminder, normalizeReviewReminders, resolveReviewSettingsForCategory, reviewSettingsForDoc, resolveApprovalTemplateSteps, validateTemplateSteps, V3_APPROVAL_TEMPLATE_STEPS, cloneTemplateSteps, reviewDueDates, isDocRevisionOverdue, countDocStats, autoAssignReviewCases, shouldAutoAssign, emptyGuidelineDoc, parseGuidelineDocImportRows, DEFAULT_DOCUMENT_APPROVAL_SETTINGS, normalizeDocumentApprovalSettings, DEFAULT_INDICATOR_SUBCATEGORIES, DEFAULT_INDICATOR_APPROVAL_SETTINGS, normalizeIndicatorSubCategories, resolveIndicatorSubCategories, normalizeIndicatorApprovalSettings, resolveCategoryFlowSteps, resolveIndicatorReviewSettings } from "${ROOT}/src/lib/documents";\n`,
 );
 await build({
   entryPoints: ["/tmp/doc-indicator-settings-v18950-test.ts"],
@@ -194,15 +194,12 @@ check("4. 每類別送審關卡自訂（不走專家審查亦可）；未設定�
 });
 
 /* ---------- 5. 指標審核設定 ---------- */
-check("5. 指標送審設定：預設共用設定；切成分開設定後依品管組／依子類分開", () => {
+// v1.89.66：指標送審方式（共用／分開）已移除——分開設定舊存值保留在資料裡，
+// 解析器不再讀取；指標一律走各類審核流程設定（resolveCategoryFlowSteps）。
+check("5. 指標送審設定：預設共用設定；分開設定舊存值保留但解析不再讀取", () => {
   const base = lib.normalizeIndicatorApprovalSettings({});
   assert(base.mode === "共用設定", "預設應為共用設定");
   assert(eq(base.subCategories, ["結構類", "過程類", "結果類"]), "指標子類初始值應為 3 子類");
-  const shared = lib.resolveIndicatorApprovalTemplateSteps(
-    { templates: {}, indicator: base },
-    { groupId: "g1", subCategory: "結構類" },
-  );
-  assert(shared.length === 8 && shared[0].role === "專家", "共用設定應沿用文件同一套 v3 八關");
   const customSteps = [
     { phase: "專業審查", role: "督導", enabled: true },
     { phase: "行政審查", role: "組員審核", enabled: true },
@@ -217,14 +214,10 @@ check("5. 指標送審設定：預設共用設定；切成分開設定後依品�
   });
   assert(
     eq(
-      lib.resolveIndicatorApprovalTemplateSteps({ templates: {}, indicator: splitByGroup }, { groupId: "g1", subCategory: "" }).map((s) => s.role),
+      splitByGroup.templatesByGroup.g1.map((s) => s.role),
       ["督導", "組員審核", "品管組召集人", "副主任", "公告"],
     ),
-    "分開設定＋依品管組應讀取該組自訂關卡",
-  );
-  assert(
-    lib.resolveIndicatorApprovalTemplateSteps({ templates: {}, indicator: splitByGroup }, { groupId: "g2", subCategory: "" }).length === 8,
-    "未設定該品管組者應沿用共用設定",
+    "舊分開設定存值應保留在資料裡（不刪除使用者已存的值）",
   );
   const splitBySub = lib.normalizeIndicatorApprovalSettings({
     mode: "分開設定",
@@ -232,13 +225,20 @@ check("5. 指標送審設定：預設共用設定；切成分開設定後依品�
     templatesBySubCategory: { 結構類: customSteps },
   });
   assert(
-    lib.resolveIndicatorApprovalTemplateSteps({ templates: {}, indicator: splitBySub }, { groupId: "g1", subCategory: "結構類" }).length === 5,
-    "分開設定＋依子類應讀取該子類自訂關卡",
+    splitBySub.templatesBySubCategory["結構類"].length === 5,
+    "舊依子類分開設定存值應保留在資料裡",
   );
-  assert(
-    lib.resolveIndicatorApprovalTemplateSteps({ templates: {}, indicator: splitBySub }, { groupId: "g1", subCategory: "過程類" }).length === 8,
-    "未設定該子類者應沿用共用設定",
-  );
+  // 解析不再讀分開設定：無論舊存值為何，指標一律走各類審核流程設定。
+  const settingsWithSplit = {
+    categoryFlows: {},
+    reviewFlowTemplates: undefined,
+    publicTemplates: null,
+    indicator: splitByGroup,
+  };
+  const resolved = lib.resolveCategoryFlowSteps(settingsWithSplit, "護理指標", "結構類", "修訂");
+  assert(resolved.length === 8 && resolved[0].role === "專家", "指標修訂未設定各類流程時應退回修訂流程模板 8 關（不再讀分開設定）");
+  const abolish = lib.resolveCategoryFlowSteps(settingsWithSplit, "護理指標", "結構類", "廢止");
+  assert(abolish.length === 4, "指標廢止未設定各類流程時應退回廢止流程模板 4 關");
   // 指標子類不混文件子類；指標修審提醒預設值。
   assert(eq(lib.resolveIndicatorSubCategories({ indicator: { subCategories: ["自訂子類"] } }), ["自訂子類"]), "指標子類設定有值時應以設定值為準");
   assert(eq(lib.resolveIndicatorSubCategories(null), ["結構類", "過程類", "結果類"]), "未設定時指標子類應為 3 子類");
@@ -301,8 +301,8 @@ check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩
   has(ui, '"document-settings"', "頁首文案應有文件管理設定");
   has(ui, '"indicator-settings"', "頁首文案應有指標管理設定");
   lacks(css, "margin-right: 34px", "文件清單方塊不應再右收 34px（應與篩選器同寬）");
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);

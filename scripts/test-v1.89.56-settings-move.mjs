@@ -51,7 +51,7 @@ const { build } = await import(
 );
 writeFileSync(
   "/tmp/settings-move-v18956-test.ts",
-  `export { DEFAULT_DOCUMENT_APPROVAL_SETTINGS, DEFAULT_INDICATOR_APPROVAL_SETTINGS, normalizeDocumentApprovalSettings, normalizeIndicatorApprovalSettings, normalizePublicApprovalTemplates, resolvePublicTemplateSteps, resolveV4TemplateSteps, resolveApprovalTemplateSteps, resolveIndicatorApprovalTemplateSteps, resolveIndicatorReviewSettings, resolveReviewSettingsForCategory, mergeApprovalSettingsPatch, normalizeReviewFormItems, resolveReviewFormItems, V4_APPROVAL_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, V4_CREATE_TEMPLATE_STEPS, V4_ABOLISH_TEMPLATE_STEPS, cloneTemplateSteps, validateSubCategoryFlowSteps, validateTemplateSteps, templateKeyFor, emptyGuidelineDoc } from "${ROOT}/src/lib/documents";\n` +
+  `export { DEFAULT_DOCUMENT_APPROVAL_SETTINGS, DEFAULT_INDICATOR_APPROVAL_SETTINGS, normalizeDocumentApprovalSettings, normalizeIndicatorApprovalSettings, normalizePublicApprovalTemplates, resolvePublicTemplateSteps, resolveV4TemplateSteps, resolveApprovalTemplateSteps, resolveCategoryFlowSteps, resolveIndicatorReviewSettings, resolveReviewSettingsForCategory, mergeApprovalSettingsPatch, normalizeReviewFormItems, resolveReviewFormItems, V4_APPROVAL_TEMPLATE_STEPS, V4_REVISION_TEMPLATE_STEPS, V4_CREATE_TEMPLATE_STEPS, V4_ABOLISH_TEMPLATE_STEPS, cloneTemplateSteps, validateSubCategoryFlowSteps, validateTemplateSteps, templateKeyFor, emptyGuidelineDoc } from "${ROOT}/src/lib/documents";\n` +
     `export { WORD_REVIEW_FORM_TEMPLATES, REVIEW_FORM_TEMPLATES, resolveWordReviewFormTemplate, resolveEffectiveReviewCheckItems, resolveCaseReviewFormTemplate, resolveReviewFormTemplate, resolveWizardCheckItems, computeWizardProgress, normalizeReviewCheckItems, REQUIRED_CHECK_ITEM_IDS } from "${ROOT}/src/lib/reviewFormWizard";\n` +
     `export { buildReviewCase, buildReviewCaseForDoc, normalizeReviewCase, resolveExpertAssigneeDefaults, emptyExpertPick } from "${ROOT}/src/lib/reviewCases";\n` +
     `export { findExpertCandidates, isExpertQualified, buildApprovalScope } from "${ROOT}/src/lib/orgStructure";\n`,
@@ -100,7 +100,7 @@ check("1. 審核設定頁三區皆在；文件／指標設定頁只剩非審核�
   has(reviewSettingsPage, "負責小組", "審核設定頁應有負責小組區");
   lacks(reviewSettingsPage, "<h2>審核流程公版</h2>", "審核設定頁不應再有審核流程公版區（v1.89.63 已移除，改為獨立審核流程設定頁）");
   lacks(reviewSettingsPage, "<h2>每類別審核關卡</h2>", "審核設定頁不應再有每類別審核關卡區（v1.89.63 已移除，關卡改在設定負責小組內）");
-  has(reviewSettingsPage, "指標送審方式", "審核設定頁應有指標送審方式區");
+  lacks(reviewSettingsPage, "<h2>指標送審方式</h2>", "審核設定頁不應再有指標送審方式區（v1.89.66 已移除，指標流程走各類審核流程設定）");
   has(reviewSettingsPage, "修審提醒設定", "審核設定頁應有修審提醒單一設定區");
   lacks(reviewSettingsPage, "<h2>審核表設定</h2>", "審核設定頁不應再有審核表設定區（v1.89.57 已移出為獨立頁）");
   lacks(reviewSettingsPage, "openCheckModal", "審核設定頁不應再有審核表彈窗開啟函式");
@@ -146,7 +146,7 @@ check("3. 儲存拆分：欄位級合併寫入，他人欄位不得被清空或�
   assert(eq(afterSteps.categories, ["照護標準", "衛教教材"]), "改關卡不應動到文件類別");
   assert(eq(afterSteps.review.remindDaysBefore, [30]), "改關卡不應動到修審提醒");
   assert(afterSteps.responsibleGroups["照護標準"].reviewGroupId === "g1", "改關卡不應動到負責小組");
-  assert(afterSteps.indicator.mode === "分開設定", "改關卡不應動到指標送審方式");
+  assert(afterSteps.indicator.mode === "分開設定", "改關卡不應動到指標舊存值（mode 存值保留，v1.89.66 起解析器不再讀取）");
   // 文件設定頁改類別名稱：只寫 categories／subCategories，關卡不得被清空或還原。
   const afterCategories = lib.mergeApprovalSettingsPatch(afterSteps, {
     categories: ["照護標準", "衛教教材", "新類別"],
@@ -176,7 +176,7 @@ check("3. 儲存拆分：欄位級合併寫入，他人欄位不得被清空或�
 });
 
 /* ---------- 4. 關卡編輯解析 ---------- */
-check("4. 關卡編輯：類別模板優先於公版；未設定沿用公版；指標分開設定生效", () => {
+check("4. 關卡編輯：類別模板優先於公版；未設定沿用公版；指標分開設定舊存值不再讀取（v1.89.66）", () => {
   const customSteps = [
     { phase: "專業審查", role: "督導", enabled: true },
     { phase: "行政審查", role: "組員審核", enabled: true },
@@ -202,10 +202,11 @@ check("4. 關卡編輯：類別模板優先於公版；未設定沿用公版；�
   assert(resolvedCreate.length === 8 && resolvedCreate.filter((s) => s.role === "專家").length === 2, "未設定類別制定應沿用公版 8 關（專家 2 位，v1.89.63 Q2 B）");
   const resolvedAbolish = lib.resolveV4TemplateSteps(settings.templates, "衛教教材", "", "廢止", settings.publicTemplates);
   assert(eq(resolvedAbolish.map((s) => s.role), ["組長", "品管組副召集人", "品管組召集人", "公告"]), "未設定類別廢止應沿用公版 4 關行政鏈");
-  const split = lib.resolveIndicatorApprovalTemplateSteps(settings, { groupId: "g1", subCategory: "", kind: "修訂" });
-  assert(eq(split.map((s) => s.role), ["督導", "組員審核", "組長", "品管組副召集人", "品管組召集人", "公告"]), "指標分開設定＋依品管組應讀取該組自訂關卡");
-  const shared = lib.resolveIndicatorApprovalTemplateSteps(settings, { groupId: "g2", subCategory: "", kind: "修訂" });
-  assert(shared.length === 8, "未設定該品管組者應沿用共用設定（公版）");
+  // v1.89.66：指標分開設定舊存值不再由解析器讀取，指標一律走各類審核流程設定。
+  const split = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "修訂");
+  assert(split.length === 8 && split[0].role === "專家", "指標分開設定舊存值不應再被讀到，應退回修訂流程模板 8 關");
+  const splitAbolish = lib.resolveCategoryFlowSteps(settings, "護理指標", "", "廢止");
+  assert(splitAbolish.length === 4, "指標廢止應退回廢止流程模板 4 關");
 });
 
 /* ---------- 5. 公版編輯 ---------- */
@@ -507,8 +508,8 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 
 /* ---------- 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);

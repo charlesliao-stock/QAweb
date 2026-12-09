@@ -20,6 +20,7 @@
  */
 import { useEffect, useState } from "react";
 import {
+  V4_ABOLISH_TEMPLATE_STEPS,
   V4_REVISION_TEMPLATE_STEPS,
   cloneTemplateSteps,
   formatTemplateStepName,
@@ -29,7 +30,8 @@ import {
   resolveResponsibleGroup,
   templateKeyFor,
   updateApprovalSettings,
-  validateTemplateSteps,
+  validateReviewFlowTemplateSteps,
+  type CategoryFlowSetting,
   type DocumentApprovalSettings,
   type DocumentApprovalTemplateStep,
   type ReviewFlowTemplate,
@@ -208,15 +210,22 @@ export default function SubCategoryFlowSettings({
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
   // v1.89.63：各類審核流程（帶入模板後個別設定）。
+  // v1.89.66：每類兩個獨立流程——制定／修訂流程與廢止流程。
   // flowTarget＝正在編輯流程的類別；flowKey＝該類模板 key；
-  // flowDraft＝該類流程草稿；flowPickerTemplateId＝帶入時選的模板 id
-  //（空字串＝尚未挑模板，編輯器顯示模板挑選器）。
+  // createReviseDraft／abolishDraft＝兩流程草稿；
+  // createRevisePickerId／abolishPickerId＝各流程帶入時選的模板 id
+  //（空字串＝尚未挑模板，編輯器顯示模板挑選器；
+  // "__existing__"＝該流程已設定，編輯器直接顯示現有流程）。
   const [flowTarget, setFlowTarget] = useState<SubCategoryFlowTarget | null>(null);
   const [flowKey, setFlowKey] = useState("");
-  const [flowDraft, setFlowDraft] = useState<DocumentApprovalTemplateStep[]>([]);
-  const [flowPickerTemplateId, setFlowPickerTemplateId] = useState("");
+  const [createReviseDraft, setCreateReviseDraft] = useState<DocumentApprovalTemplateStep[]>([]);
+  const [abolishDraft, setAbolishDraft] = useState<DocumentApprovalTemplateStep[]>([]);
+  const [createRevisePickerId, setCreateRevisePickerId] = useState("");
+  const [abolishPickerId, setAbolishPickerId] = useState("");
   const flowTemplates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
-  const categoryFlows = normalizeCategoryFlows(settings?.categoryFlows);
+  const categoryFlows: Record<string, CategoryFlowSetting> = normalizeCategoryFlows(
+    settings?.categoryFlows,
+  );
   // 組織架構未由呼叫端傳入時自行讀取。
   const [internalGroups, setInternalGroups] = useState<OrgGroupInput[] | null>(null);
   useEffect(() => {
@@ -300,51 +309,143 @@ export default function SubCategoryFlowSettings({
   /**
    * v1.89.63：各類審核流程——帶入模板（深拷貝，Q6 A：模板改了不影響已帶入的）
    * 後個別設定（加關卡、刪關卡、改順序、改名稱、改負責人員）。
-   * - openFlowImport：開啟帶入挑選器（尚未挑模板，編輯器顯示模板下拉）。
-   * - applyFlowTemplate：從挑選的模板複製一份關卡到草稿，再於編輯器調整後儲存。
-   * - openFlowEditor：編輯該類已帶入的流程（草稿＝現有流程複本）。
-   * - saveFlowSetting：只寫入該類的流程（settings.categoryFlows[key]），
-   *   不動 templates／responsibleGroups；Q7 B：舊 templates 不遷移、
+   * v1.89.66：每類兩個獨立流程（制定／修訂流程、廢止流程），各自帶入
+   * 模板、各自增減／改順序／改名稱／改負責人員，互不影響；六類各自存，
+   * 改 A 類不影響 B 類。
+   * - openFlowSettings：開啟該類的審核流程設定（兩流程各一區；已設定者
+   *   載入現有流程，未設定者顯示模板挑選器）。
+   * - applyFlowTemplate：從挑選的模板複製一份關卡到該流程草稿，再於
+   *   編輯器調整後儲存（只影響該流程，不動另一流程）。
+   * - saveFlowSetting：只寫入該類的兩個流程
+   *   （settings.categoryFlows[key] = { createReviseSteps, abolishSteps }），
+   *   不動 templates／responsibleGroups；兩流程皆空＝刪除該類設定
+   *   （退回未帶入，建案時改走流程模板）。Q7 B：舊 templates 不遷移、
    *   不讀取，未帶入前該類流程為空。
-   * - clearFlowSetting：刪除該類流程設定（退回未帶入，建案時改走流程模板）。
+   * - clearFlowDraft：清除該流程草稿（改回未帶入），須按儲存才寫入；
+   *   只影響該流程，不動另一流程。
    */
-  const openFlowImport = (target: SubCategoryFlowTarget) => {
-    setGroupTarget(null);
-    setGroupKey("");
-    setFlowTarget(target);
-    setFlowKey(templateKeyFor(target.category, target.subCategory));
-    setFlowDraft([]);
-    setFlowPickerTemplateId("");
-    setLocalError("");
-  };
-
-  const openFlowEditor = (target: SubCategoryFlowTarget) => {
+  const openFlowSettings = (target: SubCategoryFlowTarget) => {
     const key = templateKeyFor(target.category, target.subCategory);
     setGroupTarget(null);
     setGroupKey("");
     setFlowTarget(target);
     setFlowKey(key);
-    setFlowDraft(cloneTemplateSteps(categoryFlows[key] ?? []));
-    setFlowPickerTemplateId("__existing__");
+    const stored = categoryFlows[key];
+    setCreateReviseDraft(cloneTemplateSteps(stored?.createReviseSteps ?? []));
+    setAbolishDraft(cloneTemplateSteps(stored?.abolishSteps ?? []));
+    setCreateRevisePickerId(
+      stored && stored.createReviseSteps.length > 0 ? "__existing__" : "",
+    );
+    setAbolishPickerId(stored && stored.abolishSteps.length > 0 ? "__existing__" : "");
     setLocalError("");
   };
 
   const closeFlowEditor = () => {
     setFlowTarget(null);
     setFlowKey("");
-    setFlowDraft([]);
-    setFlowPickerTemplateId("");
+    setCreateReviseDraft([]);
+    setAbolishDraft([]);
+    setCreateRevisePickerId("");
+    setAbolishPickerId("");
     setLocalError("");
   };
 
-  const applyFlowTemplate = (templateId: string) => {
+  const applyFlowTemplate = (
+    templateId: string,
+    which: "createRevise" | "abolish",
+  ) => {
     const template: ReviewFlowTemplate | undefined = flowTemplates.find(
       (item) => item.id === templateId,
     );
     if (!template) return;
-    setFlowPickerTemplateId(templateId);
-    setFlowDraft(cloneTemplateSteps(template.steps));
+    if (which === "createRevise") {
+      setCreateRevisePickerId(templateId);
+      setCreateReviseDraft(cloneTemplateSteps(template.steps));
+    } else {
+      setAbolishPickerId(templateId);
+      setAbolishDraft(cloneTemplateSteps(template.steps));
+    }
     setLocalError("");
+  };
+
+  const clearFlowDraft = (which: "createRevise" | "abolish") => {
+    if (which === "createRevise") {
+      setCreateReviseDraft([]);
+      setCreateRevisePickerId("");
+    } else {
+      setAbolishDraft([]);
+      setAbolishPickerId("");
+    }
+    setLocalError("");
+  };
+
+  /**
+   * 單一流程區（制定／修訂流程或廢止流程）：模板挑選器＋關卡編輯器＋清除。
+   * 制定／修訂區只列制定／修訂類模板，廢止區只列廢止類模板；已設定者
+   * 直接顯示現有流程（不再顯示挑選器，須先清除才能重新帶入模板）。
+   */
+  const renderFlowSection = (which: "createRevise" | "abolish") => {
+    const isCreateRevise = which === "createRevise";
+    const title = isCreateRevise ? "制定／修訂流程" : "廢止流程";
+    const draft = isCreateRevise ? createReviseDraft : abolishDraft;
+    const pickerId = isCreateRevise ? createRevisePickerId : abolishPickerId;
+    const setDraft = isCreateRevise ? setCreateReviseDraft : setAbolishDraft;
+    const options = flowTemplates.filter((template) =>
+      isCreateRevise ? template.kind !== "廢止" : template.kind === "廢止",
+    );
+    return (
+      <section key={which}>
+        <h4>
+          {title}（{flowTarget?.label}）
+        </h4>
+        {pickerId !== "__existing__" && (
+          <label className="form-field">
+            從共通模板複製{title}
+            <select
+              className="text-input"
+              value={pickerId}
+              onChange={(event) => applyFlowTemplate(event.target.value, which)}
+              aria-label={`從共通模板複製${title}模板`}
+            >
+              <option value="">（請選擇流程模板…）</option>
+              {options.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}（{template.kind}，共 {template.steps.length} 關）
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {pickerId !== "" && (
+          <>
+            <p className="settings-note">
+              {pickerId === "__existing__"
+                ? `目前${title}共 ${draft.length} 關：${draft.map((step, index) => formatTemplateStepName(step, index)).join(" → ")}`
+                : `已從模板複製 ${draft.length} 關，可再調整後儲存。`}
+            </p>
+            <ApprovalStepsEditor
+              label={`${flowTarget?.label}・${title}（${flowKey}）`}
+              flowVersion="v4"
+              defaultSteps={
+                isCreateRevise ? V4_REVISION_TEMPLATE_STEPS : V4_ABOLISH_TEMPLATE_STEPS
+              }
+              steps={draft}
+              onChange={setDraft}
+            />
+            <div className="capa-action-bar">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => clearFlowDraft(which)}
+                disabled={saving}
+              >
+                清除{title}（改回未帶入）
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+    );
   };
 
   const saveFlowSetting = async () => {
@@ -352,41 +453,32 @@ export default function SubCategoryFlowSettings({
       setLocalError("審核設定尚未載入，請稍候再試。");
       return;
     }
-    const check = validateTemplateSteps(flowDraft, "v4");
-    if (!check.ok) {
-      setLocalError(`「${flowTarget.label}」審核流程設定有誤：${check.reason}`);
-      return;
+    if (createReviseDraft.length > 0) {
+      const check = validateReviewFlowTemplateSteps({ kind: "修訂", steps: createReviseDraft });
+      if (!check.ok) {
+        setLocalError(`「${flowTarget.label}」制定／修訂流程設定有誤：${check.reason}`);
+        return;
+      }
     }
-    setSaving(true);
-    setLocalError("");
-    try {
-      const next = await updateApprovalSettings(
-        {
-          categoryFlows: {
-            ...normalizeCategoryFlows(settings.categoryFlows),
-            [flowKey]: cloneTemplateSteps(flowDraft),
-          },
-        },
-        actor,
-      );
-      onSaved(next);
-      closeFlowEditor();
-    } catch (cause) {
-      const message = toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。");
-      setLocalError(message);
-      onError(message);
-    } finally {
-      setSaving(false);
+    if (abolishDraft.length > 0) {
+      const check = validateReviewFlowTemplateSteps({ kind: "廢止", steps: abolishDraft });
+      if (!check.ok) {
+        setLocalError(`「${flowTarget.label}」廢止流程設定有誤：${check.reason}`);
+        return;
+      }
     }
-  };
-
-  const clearFlowSetting = async () => {
-    if (!settings || !flowTarget) return;
     setSaving(true);
     setLocalError("");
     try {
       const nextFlows = normalizeCategoryFlows(settings.categoryFlows);
-      delete nextFlows[flowKey];
+      if (createReviseDraft.length === 0 && abolishDraft.length === 0) {
+        delete nextFlows[flowKey];
+      } else {
+        nextFlows[flowKey] = {
+          createReviseSteps: cloneTemplateSteps(createReviseDraft),
+          abolishSteps: cloneTemplateSteps(abolishDraft),
+        };
+      }
       const next = await updateApprovalSettings({ categoryFlows: nextFlows }, actor);
       onSaved(next);
       closeFlowEditor();
@@ -451,7 +543,7 @@ export default function SubCategoryFlowSettings({
   return (
     <div>
       <p className="settings-note">
-        送審設定：下方每類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。每類另可點「帶入審核流程」，從「審核流程設定」的共通模板複製一份到該類自己改（加關卡、刪關卡、改順序、改名稱、改負責人員）；模板改了不影響已帶入的流程。舊的每類別流程設定已移除，請重新帶入模板設定。
+        送審設定：下方每類方塊只設定每類由哪個工作小組負責（派工由組長派工）；點方塊開編輯器，只儲存該類的負責組別，新案才套用，已送審案件照原流程與原欄位走完。每類另可點「審核流程設定」，從「審核流程設定」的共通模板複製一份到該類自己改（加關卡、刪關卡、改順序、改名稱、改負責人員）；模板改了不影響已帶入的流程。舊的每類別流程設定已移除，請重新帶入模板設定。
       </p>
       <div className="subcat-flow-grid">
         {targets.map((target) => {
@@ -461,8 +553,9 @@ export default function SubCategoryFlowSettings({
             target.category,
             target.subCategory,
           );
-          const flowSteps = categoryFlows[key];
-          const hasFlow = !!(flowSteps && flowSteps.length > 0);
+          const flowSetting = categoryFlows[key];
+          const createReviseSteps = flowSetting?.createReviseSteps ?? [];
+          const abolishSteps = flowSetting?.abolishSteps ?? [];
           return (
             <article
               key={key}
@@ -477,9 +570,16 @@ export default function SubCategoryFlowSettings({
                 {responsibleGroupSummary(groupSetting, effectiveGroups)}
               </div>
               <div className="subcat-flow-meta">
-                {hasFlow
-                  ? `已帶入流程・共 ${flowSteps.length} 關`
-                  : "尚未設定流程（舊流程設定已移除，請帶入模板重新設定）"}
+                制定／修訂流程：
+                {createReviseSteps.length > 0
+                  ? `已設定・共 ${createReviseSteps.length} 關`
+                  : "尚未設定（舊流程設定已移除，請在審核流程設定內帶入模板）"}
+              </div>
+              <div className="subcat-flow-meta">
+                廢止流程：
+                {abolishSteps.length > 0
+                  ? `已設定・共 ${abolishSteps.length} 關`
+                  : "尚未設定（舊流程設定已移除，請在審核流程設定內帶入模板）"}
               </div>
               <div className="capa-action-bar">
                 <button
@@ -492,19 +592,10 @@ export default function SubCategoryFlowSettings({
                 <button
                   type="button"
                   className="button button-outline button-sm"
-                  onClick={() => openFlowImport(target)}
+                  onClick={() => openFlowSettings(target)}
                 >
-                  帶入審核流程
+                  審核流程設定
                 </button>
-                {hasFlow && (
-                  <button
-                    type="button"
-                    className="button button-outline button-sm"
-                    onClick={() => openFlowEditor(target)}
-                  >
-                    設定審核流程
-                  </button>
-                )}
               </div>
             </article>
           );
@@ -553,61 +644,19 @@ export default function SubCategoryFlowSettings({
       {flowTarget && (
         <div className="subcat-flow-editor">
           <h4>
-            審核流程：{flowTarget.label}（模板 key：{flowKey}）
+            審核流程設定：{flowTarget.label}（模板 key：{flowKey}）
           </h4>
           <p className="settings-note">
-            從「審核流程設定」的共通模板帶入一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員；模板改了不影響已帶入的流程，須由管理者手動同步。儲存後只寫入此類的流程設定，新案才套用，已送審案件照建案時流程走完。
+            每類兩個獨立流程：制定／修訂流程（制定與修訂共用）與廢止流程，各自從「審核流程設定」的共通模板複製一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員；模板改了不影響已帶入的流程，須由管理者手動同步。儲存後只寫入此類的兩個流程設定，新案才套用，已送審案件照建案時流程走完。
           </p>
           {localError && (
             <p className="settings-note" role="alert">
               {localError}
             </p>
           )}
-          {flowPickerTemplateId !== "__existing__" && (
-            <label className="form-field">
-              帶入審核流程（從共通模板複製一份）
-              <select
-                className="text-input"
-                value={flowPickerTemplateId}
-                onChange={(event) => applyFlowTemplate(event.target.value)}
-                aria-label="帶入審核流程模板"
-              >
-                <option value="">（請選擇流程模板…）</option>
-                {flowTemplates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.name}（{template.kind}，共 {template.steps.length} 關）
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {flowPickerTemplateId !== "" && (
-            <>
-              <p className="settings-note">
-                {flowPickerTemplateId === "__existing__"
-                  ? `目前流程共 ${flowDraft.length} 關：${flowDraft.map((step, index) => formatTemplateStepName(step, index)).join(" → ")}`
-                  : `已從模板複製 ${flowDraft.length} 關，可再調整後儲存。`}
-              </p>
-              <ApprovalStepsEditor
-                label={`${flowTarget.label}（${flowKey}）`}
-                flowVersion="v4"
-                defaultSteps={V4_REVISION_TEMPLATE_STEPS}
-                steps={flowDraft}
-                onChange={setFlowDraft}
-              />
-            </>
-          )}
+          {renderFlowSection("createRevise")}
+          {renderFlowSection("abolish")}
           <div className="capa-action-bar">
-            {flowPickerTemplateId === "__existing__" && (
-              <button
-                type="button"
-                className="button button-outline"
-                onClick={() => void clearFlowSetting()}
-                disabled={saving}
-              >
-                清除流程（改回未帶入）
-              </button>
-            )}
             <button type="button" className="button button-secondary" onClick={closeFlowEditor}>
               取消
             </button>
@@ -615,7 +664,11 @@ export default function SubCategoryFlowSettings({
               type="button"
               className="button button-primary"
               onClick={() => void saveFlowSetting()}
-              disabled={saving || !settings || flowPickerTemplateId === ""}
+              disabled={
+                saving ||
+                !settings ||
+                (createRevisePickerId === "" && abolishPickerId === "")
+              }
             >
               {saving ? "儲存中…" : "儲存審核流程"}
             </button>

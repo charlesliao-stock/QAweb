@@ -2038,8 +2038,8 @@ export function isCasePendingFor(
 /**
  * 提出審查表（純函式，指標案用）：建案＋指標狀態改送審。
  * - 制定（v1.89.61，Q4 A）：草稿指標走審查表案（與文件制定同規格：公版
- *   制定鏈 8 關、專家 2 位，v1.89.63 Q2 B，見 documents.resolveIndicatorApprovalTemplateSteps
- *   依案由取公版／類別自訂模板，不再裁切為 1 位專家）；核准後狀態改啟用、
+ *   制定鏈 8 關、專家 2 位，v1.89.63 Q2 B，見 documents.resolveCategoryFlowSteps
+ *   依案由取各類流程／流程模板，不再裁切為 1 位專家）；核准後狀態改啟用、
  *   制定日期＝核准日（見 indicatorStatusAfterCaseEffect create 分支）。
  * - 修訂：只有啟用中的指標可發起（指標無 startRevision／revisionOfVersion 欄位，
  *   修訂核准後只更新修訂日期、不升版）；修訂內容與理由必填。
@@ -2093,8 +2093,8 @@ export function buildReviewCaseForIndicator(
   },
 ): { ok: boolean; reason: string; reviewCase?: ReviewCase; docStatusBefore?: string } {
   // v1.89.61，Q4 A：指標制定走審查表案（草稿限定；其餘狀態擋下）。
-  // v1.89.63，Q2 B：制定鏈 8 關、專家 2 位（見 documents.resolveIndicatorApprovalTemplateSteps
-  // 依案由取公版／類別自訂模板，不再裁切為 1 位專家）。
+  // v1.89.63，Q2 B：制定鏈 8 關、專家 2 位（見 documents.resolveCategoryFlowSteps
+  // 依案由取各類流程／流程模板，不再裁切為 1 位專家）。
   if (kind === "制定" && item.status !== "草稿") {
     return { ok: false, reason: "只有草稿可以提出制定。" };
   }

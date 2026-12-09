@@ -118,19 +118,19 @@ check("3. 排版不變：關卡名稱欄寬 150px、矩陣可橫捲、流程／�
 
 /* ---------- 4. 套用公版已由獨立流程設定取代 ---------- */
 // v1.89.63：審核設定頁的公版區已移除；共通流程模板改由獨立「審核流程設定」頁
-// 維護，各類在設定負責小組內點「帶入審核流程」複製一份再個別設定。
-check("4. 套用公版已移除：改由獨立審核流程設定＋各類帶入", () => {
+// 維護，各類在設定負責小組內點「審核流程設定」複製一份再個別設定（v1.89.66 更名）。
+check("4. 套用公版已移除：改由獨立審核流程設定＋各類審核流程設定", () => {
   lacks(reviewSettingsPage, "套用公版", "審核設定頁不應再有套用公版功能（v1.89.63 已移除公版區）");
   const flowSettingsPage = read("src/features/ReviewFlowSettingsPage.tsx");
   has(flowSettingsPage, "ApprovalStepsEditor", "獨立審核流程設定頁應有 ApprovalStepsEditor");
   const subCategoryFlowSettings = read("src/features/SubCategoryFlowSettings.tsx");
-  has(subCategoryFlowSettings, "帶入審核流程", "設定負責小組內應有「帶入審核流程」");
+  has(subCategoryFlowSettings, "審核流程設定", "設定負責小組內應有「審核流程設定」");
 });
 
 /* ---------- 5. 版號 ---------- */
 check("版號：v1.89.63（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.65"'), "src/version.ts 應為 1.89.65");
-  assert(pkg.version === "1.89.65", "package.json 應為 1.89.65");
+  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
 });
 
 console.log(`\nPASS ${pass} checks`);
