@@ -738,12 +738,11 @@ export function buildReviewCase(args: {
   let stepAssigneeDefaults = args.stepAssigneeDefaults;
   if (args.kind === "廢止") {
     if (flowVersion === "v4") {
-      // 廢止案 v4 只有組長→副召集人→召集人→公告（Q7 B／Q10）：依角色過濾，
-      // 預設承接人依原序號同步過濾。
+      // 廢止案 v4 只有行政段（Q7 B／Q10）：依段別過濾，預設承接人依原序號同步過濾。
+      // v1.89.68：以段別判定（自訂行政負責人亦保留，不再用寫死角色清單）。
       const kept: number[] = [];
-      const keepRoles = new Set(["組長", "品管組副召集人", "品管組召集人", "公告"]);
       templateSteps = args.templateSteps.filter((step, index) => {
-        const keep = keepRoles.has(step.role);
+        const keep = step.phase === "行政審查";
         if (keep) kept.push(index);
         return keep;
       });
@@ -2221,6 +2220,8 @@ function normalizeApprovalSteps(raw: unknown): DocumentApprovalStep[] {
     steps.push({
       phase,
       role: asString(row.role),
+      // v1.89.68：流程名詞快照（讀庫時保留，只影響顯示）。
+      ...(asString(row.phaseName) ? { phaseName: asString(row.phaseName) } : {}),
       ...(asString(row.assigneeId) ? { assigneeId: asString(row.assigneeId) } : {}),
       ...(asString(row.assigneeName) ? { assigneeName: asString(row.assigneeName) } : {}),
       // v1.89.48：院外專家標記與資格／所屬單位（讀庫時保留，否則代寫閘門認不出具名院外專家）。

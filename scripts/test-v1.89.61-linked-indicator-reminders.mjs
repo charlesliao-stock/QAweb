@@ -252,8 +252,8 @@ check("7. 點按通知導向案件：提醒通知有「查看審查表案」，�
 
 /* ---------- 8. 版號不動 ---------- */
 check("8. 版號不動：版號已隨 v1.89.63 升版為 1.89.63", () => {
-  assert(versionTs.includes('VERSION = "1.89.67"'), "src/version.ts 應為 1.89.67");
-  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
+  assert(versionTs.includes('VERSION = "1.89.68"'), "src/version.ts 應為 1.89.68");
+  assert(pkg.version === "1.89.68", "package.json 應為 1.89.68");
 });
 
 console.log(`\nPASS ${pass} checks`);

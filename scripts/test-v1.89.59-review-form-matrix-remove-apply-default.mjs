@@ -129,8 +129,8 @@ check("4. 套用公版已移除：改由獨立審核流程設定＋各類審核�
 
 /* ---------- 5. 版號 ---------- */
 check("版號：v1.89.63（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.67"'), "src/version.ts 應為 1.89.67");
-  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
+  assert(versionTs.includes('VERSION = "1.89.68"'), "src/version.ts 應為 1.89.68");
+  assert(pkg.version === "1.89.68", "package.json 應為 1.89.68");
 });
 
 console.log(`\nPASS ${pass} checks`);

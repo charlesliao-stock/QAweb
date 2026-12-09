@@ -23,18 +23,25 @@
  * layout="split"）；制定與修訂共用同一份關卡，儲存時同步寫回兩個模板
  * （見 documents.applySharedFlowSteps），其餘邏輯（帶入複製語義、模板更新
  * 不影響已帶入的、既有案件維持原流程）不變。
+ * v1.89.68（使用者 2026-12-09 回報：新增關卡只能加行政審查－副主任）：
+ * 編輯頁加流程維護區（FlowVocabularyEditor：流程名詞＋負責人，與關卡列表
+ * 分開），維護區跟模板同一筆設定一起存；新增關卡時關卡名稱與負責人員
+ * 皆從維護區自由選（白名單已放寬，見 documents.validateTemplateSteps）。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeading } from "../components/ui";
 import { useAuth } from "../lib/auth";
+import { useOrgMeta } from "../lib/useOrgMeta";
 import { usePermissions } from "../lib/usePermissions";
 import {
   V4_ABOLISH_TEMPLATE_STEPS,
   V4_CREATE_TEMPLATE_STEPS,
   V4_REVISION_TEMPLATE_STEPS,
   applySharedFlowSteps,
+  cloneFlowVocabulary,
   cloneReviewFlowTemplates,
   cloneTemplateSteps,
+  defaultFlowVocabulary,
   formatTemplateStepName,
   loadApprovalSettings,
   normalizeReviewFlowTemplates,
@@ -43,11 +50,13 @@ import {
   validateReviewFlowTemplateSteps,
   type DocumentApprovalSettings,
   type DocumentApprovalTemplateStep,
+  type FlowTemplateVocabulary,
   type ReviewFlowKind,
   type ReviewFlowTemplate,
 } from "../lib/documents";
 import { toErrorMessage } from "../lib/errors";
 import { ApprovalStepsEditor } from "./ApprovalStepsEditor";
+import { FlowVocabularyEditor } from "./FlowVocabularyEditor";
 
 const FLOW_KIND_LABELS: Record<ReviewFlowKind, string> = {
   制定: "制定",
@@ -84,6 +93,44 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
   const [draftName, setDraftName] = useState("");
   const [draftKind, setDraftKind] = useState<ReviewFlowKind>("修訂");
   const [draftSteps, setDraftSteps] = useState<DocumentApprovalTemplateStep[]>([]);
+  // v1.89.68：編輯中的維護區草稿（流程名詞＋負責人，與關卡列表分開維護，
+  // 儲存時跟模板同一筆設定一起寫回）。
+  const [draftVocabulary, setDraftVocabulary] = useState<FlowTemplateVocabulary>(() =>
+    defaultFlowVocabulary(),
+  );
+  // v1.89.68：負責人預設建議——專家＋組織與人員管理的角色／職稱
+  // （useOrgMeta 讀 roles／titles 集合，不手寫死清單）。
+  const { roleTargets, titleTargets } = useOrgMeta();
+  const orgAssigneeSuggestions = useMemo(() => {
+    const out: string[] = ["專家"];
+    for (const role of roleTargets) {
+      const name = (role.name ?? "").trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+    for (const title of titleTargets) {
+      const name = (title.name ?? "").trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+    return out;
+  }, [roleTargets, titleTargets]);
+
+  /** 維護區草稿種子：既有模板沿用已存維護區；新模板負責人預設補組織
+   * 角色／職稱（專家＋角色＋職稱，去重保序）。 */
+  const seedVocabularyFor = (
+    template: ReviewFlowTemplate | null,
+    steps: DocumentApprovalTemplateStep[],
+    isNew: boolean,
+  ): FlowTemplateVocabulary => {
+    const base = template
+      ? cloneFlowVocabulary(template.vocabulary)
+      : defaultFlowVocabulary(steps);
+    if (!isNew) return base;
+    const seeded = [...base.assignees];
+    for (const name of orgAssigneeSuggestions) {
+      if (!seeded.includes(name)) seeded.push(name);
+    }
+    return { ...base, assignees: seeded };
+  };
 
   const templates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
   /** 制定／修訂共用流程關卡（修訂模板優先，缺失時取制定模板，再缺取預設修訂鏈）。 */
@@ -121,7 +168,17 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setDraftShared(true);
     setDraftName(SHARED_FLOW_NAME);
     setDraftKind("修訂");
-    setDraftSteps(cloneTemplateSteps(sharedSteps));
+    const steps = cloneTemplateSteps(sharedSteps);
+    setDraftSteps(steps);
+    setDraftVocabulary(
+      seedVocabularyFor(
+        templates.find((template) => template.id === "revise") ??
+          templates.find((template) => template.id === "create") ??
+          null,
+        steps,
+        false,
+      ),
+    );
     setError("");
   };
 
@@ -134,7 +191,9 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setDraftShared(false);
     setDraftName("廢止流程");
     setDraftKind("廢止");
-    setDraftSteps(cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS));
+    const steps = cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS);
+    setDraftSteps(steps);
+    setDraftVocabulary(seedVocabularyFor(null, steps, true));
     setError("");
   };
 
@@ -143,7 +202,9 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setDraftShared(false);
     setDraftName("");
     setDraftKind("修訂");
-    setDraftSteps(defaultStepsForKind("修訂"));
+    const steps = defaultStepsForKind("修訂");
+    setDraftSteps(steps);
+    setDraftVocabulary(seedVocabularyFor(null, steps, true));
     setError("");
   };
 
@@ -152,7 +213,9 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setDraftShared(false);
     setDraftName(template.name);
     setDraftKind(template.kind);
-    setDraftSteps(cloneTemplateSteps(template.steps));
+    const steps = cloneTemplateSteps(template.steps);
+    setDraftSteps(steps);
+    setDraftVocabulary(seedVocabularyFor(template, steps, false));
     setError("");
   };
 
@@ -161,13 +224,18 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setDraftShared(false);
     setDraftName("");
     setDraftSteps([]);
+    setDraftVocabulary(defaultFlowVocabulary());
     setError("");
   };
 
   const saveTemplate = async () => {
     // 共用流程：名稱固定、不覆寫兩模板各自名稱；關卡同步寫回制定與修訂模板。
     if (draftShared) {
-      const check = validateReviewFlowTemplateSteps({ kind: "修訂", steps: draftSteps });
+      const check = validateReviewFlowTemplateSteps({
+        kind: "修訂",
+        steps: draftSteps,
+        vocabulary: draftVocabulary,
+      });
       if (!check.ok) {
         setError(`流程模板設定有誤：${check.reason}`);
         return;
@@ -176,7 +244,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
       setError("");
       try {
         const next = await updateApprovalSettings(
-          { reviewFlowTemplates: applySharedFlowSteps(templates, draftSteps) },
+          { reviewFlowTemplates: applySharedFlowSteps(templates, draftSteps, draftVocabulary) },
           { id: actorId, name: actorName },
         );
         setSettings(next);
@@ -196,7 +264,11 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
       setError("請填寫流程模板名稱。");
       return;
     }
-    const check = validateReviewFlowTemplateSteps({ kind: draftKind, steps: draftSteps });
+    const check = validateReviewFlowTemplateSteps({
+      kind: draftKind,
+      steps: draftSteps,
+      vocabulary: draftVocabulary,
+    });
     if (!check.ok) {
       setError(`流程模板設定有誤：${check.reason}`);
       return;
@@ -218,11 +290,23 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
         editingId === ""
           ? [
               ...cloneReviewFlowTemplates(templates),
-              { id: canonicalId, name, kind: draftKind, steps: cloneTemplateSteps(draftSteps) },
+              {
+                id: canonicalId,
+                name,
+                kind: draftKind,
+                steps: cloneTemplateSteps(draftSteps),
+                vocabulary: cloneFlowVocabulary(draftVocabulary),
+              },
             ]
           : cloneReviewFlowTemplates(templates).map((template) =>
               template.id === editingId
-                ? { ...template, name, kind: draftKind, steps: cloneTemplateSteps(draftSteps) }
+                ? {
+                    ...template,
+                    name,
+                    kind: draftKind,
+                    steps: cloneTemplateSteps(draftSteps),
+                    vocabulary: cloneFlowVocabulary(draftVocabulary),
+                  }
                 : template,
             );
       const next = await updateApprovalSettings(
@@ -407,7 +491,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                 {draftShared && <span className="flow-badge">制定／修訂共用</span>}
               </div>
               <p className="settings-note">
-                關卡順序即審核順序，可上下調整；負責人員為品管組內的角色（下拉選角色，不手填姓名）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
+                關卡順序即審核順序，可上下調整；關卡名稱與負責人員由下方「流程維護區」的名詞與負責人名單選取（可自由增減，不限預設 8 關／4 關）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
                 {draftShared
                   ? "儲存後同時寫回制定與修訂兩個模板；已帶入各類的流程不受影響，須由管理者到各類手動同步。"
                   : editingId !== "" &&
@@ -453,6 +537,13 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                   </p>
                 )}
               </div>
+              <FlowVocabularyEditor
+                vocabulary={draftVocabulary}
+                onChange={setDraftVocabulary}
+                steps={draftSteps}
+                orgSuggestions={orgAssigneeSuggestions}
+                label={draftName.trim() || "流程模板"}
+              />
               <ApprovalStepsEditor
                 label={draftName.trim() || "流程模板"}
                 flowVersion="v4"
@@ -460,6 +551,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
                 steps={draftSteps}
                 onChange={setDraftSteps}
                 layout="split"
+                vocabulary={draftVocabulary}
               />
               <div className="capa-action-bar flow-editor-actions">
                 <button type="button" className="button button-secondary" onClick={closeEditor}>

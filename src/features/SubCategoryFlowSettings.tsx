@@ -18,12 +18,15 @@
  *
  * - 本元件不呈現審查表逐關 UI（另一路負責），只做設定與快照所需的解析。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   V4_ABOLISH_TEMPLATE_STEPS,
   V4_REVISION_TEMPLATE_STEPS,
+  cloneFlowVocabulary,
   cloneTemplateSteps,
+  defaultFlowVocabulary,
   formatTemplateStepName,
+  mergeFlowVocabularies,
   normalizeCategoryFlows,
   normalizeResponsibleGroups,
   normalizeReviewFlowTemplates,
@@ -34,6 +37,7 @@ import {
   type CategoryFlowSetting,
   type DocumentApprovalSettings,
   type DocumentApprovalTemplateStep,
+  type FlowTemplateVocabulary,
   type ReviewFlowTemplate,
   type SubCategoryFlowTarget,
   type SubCategoryResponsibleGroup,
@@ -47,7 +51,9 @@ import {
 } from "../lib/orgStructure";
 import { loadRefCollection } from "../lib/refLoad";
 import { toErrorMessage } from "../lib/errors";
+import { useOrgMeta } from "../lib/useOrgMeta";
 import { ApprovalStepsEditor } from "./ApprovalStepsEditor";
+import { FlowVocabularyEditor } from "./FlowVocabularyEditor";
 import "./SubCategoryFlowSettings.css";
 
 /**
@@ -222,6 +228,25 @@ export default function SubCategoryFlowSettings({
   const [abolishDraft, setAbolishDraft] = useState<DocumentApprovalTemplateStep[]>([]);
   const [createRevisePickerId, setCreateRevisePickerId] = useState("");
   const [abolishPickerId, setAbolishPickerId] = useState("");
+  // v1.89.68：該類流程維護區草稿（流程名詞＋負責人，兩流程共用同一套；
+  // 帶入模板時聯集複製，儲存時跟該類流程同一筆設定一起寫回）。
+  const [flowVocabulary, setFlowVocabulary] = useState<FlowTemplateVocabulary>(() =>
+    defaultFlowVocabulary(),
+  );
+  // v1.89.68：負責人預設建議——專家＋組織與人員管理的角色／職稱。
+  const { roleTargets, titleTargets } = useOrgMeta();
+  const orgAssigneeSuggestions = useMemo(() => {
+    const out: string[] = ["專家"];
+    for (const role of roleTargets) {
+      const name = (role.name ?? "").trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+    for (const title of titleTargets) {
+      const name = (title.name ?? "").trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+    return out;
+  }, [roleTargets, titleTargets]);
   const flowTemplates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
   const categoryFlows: Record<string, CategoryFlowSetting> = normalizeCategoryFlows(
     settings?.categoryFlows,
@@ -331,8 +356,16 @@ export default function SubCategoryFlowSettings({
     setFlowTarget(target);
     setFlowKey(key);
     const stored = categoryFlows[key];
-    setCreateReviseDraft(cloneTemplateSteps(stored?.createReviseSteps ?? []));
-    setAbolishDraft(cloneTemplateSteps(stored?.abolishSteps ?? []));
+    const createReviseSteps = cloneTemplateSteps(stored?.createReviseSteps ?? []);
+    const abolishSteps = cloneTemplateSteps(stored?.abolishSteps ?? []);
+    setCreateReviseDraft(createReviseSteps);
+    setAbolishDraft(abolishSteps);
+    // v1.89.68：載入該類已存維護區；未帶入過時以兩流程關卡補預設值。
+    setFlowVocabulary(
+      stored
+        ? cloneFlowVocabulary(stored.vocabulary)
+        : defaultFlowVocabulary([...createReviseSteps, ...abolishSteps]),
+    );
     setCreateRevisePickerId(
       stored && stored.createReviseSteps.length > 0 ? "__existing__" : "",
     );
@@ -347,6 +380,7 @@ export default function SubCategoryFlowSettings({
     setAbolishDraft([]);
     setCreateRevisePickerId("");
     setAbolishPickerId("");
+    setFlowVocabulary(defaultFlowVocabulary());
     setLocalError("");
   };
 
@@ -365,6 +399,11 @@ export default function SubCategoryFlowSettings({
       setAbolishPickerId(templateId);
       setAbolishDraft(cloneTemplateSteps(template.steps));
     }
+    // v1.89.68：帶入時把模板的維護區聯集複製進來（複製語義，模板改了
+    // 不影響已帶入的；自訂名稱與負責人一併帶入）。
+    setFlowVocabulary((prev) =>
+      mergeFlowVocabularies(prev, cloneFlowVocabulary(template.vocabulary)),
+    );
     setLocalError("");
   };
 
@@ -431,6 +470,7 @@ export default function SubCategoryFlowSettings({
               }
               steps={draft}
               onChange={setDraft}
+              vocabulary={flowVocabulary}
             />
             <div className="capa-action-bar">
               <button
@@ -454,14 +494,22 @@ export default function SubCategoryFlowSettings({
       return;
     }
     if (createReviseDraft.length > 0) {
-      const check = validateReviewFlowTemplateSteps({ kind: "修訂", steps: createReviseDraft });
+      const check = validateReviewFlowTemplateSteps({
+        kind: "修訂",
+        steps: createReviseDraft,
+        vocabulary: flowVocabulary,
+      });
       if (!check.ok) {
         setLocalError(`「${flowTarget.label}」制定／修訂流程設定有誤：${check.reason}`);
         return;
       }
     }
     if (abolishDraft.length > 0) {
-      const check = validateReviewFlowTemplateSteps({ kind: "廢止", steps: abolishDraft });
+      const check = validateReviewFlowTemplateSteps({
+        kind: "廢止",
+        steps: abolishDraft,
+        vocabulary: flowVocabulary,
+      });
       if (!check.ok) {
         setLocalError(`「${flowTarget.label}」廢止流程設定有誤：${check.reason}`);
         return;
@@ -477,6 +525,7 @@ export default function SubCategoryFlowSettings({
         nextFlows[flowKey] = {
           createReviseSteps: cloneTemplateSteps(createReviseDraft),
           abolishSteps: cloneTemplateSteps(abolishDraft),
+          vocabulary: cloneFlowVocabulary(flowVocabulary),
         };
       }
       const next = await updateApprovalSettings({ categoryFlows: nextFlows }, actor);
@@ -647,13 +696,20 @@ export default function SubCategoryFlowSettings({
             審核流程設定：{flowTarget.label}（模板 key：{flowKey}）
           </h4>
           <p className="settings-note">
-            每類兩個獨立流程：制定／修訂流程（制定與修訂共用）與廢止流程，各自從「審核流程設定」的共通模板複製一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員；模板改了不影響已帶入的流程，須由管理者手動同步。儲存後只寫入此類的兩個流程設定，新案才套用，已送審案件照建案時流程走完。
+            每類兩個獨立流程：制定／修訂流程（制定與修訂共用）與廢止流程，各自從「審核流程設定」的共通模板複製一份到此類，再於當中增減關卡、調整順序、改名稱、改負責人員；模板改了不影響已帶入的流程，須由管理者手動同步。關卡名稱與負責人員由下方維護區的名詞與負責人名單選取（帶入時模板的維護區一併複製進來）。儲存後只寫入此類的兩個流程設定，新案才套用，已送審案件照建案時流程走完。
           </p>
           {localError && (
             <p className="settings-note" role="alert">
               {localError}
             </p>
           )}
+          <FlowVocabularyEditor
+            vocabulary={flowVocabulary}
+            onChange={setFlowVocabulary}
+            steps={[...createReviseDraft, ...abolishDraft]}
+            orgSuggestions={orgAssigneeSuggestions}
+            label={`${flowTarget.label}（${flowKey}）`}
+          />
           {renderFlowSection("createRevise")}
           {renderFlowSection("abolish")}
           <div className="capa-action-bar">

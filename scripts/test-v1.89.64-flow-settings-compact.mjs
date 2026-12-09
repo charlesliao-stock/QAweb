@@ -104,15 +104,16 @@ check("緊湊列顯示順序、名稱、負責人員摘要；完整編輯區只�
   has(stepsEditor, "{formatTemplateStepName(step, index)}", "緊湊列應顯示關卡名稱");
   has(
     stepsEditor,
-    '`${step.phase} · ${step.role}`',
-    "緊湊列摘要應含段別與負責角色",
+    '`${effectiveStepNoun(step)} · ${step.role}`',
+    "緊湊列摘要應含名詞與負責角色（v1.89.68：摘要改顯示流程名詞）",
   );
   has(stepsEditor, "{isOpen && (", "完整編輯區只在該關展開時渲染");
   has(stepsEditor, "approval-step-detail", "展開的編輯區應有獨立區塊");
-  // 展開區內仍有全部編輯欄位（欄位本身不動，只改出現時機）。
-  const detail = stepsEditor.slice(stepsEditor.indexOf("{isOpen && ("));
+  has(stepsEditor, "{stepDetailFields(index)}", "展開區應渲染共用的單關設定欄位");
+  // 展開區內仍有全部編輯欄位（v1.89.68 起兩版式共用 stepDetailFields，欄位本身不動，只改出現時機）。
+  const detail = stepsEditor.slice(stepsEditor.indexOf("const stepDetailFields"));
   has(detail, "關卡名稱", "展開區應有可編關卡名稱");
-  has(detail, "負責人員（品管組內的角色）", "展開區應有負責人員下拉");
+  has(detail, "負責人員（流程維護區）", "展開區應有負責人員下拉（v1.89.68：改由維護區選）");
   has(detail, "專家角色", "展開區專家關應有專家角色");
   has(detail, "專家來源", "展開區專家關應有專家來源");
   has(detail, "開啟", "展開區應有開啟勾選");
@@ -163,7 +164,10 @@ check("流程邏輯與儲存不動：檢核、複製、欄位級寫入原樣保�
   has(reviewFlowPage, "updateApprovalSettings", "儲存仍走欄位級合併寫入");
   has(reviewFlowPage, "reviewFlowTemplates", "仍存 settings.reviewFlowTemplates");
   has(docsLib, "validateTemplateSteps", "關卡檢核函式應保留（由呼叫端檢核，編輯器本身不動）");
-  has(stepsEditor, "approvalTemplateStepKeysFor", "編輯器角色白名單邏輯應保留");
+  // v1.89.68：編輯器選項改由維護區決定，不再用寫死白名單（白名單常數保留供 v1／v2／v3 相容路徑）。
+  has(stepsEditor, "vocabulary", "編輯器選項應改由維護區決定");
+  lacks(stepsEditor, "approvalTemplateStepKeysFor", "編輯器不應再用寫死白名單");
+  has(docsLib, "V4_APPROVAL_TEMPLATE_STEP_KEYS", "v4 白名單常數保留供舊路徑使用");
   has(docsLib, "V4_CREATE_TEMPLATE_STEPS", "制定公版常數應保留");
   has(docsLib, "V4_REVISION_TEMPLATE_STEPS", "修訂公版常數應保留");
   has(docsLib, "V4_ABOLISH_TEMPLATE_STEPS", "廢止公版常數應保留");
@@ -174,11 +178,11 @@ check("緊湊列樣式存在：切換鈕與展開編輯區有對應 CSS", () => 
   has(capaCss, ".approval-step-detail", "展開編輯區應有樣式");
 });
 
-/* ---------------- 5. 版號 1.89.67 ---------------- */
+/* ---------------- 5. 版號 1.89.68 ---------------- */
 
-check("版號升為 1.89.67：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.67"', "src/version.ts 應為 1.89.67");
-  has(packageJson, '"version": "1.89.67"', "package.json 應為 1.89.67");
+check("版號升為 1.89.68：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.68"', "src/version.ts 應為 1.89.68");
+  has(packageJson, '"version": "1.89.68"', "package.json 應為 1.89.68");
 });
 
 console.log(`\n${pass} checks passed`);

@@ -51,6 +51,7 @@ import {
 import {
   diffGuidelineDoc,
   fitSignatureDimensions,
+  formatCaseStepName,
   loadGuidelineDocVersionSnapshot,
   loadGuidelineDocs,
   nextDocumentVersion,
@@ -1424,7 +1425,7 @@ export function MyReviewPage({
                     </span>
                     <div>
                       <b>
-                        第 {stepIndex + 1} 關 · {step.phase} · {step.role}
+                        {formatCaseStepName(step, stepIndex)}
                         {step.assigneeName ? `（${maskName(step.assigneeName)}${step.assigneeExternal ? "・院外" : ""}）` : ""}
                       </b>
                       <small>
@@ -1714,7 +1715,7 @@ export function MyReviewPage({
                 </>
               ) : (
                 <p className="capa-warning-inline">
-                  目前第 {index + 1} 關（{currentStep.phase} · {currentStep.role}）待審：
+                  目前{formatCaseStepName(currentStep, index)}待審：
                   {gate?.reason ?? ""}
                 </p>
               )}

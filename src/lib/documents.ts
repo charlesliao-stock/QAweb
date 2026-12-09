@@ -888,7 +888,16 @@ export type ApprovalDecision = "待審核" | "核准" | "退回";
 /** 單一關卡（寫進文件主檔，隨文件走；退回後整鏈重置重跑，見 T2）。 */
 export interface DocumentApprovalStep {
   phase: ApprovalPhase;
-  /** 關卡角色：只可用下方固定清單，不可自創新名稱。 */
+  /**
+   * 流程名詞（v1.89.68）：該關在流程模板維護區選用的名詞（例「初審」）；
+   * 未填＝段別名（專業審查／行政審查）。建案快照沿用此欄，只影響顯示，
+   * 不影響段別判定（行政閘門、專業完成判定一律以 phase 為準）。
+   */
+  phaseName?: string;
+  /**
+   * 關卡負責人（v1.89.68 起由流程模板／各類流程維護區的名單選取，可自訂；
+   * 舊版「只可用固定清單」已放寬，v4 只擋已取消的審查員關）。
+   */
   role: string;
   /** 具名指派（審查員須由組長指定；未指定時依角色／職稱判斷）。 */
   assigneeId?: string;
@@ -909,7 +918,9 @@ export interface DocumentApprovalStep {
   decidedAt?: string;
 }
 
-/** 模板的一關：開關＋順序可調，角色與段別固定（不可新增關卡名稱）。
+/** 模板的一關：開關＋順序可調；段別（phase）仍是引擎判定依據，
+ * 名詞（phaseName）與負責人（role）由流程模板維護區選取、可自訂
+ * （v1.89.68：舊版「角色與段別固定、不可新增關卡名稱」已放寬）。
  * defaultAssigneeId／defaultAssigneeName（2026-12-06 審查表預設承接人，
  * D1–D12 預設值實作）：該關的預設承接辦理人（一位具名，D7 一人具名制為主）；
  * 建案時快照進 DocumentApprovalStep.assigneeId／assigneeName。
@@ -921,6 +932,12 @@ export interface DocumentApprovalTemplateStep {
   enabled: boolean;
   defaultAssigneeId?: string;
   defaultAssigneeName?: string;
+  /**
+   * 流程名詞（v1.89.68）：該關選用的名詞，出自流程模板／各類流程維護區
+   * （phaseNames）；未填＝段別名。段別（phase）仍是引擎判定依據，
+   * 名詞只影響顯示；建案快照沿用此欄。
+   */
+  phaseName?: string;
   /**
    * 自訂關卡名稱（v1.89.63，審核流程設定可編）：未填時顯示
    * 「第 N 關 · 段別 · 角色」。建案快照沿用此欄，不影響角色解析。
@@ -944,14 +961,31 @@ export type ExpertKind = (typeof EXPERT_KINDS)[number];
 export const EXPERT_SCOPES = ["系統內", "系統外"] as const;
 export type ExpertScope = (typeof EXPERT_SCOPES)[number];
 
-/** 關卡顯示名稱：有自訂名稱用自訂名稱，否則「第 N 關 · 段別 · 角色」。 */
+/** 該關實際顯示的名詞：流程名詞（phaseName）優先，未填用段別名。 */
+export function effectiveStepNoun(
+  step: Pick<DocumentApprovalTemplateStep, "phase" | "phaseName">,
+): string {
+  const custom = (step.phaseName ?? "").trim();
+  return custom || step.phase;
+}
+
+/** 關卡顯示名稱：有自訂名稱用自訂名稱，否則「第 N 關 · 名詞 · 負責人」
+ * （v1.89.68：名詞為流程名詞，未填時為段別名）。 */
 export function formatTemplateStepName(
   step: DocumentApprovalTemplateStep,
   index: number,
 ): string {
   const custom = (step.name ?? "").trim();
   if (custom) return custom;
-  return `第 ${index + 1} 關 · ${step.phase} · ${step.role}`;
+  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${step.role}`;
+}
+
+/** 建案快照關卡顯示名稱（案件本身的關卡無自訂名稱欄，一律用名詞顯示）。 */
+export function formatCaseStepName(
+  step: Pick<DocumentApprovalStep, "phase" | "phaseName" | "role">,
+  index: number,
+): string {
+  return `第 ${index + 1} 關 · ${effectiveStepNoun(step)} · ${step.role}`;
 }
 
 /** 各關預設承接人（建案時快照進 DocumentApprovalStep）。院外專家無職編時
@@ -1146,6 +1180,9 @@ export const V3_APPROVAL_TEMPLATE_STEP_KEYS = V3_APPROVAL_TEMPLATE_STEPS.map(
 /**
  * v4 白名單（Q10）：v3 角色＋品管組副召集人；副主任仍可選（不在預設鏈，
  * 但範本裡可選）。專家最多 2 關（見 ApprovalStepsEditor），其餘最多 1 關。
+ * v1.89.68：v4 新案不再以此白名單過濾（名詞與負責人改由維護區管，
+ * 見 validateTemplateSteps／buildApprovalSteps）；此常數僅供 v1／v2／v3
+ * 相容路徑與舊測試使用。
  */
 export const V4_APPROVAL_TEMPLATE_STEP_KEYS: string[] = [
   ...new Set([
@@ -1197,16 +1234,23 @@ export function resolveApprovalTemplateSteps(
   const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
   const pick = (steps: DocumentApprovalTemplateStep[] | undefined): DocumentApprovalTemplateStep[] | null => {
     if (!Array.isArray(steps) || steps.length === 0) return null;
-    const kept = cloneTemplateSteps(steps).filter((step) => allowed.has(`${step.phase}／${step.role}`));
+    // v1.89.68：v4 不再以寫死白名單過濾（名詞與負責人改由維護區管，
+    // 儲存時檢核）；只擋已取消的審查員關（v1／v2 審查員關已被組員審核取代）。
+    // v1／v2／v3 相容路徑維持白名單過濾。
+    const kept = cloneTemplateSteps(steps).filter((step) =>
+      flowVersion === "v4"
+        ? step.role !== "審查員"
+        : allowed.has(`${step.phase}／${step.role}`),
+    );
     if (kept.length === 0) return null;
     // 跨版本過濾（例 v2 模板在 v3 解析下被濾掉審查員／執行幹事）後，
     // 若殘留關卡缺該版本核心關，整份模板視為不相容、退回下一層解析
     // （不可把殘缺鏈〔督導、召集人、副主任〕帶進新案）：
-    // v3 核心＝專家＋組員審核；v2／v1 核心＝審查員。
+    // v3／v4 核心＝專家＋組員審核；v2／v1 核心＝審查員。
     // 同版本自訂模板（無任何關卡被濾掉）不受此限——關卡開關由
     // validateSubCategoryFlowSteps 在儲存時把關，解析不擅自替換。
     if (kept.length < steps.length) {
-      const core = flowVersion === "v3" ? ["專家", "組員審核"] : ["審查員"];
+      const core = flowVersion === "v3" || flowVersion === "v4" ? ["專家", "組員審核"] : ["審查員"];
       if (!core.every((role) => kept.some((step) => step.role === role))) return null;
     }
     return kept;
@@ -1259,16 +1303,15 @@ export function resolveV4TemplateSteps(
   return resolvePublicTemplateSteps(publicTemplates, kind);
 }
 
-/** 依案由裁切 v4 關卡：廢止只留行政鏈；其餘全留（v1.89.63，Q2 B：
+/** 依案由裁切 v4 關卡：廢止只留行政段（v1.89.68 起以段別判定，
+ * 自訂行政負責人亦保留，不再用寫死角色清單）；其餘全留（v1.89.63，Q2 B：
  * 制定不再只留第 1 位專家，維持 2 位專家，與修訂鏈相同）。 */
 export function v4TemplateStepsForKind(
   steps: DocumentApprovalTemplateStep[],
   kind: "審閱" | "修訂" | "廢止" | "制定",
 ): DocumentApprovalTemplateStep[] {
   if (kind === "廢止") {
-    return steps.filter((step) =>
-      ["組長", "品管組副召集人", "品管組召集人", "公告"].includes(step.role),
-    );
+    return steps.filter((step) => step.phase === "行政審查");
   }
   return [...steps];
 }
@@ -1279,6 +1322,158 @@ export function deriveCategoryTemplateFromPublic(
   publicTemplates?: PublicApprovalTemplates | null,
 ): DocumentApprovalTemplateStep[] {
   return resolvePublicTemplateSteps(publicTemplates, kind);
+}
+
+/**
+ * 流程模板維護區（v1.89.68，使用者 2026-12-09 回報：新增關卡只能加
+ * 行政審查－副主任、8／4 關看起來像寫死）：
+ * - 流程名詞（phaseNames）：流程中的名詞，每個名詞屬於一個段別
+ *   （專業審查／行政審查；段別仍是引擎判定依據，名詞只影響顯示）。
+ *   預設各一段一名詞（專業審查／行政審查），管理員可自訂增減。
+ * - 負責人（assignees）：流程中的負責人名單；預設「專家」＋系統內的
+ *   角色／職稱（編輯頁從組織與人員管理的角色／職稱讀入建議，不在 lib
+ *   手寫死清單），管理員可自訂增減。關卡的負責人員一律由此名單選取。
+ * 存檔位置：每份流程模板自帶一份（ReviewFlowTemplate.vocabulary），
+ * 各類帶入的流程也自帶一份（CategoryFlowSetting.vocabulary）；帶入時
+ * 深拷貝（複製語義，模板改了不影響已帶入的；帶入時兩份維護區聯集）。
+ * 舊模板／舊各類流程無此欄時，正規化自動補預設值（名詞補兩段預設、
+ * 負責人補「專家」＋關卡已用到的負責人），不壞掉舊資料。
+ */
+export interface FlowPhaseNoun {
+  name: string;
+  segment: ApprovalPhase;
+}
+
+export interface FlowTemplateVocabulary {
+  phaseNames: FlowPhaseNoun[];
+  assignees: string[];
+}
+
+/** 流程名詞預設值（各一段一名詞）。 */
+export const DEFAULT_FLOW_PHASE_NAMES: FlowPhaseNoun[] = [
+  { name: "專業審查", segment: "專業審查" },
+  { name: "行政審查", segment: "行政審查" },
+];
+
+/** 流程名詞預設值（深拷貝，呼叫端可再調整）。 */
+export function defaultFlowPhaseNames(): FlowPhaseNoun[] {
+  return DEFAULT_FLOW_PHASE_NAMES.map((item) => ({ ...item }));
+}
+
+/** 負責人預設值：專家＋該模板／流程已用到的負責人（去重保序）。 */
+export function defaultFlowAssignees(steps: DocumentApprovalTemplateStep[] = []): string[] {
+  const out: string[] = ["專家"];
+  for (const step of steps) {
+    const role = (step.role ?? "").trim();
+    if (role && !out.includes(role)) out.push(role);
+  }
+  return out;
+}
+
+/** 維護區預設值（名詞兩段預設、負責人專家＋關卡已用負責人）。 */
+export function defaultFlowVocabulary(
+  steps: DocumentApprovalTemplateStep[] = [],
+): FlowTemplateVocabulary {
+  return { phaseNames: defaultFlowPhaseNames(), assignees: defaultFlowAssignees(steps) };
+}
+
+/** 深拷貝維護區（帶入各類時用：複製一份，模板改了不影響已帶入的）。 */
+export function cloneFlowVocabulary(
+  vocabulary: FlowTemplateVocabulary,
+): FlowTemplateVocabulary {
+  return {
+    phaseNames: vocabulary.phaseNames.map((item) => ({ ...item })),
+    assignees: [...vocabulary.assignees],
+  };
+}
+
+/** 合併兩份維護區（帶入時用：聯集，保留先後順序；同名名詞以第一份為準）。 */
+export function mergeFlowVocabularies(
+  a: FlowTemplateVocabulary,
+  b: FlowTemplateVocabulary,
+): FlowTemplateVocabulary {
+  const phaseNames = a.phaseNames.map((item) => ({ ...item }));
+  for (const noun of b.phaseNames) {
+    if (!phaseNames.some((item) => item.name === noun.name)) {
+      phaseNames.push({ ...noun });
+    }
+  }
+  const assignees = [...a.assignees];
+  for (const role of b.assignees) {
+    if (!assignees.includes(role)) assignees.push(role);
+  }
+  return { phaseNames, assignees };
+}
+
+/**
+ * 正規化維護區：只認合法值、去重；關卡實際用到的名詞／負責人一律補進
+ * （舊資料／異常存值不丟失）；每一段至少一名詞（缺段時補段別名）。
+ * 名詞的段別非法時，若名稱本身就是段別名則以名稱為段別，否則歸專業審查。
+ */
+export function normalizeFlowVocabulary(
+  raw: unknown,
+  steps: DocumentApprovalTemplateStep[] = [],
+): FlowTemplateVocabulary {
+  const phaseNames: FlowPhaseNoun[] = [];
+  if (raw && typeof raw === "object") {
+    const data = raw as Record<string, unknown>;
+    if (Array.isArray(data.phaseNames)) {
+      for (const item of data.phaseNames) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        const name = typeof row.name === "string" ? row.name.trim() : "";
+        if (!name || phaseNames.some((noun) => noun.name === name)) continue;
+        const segment: ApprovalPhase =
+          row.segment === "行政審查" || row.segment === "專業審查"
+            ? row.segment
+            : name === "行政審查"
+              ? "行政審查"
+              : "專業審查";
+        phaseNames.push({ name, segment });
+      }
+    }
+  }
+  for (const step of steps) {
+    const noun = effectiveStepNoun(step);
+    if (!phaseNames.some((item) => item.name === noun)) {
+      phaseNames.push({ name: noun, segment: step.phase });
+    }
+  }
+  for (const segment of ["專業審查", "行政審查"] as const) {
+    if (!phaseNames.some((item) => item.segment === segment)) {
+      phaseNames.push({ name: segment, segment });
+    }
+  }
+  const assignees: string[] = [];
+  if (raw && typeof raw === "object") {
+    const data = raw as Record<string, unknown>;
+    if (Array.isArray(data.assignees)) {
+      for (const item of data.assignees) {
+        const role = typeof item === "string" ? item.trim() : "";
+        if (role && !assignees.includes(role)) assignees.push(role);
+      }
+    }
+  }
+  for (const role of defaultFlowAssignees(steps)) {
+    if (!assignees.includes(role)) assignees.push(role);
+  }
+  return { phaseNames, assignees };
+}
+
+/** 該名詞是否正被關卡使用（phaseName 未填時以段別名計）。 */
+export function isFlowNounInUse(
+  steps: DocumentApprovalTemplateStep[],
+  name: string,
+): boolean {
+  return steps.some((step) => effectiveStepNoun(step) === name);
+}
+
+/** 該負責人是否正被關卡使用。 */
+export function isFlowAssigneeInUse(
+  steps: DocumentApprovalTemplateStep[],
+  role: string,
+): boolean {
+  return steps.some((step) => step.role === role);
 }
 
 /**
@@ -1303,14 +1498,20 @@ export interface ReviewFlowTemplate {
   /** 流程類別（只影響儲存檢核：制定至少 2 位專家、修訂至少 2 位專家、廢止走行政鏈）。 */
   kind: ReviewFlowKind;
   steps: DocumentApprovalTemplateStep[];
+  /**
+   * 流程模板維護區（v1.89.68）：流程名詞＋負責人名單（見 FlowTemplateVocabulary）。
+   * 舊模板無此欄時正規化自動補預設值。
+   */
+  vocabulary: FlowTemplateVocabulary;
 }
 
 /** 流程模板預設三個（v1.89.63）：現有的三個公版原樣保留為模板選項
- * （制定／修訂皆 8 關、廢止 4 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同）。 */
+ * （制定／修訂皆 8 關、廢止 4 關；制定自 Q2 B 起為 2 位專家，與修訂鏈相同）。
+ * v1.89.68：各附一份預設維護區（名詞兩段預設、負責人專家＋關卡已用負責人）。 */
 export const DEFAULT_REVIEW_FLOW_TEMPLATES: ReviewFlowTemplate[] = [
-  { id: "create", name: "制定流程", kind: "制定", steps: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS) },
-  { id: "revise", name: "修訂流程", kind: "修訂", steps: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS) },
-  { id: "abolish", name: "廢止流程", kind: "廢止", steps: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS) },
+  { id: "create", name: "制定流程", kind: "制定", steps: cloneTemplateSteps(V4_CREATE_TEMPLATE_STEPS), vocabulary: defaultFlowVocabulary(V4_CREATE_TEMPLATE_STEPS) },
+  { id: "revise", name: "修訂流程", kind: "修訂", steps: cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS), vocabulary: defaultFlowVocabulary(V4_REVISION_TEMPLATE_STEPS) },
+  { id: "abolish", name: "廢止流程", kind: "廢止", steps: cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS), vocabulary: defaultFlowVocabulary(V4_ABOLISH_TEMPLATE_STEPS) },
 ];
 
 /** 深拷貝流程模板清單（帶入各類時用：複製一份，模板改了不影響已帶入的）。 */
@@ -1322,6 +1523,9 @@ export function cloneReviewFlowTemplates(
     name: template.name,
     kind: template.kind,
     steps: cloneTemplateSteps(template.steps),
+    vocabulary: template.vocabulary
+      ? cloneFlowVocabulary(template.vocabulary)
+      : defaultFlowVocabulary(template.steps),
   }));
 }
 
@@ -1353,10 +1557,12 @@ export function resolveSharedFlowSteps(
  * 共用流程儲存（v1.89.67）：把同一份關卡寫回制定與修訂兩個模板（步驟同步、
  * 名稱各自保留；缺失的模板以預設名稱補建）。廢止模板與其他自訂模板不受影響；
  * 已帶入各類的流程仍是複製語義，不受影響。
+ * v1.89.68：傳入維護區時一併同步寫回兩模板（共用流程的維護區亦共用）。
  */
 export function applySharedFlowSteps(
   templates: ReviewFlowTemplate[],
   steps: DocumentApprovalTemplateStep[],
+  vocabulary?: FlowTemplateVocabulary | null,
 ): ReviewFlowTemplate[] {
   const next = cloneReviewFlowTemplates(templates);
   const synced = cloneTemplateSteps(steps);
@@ -1367,12 +1573,16 @@ export function applySharedFlowSteps(
     const found = next.find((template) => template.id === id);
     if (found) {
       found.steps = cloneTemplateSteps(synced);
+      if (vocabulary) found.vocabulary = cloneFlowVocabulary(vocabulary);
     } else {
       next.push({
         id,
         name,
         kind: id === "create" ? "制定" : "修訂",
         steps: cloneTemplateSteps(synced),
+        vocabulary: vocabulary
+          ? cloneFlowVocabulary(vocabulary)
+          : defaultFlowVocabulary(synced),
       });
     }
   }
@@ -1400,7 +1610,13 @@ export function normalizeReviewFlowTemplates(raw: unknown): ReviewFlowTemplate[]
     const kind: ReviewFlowKind =
       row.kind === "制定" || row.kind === "廢止" ? row.kind : "修訂";
     const steps = normalizeTemplateSteps(row.steps);
-    out.push({ id, name, kind, steps: steps ?? [] });
+    out.push({
+      id,
+      name,
+      kind,
+      steps: steps ?? [],
+      vocabulary: normalizeFlowVocabulary(row.vocabulary, steps ?? []),
+    });
   }
   return out;
 }
@@ -1420,6 +1636,12 @@ export interface CategoryFlowSetting {
   createReviseSteps: DocumentApprovalTemplateStep[];
   /** 廢止流程（預設 4 關、行政鏈 only、無專家）。 */
   abolishSteps: DocumentApprovalTemplateStep[];
+  /**
+   * 該類流程維護區（v1.89.68）：流程名詞＋負責人名單，兩流程共用同一套；
+   * 帶入模板時把模板的維護區聯集複製進來（複製語義）。舊各類流程無此欄時
+   * 正規化自動補預設值。
+   */
+  vocabulary: FlowTemplateVocabulary;
 }
 
 function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null {
@@ -1427,15 +1649,22 @@ function normalizeCategoryFlowSetting(raw: unknown): CategoryFlowSetting | null 
     const steps = normalizeTemplateSteps(raw);
     if (!steps) return null;
     const abolishOnly = steps.length > 0 && steps.every((step) => step.phase === "行政審查");
-    return abolishOnly
+    const setting = abolishOnly
       ? { createReviseSteps: [], abolishSteps: steps }
       : { createReviseSteps: steps, abolishSteps: [] };
+    return { ...setting, vocabulary: normalizeFlowVocabulary(undefined, steps) };
   }
   if (!raw || typeof raw !== "object") return null;
   const data = raw as Record<string, unknown>;
+  const createReviseSteps = normalizeTemplateSteps(data.createReviseSteps) ?? [];
+  const abolishSteps = normalizeTemplateSteps(data.abolishSteps) ?? [];
   return {
-    createReviseSteps: normalizeTemplateSteps(data.createReviseSteps) ?? [],
-    abolishSteps: normalizeTemplateSteps(data.abolishSteps) ?? [],
+    createReviseSteps,
+    abolishSteps,
+    vocabulary: normalizeFlowVocabulary(data.vocabulary, [
+      ...createReviseSteps,
+      ...abolishSteps,
+    ]),
   };
 }
 
@@ -1499,32 +1728,57 @@ export function resolveCategoryFlowSteps(
   return resolvePublicTemplateSteps(settings?.publicTemplates, kind);
 }
 
-/** 流程模板儲存檢核：依模板流程類別走對應路徑（制定 2 位專家、修訂 2 位專家、廢止行政鏈）。 */
+/** 流程模板儲存檢核：依模板流程類別走對應路徑（制定 2 位專家、修訂 2 位專家、廢止行政鏈）。
+ * v1.89.68：檢核時一併核對關卡名詞與負責人是否在該模板維護區內。 */
 export function validateReviewFlowTemplateSteps(
-  template: Pick<ReviewFlowTemplate, "kind" | "steps">,
+  template: Pick<ReviewFlowTemplate, "kind" | "steps"> & {
+    vocabulary?: FlowTemplateVocabulary | null;
+  },
 ): { ok: boolean; reason: string } {
   return validateSubCategoryFlowSteps(template.steps, {
     flowVersion: "v4",
     kind: template.kind,
     abolishPath: template.kind === "廢止",
+    vocabulary: template.vocabulary ?? null,
   });
 }
 
 /** 模板檢核：關卡須是固定清單內的組合，且專業、行政各至少保留一關。
  * 注意：審查員關是否開啟不在此檢核（既有缺口，見測試「舊模板檢核不擋審查員關」；
  * 子類流程儲存時由 validateSubCategoryFlowSteps 另行硬擋）。
- * flowVersion 決定白名單（預設 "v3"；舊路徑請傳 "v2"／"v1"）。 */
+ * flowVersion 決定白名單（預設 "v3"；舊路徑請傳 "v2"／"v1"）。
+ * v1.89.68：v4 不再用寫死白名單——關卡名詞與負責人改由維護區核對
+ * （傳入 vocabulary 時才核對；未傳時只核對段別與核心關）。
+ * 舊版已取消的審查員關在 v4 仍擋下。 */
 export function validateTemplateSteps(
   steps: DocumentApprovalTemplateStep[],
   flowVersion: "v1" | "v2" | "v3" | "v4" = "v3",
+  vocabulary?: FlowTemplateVocabulary | null,
 ): {
   ok: boolean;
   reason: string;
 } {
-  const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
-  for (const step of steps) {
-    if (!allowed.has(`${step.phase}／${step.role}`)) {
-      return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
+  if (flowVersion === "v4") {
+    for (const step of steps) {
+      if (step.role === "審查員") {
+        return { ok: false, reason: "「審查員」關已取消，請改用「組員審核」關。" };
+      }
+      if (vocabulary) {
+        const noun = effectiveStepNoun(step);
+        if (!vocabulary.phaseNames.some((item) => item.name === noun)) {
+          return { ok: false, reason: `關卡名詞「${noun}」不在流程名詞維護區，請先在維護區新增。` };
+        }
+        if (!vocabulary.assignees.includes(step.role)) {
+          return { ok: false, reason: `負責人「${step.role}」不在負責人維護區，請先在維護區新增。` };
+        }
+      }
+    }
+  } else {
+    const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
+    for (const step of steps) {
+      if (!allowed.has(`${step.phase}／${step.role}`)) {
+        return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
+      }
     }
   }
   const enabled = steps.filter((step) => step.enabled);
@@ -1550,17 +1804,36 @@ export function validateTemplateSteps(
  */
 export function validateSubCategoryFlowSteps(
   steps: DocumentApprovalTemplateStep[],
-  opts?: { flowVersion?: "v1" | "v2" | "v3" | "v4"; abolishPath?: boolean; kind?: "審閱" | "修訂" | "廢止" | "制定" },
+  opts?: { flowVersion?: "v1" | "v2" | "v3" | "v4"; abolishPath?: boolean; kind?: "審閱" | "修訂" | "廢止" | "制定"; vocabulary?: FlowTemplateVocabulary | null },
 ): {
   ok: boolean;
   reason: string;
 } {
   const flowVersion = opts?.flowVersion ?? "v3";
   if (opts?.abolishPath) {
-    const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
-    for (const step of steps) {
-      if (!allowed.has(`${step.phase}／${step.role}`)) {
-        return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
+    // v1.89.68：v4 廢止路徑不再用寫死白名單，改由維護區核對（未傳維護區時
+    // 只核對段別與核心關）；v1／v2／v3 廢止路徑維持白名單。
+    if (flowVersion === "v4") {
+      for (const step of steps) {
+        if (step.role === "審查員") {
+          return { ok: false, reason: "「審查員」關已取消，請改用「組員審核」關。" };
+        }
+        if (opts?.vocabulary) {
+          const noun = effectiveStepNoun(step);
+          if (!opts.vocabulary.phaseNames.some((item) => item.name === noun)) {
+            return { ok: false, reason: `關卡名詞「${noun}」不在流程名詞維護區，請先在維護區新增。` };
+          }
+          if (!opts.vocabulary.assignees.includes(step.role)) {
+            return { ok: false, reason: `負責人「${step.role}」不在負責人維護區，請先在維護區新增。` };
+          }
+        }
+      }
+    } else {
+      const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
+      for (const step of steps) {
+        if (!allowed.has(`${step.phase}／${step.role}`)) {
+          return { ok: false, reason: `不支援的關卡「${step.phase}／${step.role}」，請只用預設關卡開關與排序。` };
+        }
       }
     }
     const enabled = steps.filter((step) => step.enabled);
@@ -1572,7 +1845,7 @@ export function validateSubCategoryFlowSteps(
     }
     return { ok: true, reason: "" };
   }
-  const base = validateTemplateSteps(steps, flowVersion);
+  const base = validateTemplateSteps(steps, flowVersion, opts?.vocabulary ?? null);
   if (!base.ok) return base;
   if (flowVersion === "v4") {
     // v4 廢止路徑（opts.abolishPath 已在上方處理）不走此分支。
@@ -1717,6 +1990,9 @@ export function visibleStepSignatures(
  * 已取消的關卡（例 v2 模板內的審查員／執行幹事、v1 的組長複審關）一律濾掉，
  * 不帶進新案；flowVersion "v1" 時改用舊版六關白名單（含組長關）、
  * "v2" 時用五關白名單，只供舊案相容路徑使用；新案一律 "v3"（預設）。
+ * v1.89.68：v4 不再以寫死白名單過濾（名詞與負責人改由維護區管，
+ * 儲存時檢核），只擋已取消的審查員關；流程名詞（phaseName）快照進
+ * 案件關卡，只影響顯示。
  * 預設承接人（2026-12-06，D6／D7／P1＋P2）：每關的承接人優先取模板預設值
  * （defaultAssigneeId／defaultAssigneeName，子類設定頁由管理員填）；
  * 模板未填時取 derivedDefaults（與 templateSteps 同順序對齊，由組織即時推導補，
@@ -1730,11 +2006,22 @@ export function buildApprovalSteps(
   derivedDefaults?: Array<StepAssigneeDefault>,
   flowVersion: "v1" | "v2" | "v3" | "v4" = "v3",
 ): DocumentApprovalStep[] {
-  const allowed = new Set(approvalTemplateStepKeysFor(flowVersion));
+  // v1.89.68：v4 不再以寫死白名單過濾（只擋已取消的審查員關）；
+  // v1／v2／v3 相容路徑維持白名單過濾。
+  const allowed =
+    flowVersion === "v4" ? null : new Set(approvalTemplateStepKeysFor(flowVersion));
   return templateSteps
     .map((step, index) => {
-      if (!step.enabled || !allowed.has(`${step.phase}／${step.role}`)) return null;
-      const base: DocumentApprovalStep = { phase: step.phase, role: step.role, decision: "待審核" as const };
+      if (!step.enabled) return null;
+      if (allowed ? !allowed.has(`${step.phase}／${step.role}`) : step.role === "審查員") {
+        return null;
+      }
+      const base: DocumentApprovalStep = {
+        phase: step.phase,
+        role: step.role,
+        decision: "待審核" as const,
+        ...(step.phaseName ? { phaseName: step.phaseName } : {}),
+      };
       if (step.role === "審查員" || step.role === "組員審核") return base;
       const templateDefault =
         step.defaultAssigneeId?.trim() && step.defaultAssigneeName?.trim()
@@ -2194,7 +2481,9 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
     const defaultAssigneeName = typeof row.defaultAssigneeName === "string" ? row.defaultAssigneeName.trim() : "";
     // v1.89.63：自訂關卡名稱原樣保留；專家角色／來源只在專家關保留，
     // 且只認白名單值（非法值視為未設定，不留半筆）。
+    // v1.89.68：流程名詞（phaseName）原樣保留（未填＝段別名）。
     const name = typeof row.name === "string" ? row.name.trim() : "";
+    const phaseName = typeof row.phaseName === "string" ? row.phaseName.trim() : "";
     const expertKind = (EXPERT_KINDS as readonly string[]).includes(
       typeof row.expertKind === "string" ? row.expertKind : "",
     )
@@ -2212,6 +2501,7 @@ function normalizeTemplateSteps(raw: unknown): DocumentApprovalTemplateStep[] | 
       ...(defaultAssigneeId && defaultAssigneeName
         ? { defaultAssigneeId, defaultAssigneeName }
         : {}),
+      ...(phaseName ? { phaseName } : {}),
       ...(name ? { name } : {}),
       ...(role === "專家" && expertKind ? { expertKind } : {}),
       ...(role === "專家" && expertScope ? { expertScope } : {}),
@@ -4840,6 +5130,8 @@ function normalizeApprovalSteps(raw: unknown): DocumentApprovalStep[] {
     steps.push({
       phase,
       role: asString(row.role),
+      // v1.89.68：流程名詞快照（讀庫時保留，只影響顯示）。
+      ...(asString(row.phaseName) ? { phaseName: asString(row.phaseName) } : {}),
       ...(asString(row.assigneeId) ? { assigneeId: asString(row.assigneeId) } : {}),
       ...(asString(row.assigneeName) ? { assigneeName: asString(row.assigneeName) } : {}),
       // v1.89.48：院外專家標記與資格／所屬單位（讀庫時保留）。

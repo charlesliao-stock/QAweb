@@ -16,7 +16,7 @@
  * 6. 審核流程設定頁兩卡（示意圖 3）＋編輯頁左右欄（示意圖 4）。
  * 7. 審核表設定頁 UI（追加示意圖）：統計卡、篩選列（含搜尋＋新增項目）、
  *    矩陣欄位、底部未儲存變更提示；內容、邏輯、資料結構不變。
- * 8. 版號 1.89.67。
+ * 8. 版號 1.89.68。
  */
 import { createRequire } from "node:module";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -445,11 +445,11 @@ check("審核表設定頁：底部未儲存變更提示列（取消變更／儲�
   has(reviewCss, ".matrix-na-toggle", "不適用開關應有樣式");
 });
 
-/* ---------------- 8. 版號 1.89.67 ---------------- */
+/* ---------------- 8. 版號 1.89.68 ---------------- */
 
-check("版號升為 1.89.67：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.67"', "src/version.ts 應為 1.89.67");
-  has(packageJson, '"version": "1.89.67"', "package.json 應為 1.89.67");
+check("版號升為 1.89.68：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.68"', "src/version.ts 應為 1.89.68");
+  has(packageJson, '"version": "1.89.68"', "package.json 應為 1.89.68");
 });
 
 console.log(`\n${pass} checks passed`);

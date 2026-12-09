@@ -795,6 +795,53 @@
   justify-content: flex-end;
 }
 
+/* --- 流程維護區（v1.89.68）：名詞＋負責人，與關卡列表分開 --- */
+.flow-vocab {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid #dbe4e7;
+  border-radius: 12px;
+  background: #fbfcfd;
+}
+.flow-vocab > h4 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.flow-vocab section {
+  margin-top: 10px;
+}
+.flow-vocab h5 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+.flow-vocab-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.flow-vocab-group-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.flow-vocab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid #dbe4e7;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 13px;
+}
+.flow-vocab-chip small {
+  color: #64748b;
+}
+.flow-vocab-suggest {
+  margin: 2px 4px 2px 0;
+}
+
 /* --- 審核流程編輯頁：左關卡列表＋右設定（示意圖 4） --- */
 .approval-split {
   display: grid;

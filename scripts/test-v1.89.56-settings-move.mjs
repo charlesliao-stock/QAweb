@@ -508,8 +508,8 @@ check("Q2 舊案影響範圍：MyReviewPage 不再顯示／編輯影響範圍（
 
 /* ---------- 版號 ---------- */
 check("版號：v1.89.58（src/version.ts 與 package.json 同步）", () => {
-  assert(versionTs.includes('VERSION = "1.89.67"'), "src/version.ts 應為 1.89.67");
-  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
+  assert(versionTs.includes('VERSION = "1.89.68"'), "src/version.ts 應為 1.89.68");
+  assert(pkg.version === "1.89.68", "package.json 應為 1.89.68");
 });
 
 console.log(`\nPASS ${pass} checks`);

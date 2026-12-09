@@ -524,6 +524,10 @@
     "scripts/test-v1.89.67-proposal-modal-flow-settings.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.68-flow-template-maintain.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }
