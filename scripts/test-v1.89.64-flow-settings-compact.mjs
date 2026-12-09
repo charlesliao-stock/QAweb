@@ -1,19 +1,12 @@
 /**
  * QI v1.89.64 審核流程設定頁緊湊版式：模板一次只展開一個、關卡緊湊列＋單關展開。
  *
- * 背景（使用者 2026-12-09 回報）：編輯流程模板時頁面拉很長。現況確認——
- * v1.89.63 的模板列表本身已是卡片（名稱／關卡數／摘要行），點編輯只開一個
- * 編輯區；真正拉長的是編輯區內的 ApprovalStepsEditor：8 關全部展開，每關
- * 都有完整表單（關卡名稱、負責人員、專家角色、專家來源、開啟、上移／下移／
- * 刪除），一次顯示 20 關份量的表單。另編輯中點別的模板會無聲捨棄草稿。
- *
- * 改版（UI 狀態，不改資料結構／流程邏輯／帶入複製語義／Q1–Q7 定案）：
- * 1. 模板列表：一次只展開一個模板；編輯中的卡片顯示「編輯中」且編輯鈕變
- *    「收合」，其他卡片的編輯鈕停用；編輯區頂部有「收合（不儲存）」鈕。
- * 2. 關卡列表：預設全部收合的緊湊列（順序、名稱、負責人員摘要），點某一關
- *    才展開完整編輯區，一次只展開一關；上移／下移／刪除留在緊湊列上，
- *    不用展開即可操作；展開中的關卡上下移／刪除時索引跟著走。
- * 3. 收合狀態只用 useState，不寫進資料結構、不改儲存格式。
+ * v1.89.67：示意圖 3／4 取代 v1.89.64 的單一展開模板列表——設定頁改為兩張
+ * 流程卡並排（制定／修訂共用流程、廢止流程）＋流程圖（編號圓圈＋箭頭）；
+ * 編輯頁改為左右兩欄（左關卡順序列表＋右第 N 關設定，ApprovalStepsEditor
+ * layout="split"）。第 1 節已按新版式重寫；第 2–4 節（緊湊收合編輯器
+ * 本身、收合不進資料結構、流程邏輯不動）仍適用，因為 split 版式與
+ * compact 版式共用同一份關卡編輯邏輯，compact 預設行為未改。
  *
  * 註：本機無 jsdom，點擊行為以原始碼結構斷言（預設收合值、條件渲染位置、
  * 按鈕所在區塊）覆蓋；真實點擊請走瀏覽器實測。
@@ -56,35 +49,45 @@ const capaCss = readFileSync(
   "utf8",
 );
 
-/* ---------------- 1. 模板收合預設狀態 ---------------- */
+/* ---------------- 1. 兩張流程卡並排（v1.89.67 示意圖 3） ---------------- */
 
-check("模板列表預設收合：卡片只顯示名稱、關卡數、摘要行，編輯區只在編輯時出現", () => {
-  has(reviewFlowPage, "共 {template.steps.length} 關", "卡片應顯示關卡數");
+check("流程設定頁：兩張卡並排（制定／修訂共用、廢止獨立），各有關卡數與流程圖", () => {
+  has(reviewFlowPage, "flow-cards", "兩張流程卡應以 flow-cards 並排");
+  has(reviewFlowPage, "制定／修訂共用流程", "左卡應為制定／修訂共用流程");
+  has(reviewFlowPage, "共用公版", "左卡應有共用公版徽章");
+  has(reviewFlowPage, "廢止流程", "右卡應為廢止流程");
+  has(reviewFlowPage, "獨立公版", "右卡應有獨立公版徽章");
+  has(reviewFlowPage, "{sharedSteps.length} 個關卡", "左卡應顯示共用流程關卡數");
+  has(reviewFlowPage, "{abolishSteps.length} 個關卡", "右卡應顯示廢止流程關卡數");
+  has(reviewFlowPage, "flow-diagram", "共用流程應有橫式流程圖（4 個一排）");
+  has(reviewFlowPage, "flow-diagram-vertical", "廢止流程應有直式流程圖");
+  has(reviewFlowPage, "flow-step-num", "流程圖每關應有編號圓圈");
+  has(reviewFlowPage, "編輯共用流程", "左卡底部應有編輯共用流程按鈕");
+  has(reviewFlowPage, "編輯廢止流程", "右卡底部應有編輯廢止流程按鈕");
   has(
     reviewFlowPage,
-    '.map((step, index) => formatTemplateStepName(step, index))\n                          .join(" → ")',
-    "卡片應有摘要行（關卡名稱以 → 串連）",
+    "制定與修訂共用一般流程；廢止另走獨立流程。各類帶入後可再調整。",
+    "頁首提示應說明共用／獨立流程",
   );
-  has(reviewFlowPage, "{editingId !== null && (", "編輯區只在有 editingId 時渲染");
-  has(reviewFlowPage, "收合（不儲存）", "編輯區頂部應有收合鈕");
-  has(reviewFlowPage, "編輯中", "編輯中的卡片應顯示「編輯中」");
   has(
     reviewFlowPage,
-    'title={editingId !== null ? "請先收合正在編輯的模板" : undefined}',
-    "編輯中應提示先收合正在編輯的模板",
+    "模板更新不會自動改動已帶入各類的流程；既有送審案件維持原流程。",
+    "底部提示應說明模板更新不影響已帶入流程",
   );
+  has(reviewFlowPage, "＋ 新增流程模板", "右下角應有新增流程模板按鈕");
+  has(reviewFlowPage, "共 {template.steps.length} 關", "其他模板列表仍顯示關卡數");
 });
 
-check("點編輯展開單一模板：其餘卡片編輯鈕停用，編輯中卡片的編輯鈕變收合", () => {
-  has(reviewFlowPage, "setEditingId(template.id)", "點編輯應以單一 editingId 展開該模板");
-  has(reviewFlowPage, "editingId === template.id ? (", "編輯中卡片應切換為收合鈕");
-  const disabledCount = reviewFlowPage.split("disabled={editingId !== null}").length - 1;
-  assert(
-    disabledCount >= 2,
-    `編輯中應停用其他模板的編輯鈕與新增鈕（實際 ${disabledCount} 處）`,
-  );
-  has(reviewFlowPage, "setEditingId(null)", "收合／取消應清空 editingId");
-  has(reviewFlowPage, "onClick={closeEditor}", "收合鈕應呼叫 closeEditor");
+check("編輯頁左右兩欄（v1.89.67 示意圖 4）：左關卡順序列表＋右第 N 關設定", () => {
+  has(reviewFlowPage, 'layout="split"', "編輯器應以 split 左右欄版式呈現");
+  has(reviewFlowPage, "flow-editor-head", "編輯頁應有標題列（名稱＋適用徽章）");
+  has(reviewFlowPage, "適用於：制定、修訂", "共用流程編輯頁應標示適用制定、修訂");
+  has(reviewFlowPage, "儲存流程", "編輯頁底部應有儲存流程按鈕");
+  has(stepsEditor, "approval-split", "左右欄編輯器應有 approval-split 佈局");
+  has(stepsEditor, "approval-split-list", "左欄應有關卡順序列表");
+  has(stepsEditor, "approval-split-detail", "右欄應有第 N 關設定區");
+  has(stepsEditor, "編輯中", "左欄選中關卡應顯示編輯中徽章");
+  has(stepsEditor, "未設定", "左欄未完成關卡應顯示未設定徽章");
 });
 
 /* ---------------- 2. 關卡緊湊列：預設全收合、單關展開 ---------------- */
@@ -171,11 +174,11 @@ check("緊湊列樣式存在：切換鈕與展開編輯區有對應 CSS", () => 
   has(capaCss, ".approval-step-detail", "展開編輯區應有樣式");
 });
 
-/* ---------------- 5. 版號 1.89.66 ---------------- */
+/* ---------------- 5. 版號 1.89.67 ---------------- */
 
-check("版號升為 1.89.66：src/version.ts 與 package.json 一致", () => {
-  has(versionTs, 'VERSION = "1.89.66"', "src/version.ts 應為 1.89.66");
-  has(packageJson, '"version": "1.89.66"', "package.json 應為 1.89.66");
+check("版號升為 1.89.67：src/version.ts 與 package.json 一致", () => {
+  has(versionTs, 'VERSION = "1.89.67"', "src/version.ts 應為 1.89.67");
+  has(packageJson, '"version": "1.89.67"', "package.json 應為 1.89.67");
 });
 
 console.log(`\n${pass} checks passed`);

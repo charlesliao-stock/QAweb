@@ -1,10 +1,15 @@
 /**
- * 提案視窗當場填審核表（v1.89.63，Q1 A）：制定／修訂提案 Modal 內的確認事項區。
+ * 提案視窗當場填審核表（v1.89.63，Q1 A；v1.89.67 照示意圖重做版式）：
+ * 制定／修訂／廢止提案 Modal 內的確認事項區（02 區）。
  *
  * 與審核作業 wizard 第 2 關同一組顯示規則（群組＋類別專屬／共通徽章、子項目往右
  * 偏 4 字元、必要項目不可勾不適用、列級簽名欄民眾手寫存圖），計分與 wizard
  * 共用 proposalChecklistProgress，兩邊永遠一致。
- * - 廢止不顯示（Q4 B：只填基本資料加廢止理由）；審閱不顯示（Q5 B：維持現況）。
+ * - v1.89.67，Q6 B：廢止亦顯示確認事項區（推翻 v1.89.63 Q4 B 廢止不填確認事項；
+ *   廢止無專家區，但確認事項仍要填）；審閱不顯示（Q5 B：維持現況）。
+ * - 顯示項目依文件類別／指標自審核表設定矩陣帶出，只顯示該類別有的分組
+ *   （Q3 B／Q4 B：文件跟指標共用同一套矩陣，依設定分組顯示）；
+ *   「不適用」只在設定可為不適用時出現（追加規則，必要項目永不出現）。
  * - 手寫簽名板沿用 v1.89.60 做法：等比降解析度至最寬 480px 存 PNG data URL，
  *   單張上限 200KB（見 documents.REVIEW_SIGNATURE_IMAGE_MAX_BYTES；超限由
  *   建案正規化／updateReviewFormState 擋下）。
@@ -172,6 +177,8 @@ export function ProposalReviewFormSection({
   total,
   open,
   onToggleOpen,
+  /** 適用設定說明（例：「照護標準／專科」「衛教教材」「護理指標／結構類」）。 */
+  contextLabel,
 }: {
   items: ReviewFormCheckItem[];
   checklist: ReviewFormChecklistItemState[];
@@ -185,6 +192,7 @@ export function ProposalReviewFormSection({
   total: number;
   open: boolean;
   onToggleOpen: () => void;
+  contextLabel?: string;
 }) {
   // 列級簽名欄改簽中（有已存圖者按「改簽」後顯示手寫板，舊圖保留至新圖畫好）。
   const [sigFieldEditing, setSigFieldEditing] = useState<string[]>([]);
@@ -260,21 +268,36 @@ export function ProposalReviewFormSection({
   }
 
   return (
-    <div className="form-field">
-      <button
-        type="button"
-        className="button button-secondary"
-        onClick={onToggleOpen}
-        aria-expanded={open}
-      >
-        {open ? "收合確認事項" : "展開確認事項"}（審核表第 2 關：{done}／{total} 項已完成）
-      </button>
+    <div className="form-field proposal-section">
+      <div className="proposal-section-head">
+        <h3>02 審核表確認事項</h3>
+        <span className="proposal-section-count">
+          {done}／{total} 已完成
+        </span>
+        <button
+          type="button"
+          className="button button-secondary button-sm"
+          onClick={onToggleOpen}
+          aria-expanded={open}
+        >
+          {open ? "收合確認事項" : "展開確認事項"}
+        </button>
+      </div>
       {open && (
         <>
           <p className="settings-note">
+            {contextLabel
+              ? `依『${contextLabel}』適用設定載入；項目、內容與必要性同步設定。`
+              : "依適用設定載入；項目、內容與必要性同步設定。"}
+            <span className="proposal-section-note-right">
+              設定頁新增／停用後依新設定呈現。
+            </span>
+          </p>
+          <p className="settings-note">
             大綱與編排依送審項目而不同；字型、參考資料、內容、圖／影音來源為共通項目
             （衛教教材的內容多一項民眾表面效度）。只列出與本文件類別相關的確認項目，
-            全部勾選完才能送出。非必要項目可勾「不適用」；必要項目（內容正確、簡潔、流暢；
+            全部勾選完才能送出。非必要項目可勾「不適用」（只有審核表設定有設可為不適用
+            的項目才出現「不適用」選項）；必要項目（內容正確、簡潔、流暢；
             衛教教材民眾表面效度）不可勾不適用。列級簽名欄為民眾手寫簽名（必填、計進度，
             手寫圖存檔）。
           </p>
@@ -311,7 +334,11 @@ export function ProposalReviewFormSection({
                           <span className="review-wizard-box">{checked ? "✓" : ""}</span>
                           <span>
                             {field.text}
-                            {required ? "（必要）" : ""}
+                            {required ? (
+                              <span className="proposal-required">必要</span>
+                            ) : (
+                              ""
+                            )}
                             {notApplicable ? "（不適用）" : ""}
                           </span>
                         </button>
@@ -503,6 +530,10 @@ export function ProposalReviewFormSection({
               </label>
             </div>
           )}
+          <p className="settings-note">
+            項目依審核表設定當前生效的設定載入，不固定使用預設清單；必要項目不可勾選
+            不適用；設定有簽名欄時，簽名欄也一併顯示。
+          </p>
         </>
       )}
     </div>

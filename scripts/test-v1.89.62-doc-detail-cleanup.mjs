@@ -140,19 +140,22 @@ check("文件提案 Modal：摘要行與兩個負責組／小組 select 皆移�
   lacks(docsPage, "本次建案負責品管組", "文件提案 Modal 不應再有負責品管組 select");
   lacks(docsPage, "本次建案負責工作小組", "文件提案 Modal 不應再有負責工作小組 select");
   lacks(docsPage, "（來源：", "文件提案 Modal 不應再有負責組別來源摘要");
-  // 四種流程共用同一個 Modal（只有一處「提出${kind}審查表」標題）。
-  const titles = docsPage.match(/提出\$\{reviewFormTarget\.kind\}審查表/g) ?? [];
+  // 四種流程共用同一個 Modal（只有一處「發起${kind}」標題；v1.89.67 示意圖 1
+  // 將原「提出${kind}審查表」改為「發起${kind}」）。
+  const titles = docsPage.match(/發起\$\{reviewFormTarget\.kind\}/g) ?? [];
   assert(titles.length === 1, `文件提案 Modal 應只有一個共用標題，實為 ${titles.length} 處`);
 });
 
 check("指標提案 Modal：摘要行不再顯示負責組／小組", () => {
-  // 指標提案 Modal 的摘要 <p> 只剩名稱／子類／版次。
+  // 指標提案 Modal 的摘要改為本次指標資訊卡（類別／編號／名稱／版次／負責單位）。
+  // v1.89.67：版次改為資訊卡內的「目前版次」列（原摘要 <p> 的「版次 {…}」寫法已隨示意圖重做移除）。
   const modalStart = indicatorsPage.indexOf("{reviewFormTarget && (");
   assert(modalStart >= 0, "指標提案 Modal 應存在");
-  const modal = indicatorsPage.slice(modalStart, modalStart + 1200);
+  const modal = indicatorsPage.slice(modalStart, modalStart + 3000);
   lacks(modal, "負責審核品管組", "指標提案 Modal 摘要不應再顯示負責審核品管組");
   lacks(modal, "工作小組", "指標提案 Modal 摘要不應再顯示工作小組");
-  has(modal, "版次 {reviewFormTarget.row.version}", "指標提案 Modal 摘要應保留版次");
+  has(modal, "目前版次", "指標提案 Modal 摘要應保留版次");
+  has(modal, '{reviewFormTarget.row.version || "—"}', "指標提案 Modal 版次應顯示現行版次");
 });
 
 /* ---------------- 3. 建案邏輯不改：解析＋建案函式實測 ---------------- */

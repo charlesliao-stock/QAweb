@@ -202,7 +202,7 @@ check("6c. 角色清單表用顯示名", () => {
 });
 check("6d. 版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.66"'), "版號 v1.89.66");
+  assert(version.includes('VERSION = "1.89.67"'), "版號 v1.89.67");
 });
 
 console.log(`\nPASS (${pass} checks)`);

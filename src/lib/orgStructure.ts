@@ -406,6 +406,65 @@ export function findExpertCandidates(
   return users.filter((u) => u.status !== "停用" && isExpertQualified(u, slot));
 }
 
+/**
+ * 專家角色（v1.89.67，Q5 A：提案先選角色，再選系統內或系統外人員）。
+ * 三種角色與專家資格關鍵字對照（與 documents.EXPERT_KINDS 同值）：
+ * - 醫療科主治醫師：職稱／角色含「主治醫師」；
+ * - 教育部部定教職者：職稱／角色含教授／副教授／助理教授／講師；
+ * - 此領域照護護理師：職稱／角色含「N4」。
+ */
+export const EXPERT_ROLES = [
+  "醫療科主治醫師",
+  "教育部部定教職者",
+  "此領域照護護理師",
+] as const;
+export type ExpertRole = (typeof EXPERT_ROLES)[number];
+
+export const EXPERT_ROLE_KEYWORDS: Record<ExpertRole, readonly string[]> = {
+  醫療科主治醫師: ["主治醫師"],
+  教育部部定教職者: ["教授", "副教授", "助理教授", "講師"],
+  此領域照護護理師: ["N4"],
+};
+
+/** 某人是否符合指定專家角色（職稱／角色字串比對，與 isExpertQualified 同模式）。 */
+export function isExpertRoleQualified(user: OrgUserInput, role: string): boolean {
+  const keywords = (EXPERT_ROLE_KEYWORDS as Record<string, readonly string[]>)[role];
+  if (!keywords) return true;
+  const title = user.title ?? "";
+  const roles = user.memberships.flatMap((m) => m.roles);
+  return keywords.some(
+    (keyword) => title.includes(keyword) || roles.some((item) => item.includes(keyword)),
+  );
+}
+
+/** 依專家角色過濾候選名單（角色未選＝不過濾；與第 1／2 位資格池取交集）。 */
+export function filterExpertCandidatesByRole(
+  users: OrgUserInput[],
+  role: string,
+): OrgUserInput[] {
+  if (!role) return [...users];
+  return users.filter((user) => isExpertRoleQualified(user, role));
+}
+
+/**
+ * 系統內專家搜尋（v1.89.67，Q5 A）：輸入職編或姓名搜尋（子字串、不分大小寫），
+ * 先依角色過濾再依查詢過濾；查詢為空時回傳角色過濾後的全部候選人。
+ */
+export function searchExpertCandidates(
+  users: OrgUserInput[],
+  query: string,
+  role: string,
+): OrgUserInput[] {
+  const byRole = filterExpertCandidatesByRole(users, role);
+  const needle = query.trim().toLowerCase();
+  if (!needle) return byRole;
+  return byRole.filter(
+    (user) =>
+      user.staffId.toLowerCase().includes(needle) ||
+      user.name.toLowerCase().includes(needle),
+  );
+}
+
 /** 某工作小組的組長（多位平行，Q3 B；任一位可接單）。 */
 export function findWorkGroupLeaders(users: OrgUserInput[], workGroupId: string): OrgUserInput[] {
   return membersWithRole(users, workGroupId, ORG_ROLE_LEADER);

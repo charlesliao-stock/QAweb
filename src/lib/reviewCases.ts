@@ -492,13 +492,18 @@ export function normalizeExternalExpert(input: ExternalExpertInput): {
   };
 }
 
-/** 專家自選一格：系統內候選（職編）或手填院外專家（無職編）。 */
+/**
+ * 專家自選一格：系統內候選（職編）或手填院外專家（無職編）。
+ * v1.89.67，Q5 A：先選專家角色（醫療科主治醫師／教育部部定教職者／
+ * 此領域照護護理師），再選系統內或系統外人員；role 為提案 UI 的篩選條件，
+ * 不參與送出檢核（檢核仍以 staffId／姓名為準，見 expertPickComplete）。
+ */
 export type ExpertPick =
-  | { source: "internal"; staffId: string }
-  | { source: "external"; expert: ExternalExpertInput };
+  | { source: "internal"; staffId: string; role?: string }
+  | { source: "external"; expert: ExternalExpertInput; role?: string };
 
 export function emptyExpertPick(): ExpertPick {
-  return { source: "internal", staffId: "" };
+  return { source: "internal", staffId: "", role: "" };
 }
 
 /** 單格是否已填妥（系統內須選職編；院外須填姓名）。 */
@@ -876,7 +881,8 @@ export function buildReviewCaseForDoc(
     reviewFormFields?: ReviewFormFieldSettings;
     /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
     checkItems?: ReviewFormCheckItem[];
-    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；廢止／審閱不傳）。 */
+    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；
+     * v1.89.67，Q6 B：廢止亦當場填完才傳；審閱不傳）。 */
     formChecklist?: ReviewFormChecklistItemState[];
     formSignatures?: ReviewFormSignatureState[];
     publicSignature?: ReviewCasePublicSignature | null;
@@ -2076,7 +2082,8 @@ export function buildReviewCaseForIndicator(
     reviewFormFields?: ReviewFormFieldSettings;
     /** 建案時快照的確認項目文字（v1.89.56；未傳＝空陣列，舊案相容）。 */
     checkItems?: ReviewFormCheckItem[];
-    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；廢止／審閱不傳）。 */
+    /** 提案時已填好的審核表狀態（v1.89.63，Q1 A：制定／修訂當場填完才傳；
+     * v1.89.67，Q6 B：廢止亦當場填完才傳；審閱不傳）。 */
     formChecklist?: ReviewFormChecklistItemState[];
     formSignatures?: ReviewFormSignatureState[];
     publicSignature?: ReviewCasePublicSignature | null;

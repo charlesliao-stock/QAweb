@@ -520,6 +520,10 @@
     "scripts/test-v1.89.66-two-flows-settings.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.67-proposal-modal-flow-settings.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

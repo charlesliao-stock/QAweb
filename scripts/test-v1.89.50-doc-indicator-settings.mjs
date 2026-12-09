@@ -301,8 +301,8 @@ check("7c. 路由與版號：兩設定獨立頁已掛路由；清單寬度與篩
   has(ui, '"document-settings"', "頁首文案應有文件管理設定");
   has(ui, '"indicator-settings"', "頁首文案應有指標管理設定");
   lacks(css, "margin-right: 34px", "文件清單方塊不應再右收 34px（應與篩選器同寬）");
-  assert(versionTs.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
-  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
+  assert(versionTs.includes('VERSION = "1.89.67"'), "src/version.ts 應為 1.89.67");
+  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
 });
 
 console.log(`\nPASS ${pass} checks`);

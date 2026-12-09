@@ -454,7 +454,8 @@ check("指標管理頁：操作選單四項＋更多功能分組、備註 Modal�
   assert(page.includes("addIndicatorNote"), "備註新增應走 addIndicatorNote（多筆歷史）");
   assert(page.includes("歷史備註"), "備註 Modal 應顯示歷史備註");
   assert(page.includes("Pencil"), "備註格應有鉛筆按鈕開 Modal");
-  assert(page.includes('title={`提出${reviewFormTarget.kind}審查表'), "審查表 Modal 標題應含提出種類");
+  // v1.89.67：提案 Modal 標題改為示意圖 1 的「發起＋種類」（原「提出＋種類＋審查表」）。
+  assert(page.includes("`發起${reviewFormTarget.kind}`"), "審查表 Modal 標題應含提出種類");
   assert(page.includes('status: "送審"'), "送出審查表後指標狀態應改送審");
 });
 

@@ -336,11 +336,20 @@ check("A2／Q5／B2：審核作業頁單件檢視＋審核通過勾選＋共用�
 });
 
 check("v1.89.48：送審時加「手填院外專家」入口（文件／指標兩頁），院外關卡標記「院外」", () => {
+  // v1.89.67：院外專家姓名欄與資格選項在共用 ExpertPickField 元件內（兩頁共用），
+  // 不再逐頁重寫；其餘接線仍逐頁斷言。
+  const expertField = readFileSync(
+    resolve(ROOT, "src/features/ExpertPickField.tsx"),
+    "utf8",
+  );
+  assert(expertField.includes("院外專家姓名（必填）"), "共用專家選擇器院外專家應有必填姓名欄");
+  assert(
+    expertField.includes("EXTERNAL_EXPERT_QUALIFICATIONS"),
+    "共用專家選擇器院外專家資格應走共用選項",
+  );
   for (const file of ["src/features/DocumentsPage.tsx", "src/features/IndicatorOverviewPage.tsx"]) {
     const page = readFileSync(resolve(ROOT, file), "utf8");
     assert(page.includes("手填院外專家"), `${file} 應有「手填院外專家」入口`);
-    assert(page.includes("院外專家姓名（必填）"), `${file} 院外專家應有必填姓名欄`);
-    assert(page.includes("EXTERNAL_EXPERT_QUALIFICATIONS"), `${file} 院外專家資格應走共用選項`);
     assert(page.includes("resolveExpertAssigneeDefaults"), `${file} 專家自選應走共用解析（系統內／院外並用）`);
     assert(page.includes("院外專家無職編，審查結果由申請人在提案時代填"), `${file} 應說明院外專家審查結果由申請人提案時代填（v1.89.63 Q3）`);
     assert(!page.includes("reviewFormExpert1"), `${file} 不應再有舊版 reviewFormExpert1 狀態`);
@@ -352,9 +361,9 @@ check("v1.89.48：送審時加「手填院外專家」入口（文件／指標�
 
 check("版號 v1.89.58", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.66"'), "src/version.ts 應為 1.89.66");
+  assert(version.includes('VERSION = "1.89.67"'), "src/version.ts 應為 1.89.67");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
+  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
 });
 
 console.log(`\n${pass} checks passed`);

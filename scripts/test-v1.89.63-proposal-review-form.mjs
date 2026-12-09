@@ -6,7 +6,10 @@
  * 2. 提案 Modal 當場填審核表（Q1 A）：制定／修訂提案時確認事項狀態
  *    （formChecklist／formSignatures／publicSignature）一併寫入案件，
  *    wizard 進度照算、送組長閘門通過；送出後直接進審核中（不再暫存待完成內容）。
- * 3. 廢止無確認事項無專家（Q4 B）：只憑廢止理由即可送組長（待組長分派）。
+ * 3. 廢止（v1.89.67 Q6 B，推翻本檔原 Q4 B）：廢止也要填確認事項
+ *    （提案 Modal 有 02 區、無專家區）；只憑廢止理由仍可送組長
+ *    （isReviewFormReadyForLeader 廢止只看廢止理由），帶入已填確認
+ *    事項時一併寫入案件。
  * 4. 審閱維持現況（Q5 B）：不帶確認事項時送組長閘門不通過，走 wizard 補填。
  * 5. 專家路由（Q3）：兩位皆院外＋代填通過 → 待審關直接落在督導；
  *    一位系統內＋一位院外代填 → 先走系統內專家審查再到督導；
@@ -75,6 +78,10 @@ const indicatorsPage = readFileSync(
 );
 const sectionSrc = readFileSync(
   resolve(ROOT, "src/features/ProposalReviewFormSection.tsx"),
+  "utf8",
+);
+const expertFieldSrc = readFileSync(
+  resolve(ROOT, "src/features/ExpertPickField.tsx"),
   "utf8",
 );
 
@@ -280,7 +287,7 @@ check("指標修訂：提案帶入已填確認事項，送出後直接審核中"
   assert(submitted.status === "審核中", `修訂送出後應為審核中，實為 ${submitted.status}`);
 });
 
-/* ---------------- 4. 廢止無確認事項無專家（Q4 B） ---------------- */
+/* ---------------- 4. 廢止（v1.89.67 Q6 B） ---------------- */
 
 check("廢止：無確認事項、只憑廢止理由即可送組長（待組長分派）", () => {
   const steps = lib.resolveV4TemplateSteps({}, "照護標準", "", "廢止", null);
@@ -303,7 +310,7 @@ check("廢止：無確認事項、只憑廢止理由即可送組長（待組長�
     { checkItems, flowVersion: "v4" },
   );
   assert(result.ok, `廢止建案應成功：${result.reason}`);
-  assert(result.reviewCase.formChecklist.length === 0, "廢止不應帶入確認事項狀態");
+  assert(result.reviewCase.formChecklist.length === 0, "未帶入確認事項時廢止 formChecklist 為空");
   assert(
     result.reviewCase.approvalSteps.every((s) => s.role !== "專家"),
     "廢止不應有專家關",
@@ -321,6 +328,41 @@ check("廢止：無確認事項、只憑廢止理由即可送組長（待組長�
     submitted.ok && submitted.reviewCase.status === "待組長分派",
     `廢止送出後應為待組長分派，實為 ${submitted.reviewCase?.status}／${submitted.reason}`,
   );
+});
+
+check("廢止（v1.89.67 Q6 B）：帶入已填確認事項時寫入案件，閘門仍通過", () => {
+  const steps = lib.resolveV4TemplateSteps({}, "照護標準", "", "廢止", null);
+  const checkItems = lib.resolveEffectiveReviewCheckItems(null, "照護標準", "", "廢止");
+  const result = lib.buildReviewCaseForDoc(
+    makeDoc({ status: "正式" }),
+    "廢止",
+    {
+      revisionContent: "",
+      abolishReason: "不再適用",
+      submitNote: "",
+      impactScope: "",
+      alternativeDoc: "",
+      revisionDiff: [],
+    },
+    steps,
+    scope,
+    actor,
+    [],
+    { checkItems, formChecklist: fullChecklist(checkItems), flowVersion: "v4" },
+  );
+  assert(result.ok, `廢止建案應成功：${result.reason}`);
+  assert(
+    result.reviewCase.formChecklist.length === fullChecklist(checkItems).length,
+    "廢止提案填好的確認事項應寫入案件",
+  );
+  const template = lib.resolveCaseReviewFormTemplate(checkItems, "照護標準");
+  const fields = lib.resolveWizardCheckItems(template, undefined, "");
+  const readiness = lib.isReviewFormReadyForLeader(result.reviewCase, {
+    template,
+    fields,
+    subCategory: "",
+  });
+  assert(readiness.ready, `廢止帶入確認事項後應已完成：${readiness.reasons.join("；")}`);
 });
 
 /* ---------------- 5. 審閱維持現況（Q5 B） ---------------- */
@@ -613,15 +655,15 @@ check("衛教教材：列級簽名欄＋民眾簽名缺一即不通過，齊全�
 
 /* ---------------- 8. 提案 Modal 接線（靜態） ---------------- */
 
-check("兩提案頁：確認事項區只在制定／修訂顯示，廢止／審閱不顯示", () => {
+check("兩提案頁：確認事項區在制定／修訂／廢止顯示，審閱不顯示", () => {
   for (const [name, src] of [
     ["文件", docsPage],
     ["指標", indicatorsPage],
   ]) {
     has(
       src,
-      `(reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂") && (`,
-      `${name}頁確認事項區應只在制定／修訂顯示`,
+      `reviewFormTarget.kind === "制定" || reviewFormTarget.kind === "修訂" || reviewFormTarget.kind === "廢止") && (`,
+      `${name}頁確認事項區應在制定／修訂／廢止顯示（v1.89.67 Q6 B）`,
     );
     has(src, "<ProposalReviewFormSection", `${name}頁應使用共用確認事項區元件`);
     has(src, "reviewFormProposalItems", `${name}頁應持有提案確認事項顯示項目`);
@@ -645,6 +687,9 @@ check("兩提案頁：送出後不自動跳 wizard，訊息改為已完成／待
 });
 
 check("兩提案頁：制定改 2 位專家、院外專家代填結果欄位齊全", () => {
+  // v1.89.67：院外專家代填結果欄位在共用 ExpertPickField 元件內（兩頁共用），
+  // 標題字串改由該元件持有；兩頁仍傳 expertProxyResults 進建案。
+  has(expertFieldSrc, "院外專家審查結果（申請人代填）", "共用專家選擇器應有院外專家代填結果欄位");
   for (const [name, src] of [
     ["文件", docsPage],
     ["指標", indicatorsPage],
@@ -653,7 +698,6 @@ check("兩提案頁：制定改 2 位專家、院外專家代填結果欄位齊�
     lacks(src, "制定\" ? \" 1 位\"", `${name}頁不應再有制定 1 位條件文字`);
     lacks(src, 'kind !== "制定" && expertPickField', `${name}頁專家 2 欄位不應再只在非制定顯示`);
     has(src, "自選 2 位", `${name}頁專家說明應為自選 2 位`);
-    has(src, "院外專家審查結果（申請人代填）", `${name}頁院外專家應有代填結果欄位`);
     has(src, "expertProxyResults", `${name}頁送出應傳院外專家代填結果`);
     has(src, "formChecklist: proposalNeedsForm", `${name}頁送出應傳提案填好的確認事項狀態`);
     has(src, "submitCaseToLeader(", `${name}頁送出應直接送出（不再暫存待完成內容）`);

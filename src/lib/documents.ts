@@ -1335,6 +1335,51 @@ export function reviewFlowTemplateIdForKind(
 }
 
 /**
+ * 制定／修訂共用流程（v1.89.67，示意圖 3：兩卡之一「制定／修訂共用流程」）。
+ * 制定與修訂公版關卡相同（皆 8 關，專家 2 位＋督導＋行政鏈），共用同一份
+ * 關卡設定：取代表步驟（修訂模板優先，缺失時取制定模板，再缺取預設修訂鏈）。
+ */
+export function resolveSharedFlowSteps(
+  templates: ReviewFlowTemplate[],
+): DocumentApprovalTemplateStep[] {
+  const revise = templates.find((template) => template.id === "revise");
+  if (revise) return cloneTemplateSteps(revise.steps);
+  const create = templates.find((template) => template.id === "create");
+  if (create) return cloneTemplateSteps(create.steps);
+  return cloneTemplateSteps(V4_REVISION_TEMPLATE_STEPS);
+}
+
+/**
+ * 共用流程儲存（v1.89.67）：把同一份關卡寫回制定與修訂兩個模板（步驟同步、
+ * 名稱各自保留；缺失的模板以預設名稱補建）。廢止模板與其他自訂模板不受影響；
+ * 已帶入各類的流程仍是複製語義，不受影響。
+ */
+export function applySharedFlowSteps(
+  templates: ReviewFlowTemplate[],
+  steps: DocumentApprovalTemplateStep[],
+): ReviewFlowTemplate[] {
+  const next = cloneReviewFlowTemplates(templates);
+  const synced = cloneTemplateSteps(steps);
+  for (const [id, name] of [
+    ["create", "制定流程"],
+    ["revise", "修訂流程"],
+  ] as const) {
+    const found = next.find((template) => template.id === id);
+    if (found) {
+      found.steps = cloneTemplateSteps(synced);
+    } else {
+      next.push({
+        id,
+        name,
+        kind: id === "create" ? "制定" : "修訂",
+        steps: cloneTemplateSteps(synced),
+      });
+    }
+  }
+  return next;
+}
+
+/**
  * 正規化流程模板清單：欄位未存過（undefined／非陣列）時補三個預設模板；
  * 已存為空陣列時保持空陣列（管理員已刪光，不默默還原）。
  * 每筆只認 id／name／kind／steps，非法值捨棄（無 id 或無名稱者整筆捨棄）。

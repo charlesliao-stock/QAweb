@@ -31,6 +31,12 @@
  * 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。
  * 儲存走 updateApprovalSettings 欄位級合併寫入（只寫 reviewFormMatrix，
  * 不動其他欄位；舊 reviewFormItems 保留作 fallback，不再寫入）。
+ * v1.89.67：照示意圖重做 UI（內容、邏輯、資料結構不變）——頁首副標＋右上角
+ * 「設定說明」下拉（收合長說明）、影響範圍提示框、四張統計卡（確認項目／
+ * 適用類別／指標／流程類別／必要項目，即時計算）、篩選列加搜尋確認項目與
+ * ＋新增項目（捲到新增表單）、矩陣標題顯示「顯示 X / Y 列」＋右上角恢復
+ * Word 2024 預設、可勾不適用改開關樣式、底部未儲存變更提示列（取消變更／
+ * 儲存設定，未變更時停用）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeading } from "../components/ui";
@@ -122,10 +128,17 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<ReviewFormMatrixItem[]>([]);
+  // v1.89.67：已儲存的矩陣快照（載入／儲存時同步），供底部「尚有未儲存變更」
+  // 提示與「取消變更」比對；只改 UI，不動儲存邏輯。
+  const [baseline, setBaseline] = useState<ReviewFormMatrixItem[]>([]);
   const [newGroup, setNewGroup] = useState("內容");
   const [newText, setNewText] = useState("");
   const [filterFlows, setFilterFlows] = useState<ReviewFormFlowKind[]>([]);
   const [filterCategories, setFilterCategories] = useState<string[]>([]);
+  // v1.89.67：搜尋確認項目（比對關卡名稱與確認內容，與流程／類別篩選同時生效）。
+  const [searchText, setSearchText] = useState("");
+  const addFormRef = useRef<HTMLDivElement>(null);
+  const newTextRef = useRef<HTMLTextAreaElement>(null);
   const customCounter = useRef(0);
   const subCounter = useRef(0);
   const sigCounter = useRef(0);
@@ -137,11 +150,11 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
         const loaded = await loadApprovalSettings();
         if (cancelled) return;
         setSettings(loaded);
-        setDraft(
-          loaded.reviewFormMatrix?.length
-            ? cloneMatrix(loaded.reviewFormMatrix)
-            : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(loaded)),
-        );
+        const matrix = loaded.reviewFormMatrix?.length
+          ? cloneMatrix(loaded.reviewFormMatrix)
+          : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(loaded));
+        setDraft(matrix);
+        setBaseline(cloneMatrix(matrix));
       } catch (cause) {
         if (!cancelled) setError(toErrorMessage(cause, "審核表設定載入失敗，請確認登入狀態與資料庫連線。"));
       } finally {
@@ -168,16 +181,34 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
     () => ({ flows: filterFlows, categories: filterCategories }),
     [filterFlows, filterCategories],
   );
-  /** 可見列在 draft 中的下標（篩選狀態下上下移動以此相對順序為準）。 */
-  const visibleIndices = useMemo(
-    () =>
-      draft
-        .map((row, index) => ({ row, index }))
-        .filter(({ row }) => filterReviewFormMatrixRows([row], filter).length === 1)
-        .map(({ index }) => index),
-    [draft, filter],
+  /** 可見列在 draft 中的下標（篩選狀態下上下移動以此相對順序為準；
+   * v1.89.67：搜尋同時比對關卡名稱與確認內容）。 */
+  const visibleIndices = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    return draft
+      .map((row, index) => ({ row, index }))
+      .filter(
+        ({ row }) =>
+          filterReviewFormMatrixRows([row], filter).length === 1 &&
+          (query === "" ||
+            row.text.toLowerCase().includes(query) ||
+            row.group.toLowerCase().includes(query)),
+      )
+      .map(({ index }) => index);
+  }, [draft, filter, searchText]);
+  const filtering = filterFlows.length > 0 || filterCategories.length > 0 || searchText.trim() !== "";
+  /** 是否有未儲存變更（與載入／儲存時的快照比對；只影響底部提示列，不動儲存邏輯）。 */
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  /** 統計卡（v1.89.67，示意圖）：確認項目、適用類別／指標、流程類別、必要項目，皆即時計算。 */
+  const matrixStats = useMemo(
+    () => ({
+      items: draft.length,
+      categories: categoryOptions.length,
+      flows: REVIEW_FORM_FLOW_KINDS.length,
+      required: draft.filter((row) => isRequiredRow(row)).length,
+    }),
+    [draft, categoryOptions],
   );
-  const filtering = filterFlows.length > 0 || filterCategories.length > 0;
 
   const updateRow = (index: number, patch: Partial<ReviewFormMatrixItem>) => {
     setDraft((current) =>
@@ -423,11 +454,11 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
         { id: actorId, name: actorName },
       );
       setSettings(next);
-      setDraft(
-        next.reviewFormMatrix?.length
-          ? cloneMatrix(next.reviewFormMatrix)
-          : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(next)),
-      );
+      const saved = next.reviewFormMatrix?.length
+        ? cloneMatrix(next.reviewFormMatrix)
+        : buildDefaultReviewFormMatrix(resolveReviewFormMatrixDefaultLabels(next));
+      setDraft(saved);
+      setBaseline(cloneMatrix(saved));
       onAction("審核表設定已儲存（只影響新案，已送審案件照建案時文字走完）");
     } catch (cause) {
       setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
@@ -449,11 +480,38 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
   const clearFilter = () => {
     setFilterFlows([]);
     setFilterCategories([]);
+    setSearchText("");
+  };
+
+  /** 取消變更（v1.89.67）：捨棄未儲存的修改，回到載入／儲存時的快照。 */
+  const cancelChanges = () => {
+    setDraft(cloneMatrix(baseline));
+    setError("");
+  };
+
+  /** 篩選列「＋新增項目」：捲到下方新增表單並聚焦確認內容輸入框。 */
+  const scrollToAddForm = () => {
+    addFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    newTextRef.current?.focus();
   };
 
   return (
     <div>
-      <PageHeading page="review-form-settings" />
+      <PageHeading page="review-form-settings"
+        descriptionOverride="編輯各流程與文件類別適用的確認項目"
+        action={
+          <details className="matrix-filter review-form-help">
+            <summary>設定說明</summary>
+            <div className="matrix-checks">
+              <p>
+                一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
+                2024 審查表文字，可編輯、可新增／刪除，可掛子項目與簽名欄）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾，但刪除已放寬：必要項目也可刪除，刪除後該類別＋流程不再出現；若某類別＋流程被刪到一列不剩，建案時改走 Word 2024 預設）。簽名欄為民眾手寫簽名（可多個，標題可編輯、必填、計進度、手寫圖存檔；本身不可勾不適用，父項勾不適用時整列含簽名欄一起算不適用）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
+                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；子項目可在同一父項內上下移動，不可跨父項；頂部篩選可同時編輯與調整上下。
+              </p>
+            </div>
+          </details>
+        }
+      />
       {/* 審核表設定原本只對管理員開放；非管理員不應看到入口，此處為防禦性再擋一次。 */}
       {!isAdmin && (
         <section className="panel">
@@ -470,16 +528,35 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
           {loading && <p className="settings-note">載入中…</p>}
           {!loading && settings && (
             <>
-              <p className="settings-note">
-                一列＝一筆設定，五欄：關卡名稱（自由文字可改寫，欄寬 150px，長名稱換行顯示）、流程類別（制定／修訂／廢止，可多選）、適用文件類別或指標（動態文件類別＋「指標」＋「共通項目」，可多選；勾「共通項目」即自動適用全部類別）、確認內容（Word
-                2024 審查表文字，可編輯、可新增／刪除，可掛子項目與簽名欄）、是否可不適用（逐項勾選；必要項目「內容正確、簡潔、流暢」與「衛教表面效度」鎖定不可勾，但刪除已放寬：必要項目也可刪除，刪除後該類別＋流程不再出現；若某類別＋流程被刪到一列不剩，建案時改走 Word 2024 預設）。簽名欄為民眾手寫簽名（可多個，標題可編輯、必填、計進度、手寫圖存檔；本身不可勾不適用，父項勾不適用時整列含簽名欄一起算不適用）。勾選表示該確認項目適用於該類別／流程；建案時依類別＋流程找適用的列快照進案件，找不到適用列時沿用
-                Word 2024 預設，不擋送審。改設定只影響新案，已送審案件照建案時文字走完。每列可上下移動（整塊移動，子項目跟著走）；子項目可在同一父項內上下移動，不可跨父項；頂部篩選可同時編輯與調整上下。
-              </p>
+              <div className="proposal-flow-note">
+                設定影響範圍，變更只套用於新建立的案件；已送審案件依建案時快照的設定完成審查。
+              </div>
+              <div className="doc-stats" aria-label="審核表設定統計">
+                {([
+                  { key: "items", label: "確認項目", count: matrixStats.items },
+                  { key: "categories", label: "適用類別／指標", count: matrixStats.categories },
+                  { key: "flows", label: "流程類別", count: matrixStats.flows },
+                  { key: "required", label: "必要項目", count: matrixStats.required },
+                ] as const).map((card) => (
+                  <div key={card.key} className="doc-stat">
+                    <strong>{card.count}</strong>
+                    <span>{card.label}</span>
+                  </div>
+                ))}
+              </div>
               <section className="panel">
-                <h2>
-                  審核表矩陣（共 {draft.length} 列
-                  {filtering ? `，篩選顯示 ${visibleIndices.length} 列` : ""}）
-                </h2>
+                <div className="review-form-panel-head">
+                  <h2>
+                    審核表矩陣（顯示 {visibleIndices.length} / {draft.length} 列）
+                  </h2>
+                  <button
+                    type="button"
+                    className="button button-outline button-sm"
+                    onClick={resetToWordDefault}
+                  >
+                    恢復 Word 2024 預設
+                  </button>
+                </div>
                 <div className="matrix-filter-bar">
                   <FilterMultiSelect
                     label="流程類別"
@@ -495,18 +572,31 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                     onToggle={toggleFilterCategory}
                     summaryEmpty="全部"
                   />
-                  {filtering && (
-                    <button
-                      type="button"
-                      className="button button-outline button-sm"
-                      onClick={clearFilter}
-                    >
-                      清除篩選
-                    </button>
-                  )}
+                  <input
+                    className="text-input matrix-search-input"
+                    value={searchText}
+                    onChange={(event) => setSearchText(event.target.value)}
+                    placeholder="搜尋確認項目"
+                    aria-label="搜尋確認項目"
+                  />
+                  <button
+                    type="button"
+                    className="button button-outline button-sm"
+                    onClick={clearFilter}
+                  >
+                    清除篩選
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-primary button-sm"
+                    onClick={scrollToAddForm}
+                  >
+                    ＋新增項目
+                  </button>
                 </div>
                 <p className="settings-note">
-                  篩選為多選：流程含任一所選流程、適用類別含任一所選類別的列才列出（共通項目列自動適用全部類別；選「共通項目」只列共通項目列）。篩選狀態下也可以編輯，調整上下以可見列的相對順序為準。
+                  篩選為多選：流程含任一所選流程、適用類別含任一所選類別的列才列出（共通項目列自動適用全部類別；選「共通項目」只列共通項目列）。搜尋會同時比對關卡名稱與確認內容。篩選狀態下也可以編輯，調整上下以可見列的相對順序為準。
+                  {filtering ? `篩選顯示 ${visibleIndices.length} 列。` : ""}
                 </p>
                 <div className="table-scroll">
                   <table className="data-table review-form-matrix">
@@ -727,6 +817,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                             <td>
                               <input
                                 type="checkbox"
+                                className="matrix-na-toggle"
                                 checked={row.canBeNotApplicable !== false}
                                 disabled={required}
                                 onChange={(event) =>
@@ -774,7 +865,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                   <p className="settings-note">篩選無符合的列，請調整篩選條件或清除篩選。</p>
                 )}
                 <h3>新增確認項目</h3>
-                <div className="capa-form-grid two">
+                <div className="capa-form-grid two" ref={addFormRef}>
                   <label className="form-field">
                     關卡名稱（自由文字）
                     <textarea
@@ -792,6 +883,7 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                       className="text-input"
                       value={newText}
                       rows={2}
+                      ref={newTextRef}
                       onChange={(event) => setNewText(event.target.value)}
                       placeholder="請輸入確認項目文字"
                       aria-label="新增列的確認內容"
@@ -805,21 +897,31 @@ export function ReviewFormSettingsPage({ onAction }: { onAction: (message: strin
                   <button type="button" className="button button-outline" onClick={addRow}>
                     新增確認項目
                   </button>
-                  <button
-                    type="button"
-                    className="button button-outline"
-                    onClick={resetToWordDefault}
-                  >
-                    恢復 Word 2024 預設
-                  </button>
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    onClick={() => void saveMatrix()}
-                    disabled={saving}
-                  >
-                    {saving ? "儲存中…" : "儲存設定"}
-                  </button>
+                </div>
+                <div className="review-form-dirty-bar">
+                  <p className="settings-note">
+                    {dirty
+                      ? "尚有未儲存變更，儲存後只影響新建立案件。"
+                      : "目前沒有未儲存變更。"}
+                  </p>
+                  <div className="capa-action-bar">
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={cancelChanges}
+                      disabled={!dirty}
+                    >
+                      取消變更
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      onClick={() => void saveMatrix()}
+                      disabled={saving || !dirty}
+                    >
+                      {saving ? "儲存中…" : "儲存設定"}
+                    </button>
+                  </div>
                 </div>
               </section>
             </>

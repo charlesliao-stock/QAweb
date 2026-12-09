@@ -16,6 +16,13 @@
  * v1.89.64：模板列表緊湊收合——一次只展開一個模板編輯（編輯中卡片顯示
  * 「編輯中」、其餘卡片的編輯鈕停用、編輯區頂部有收合鈕）；關卡改由
  * ApprovalStepsEditor 緊湊列＋單關展開。收合是 UI 狀態，不進資料結構。
+ * （v1.89.67 起緊湊版式只用於設定負責小組內各類流程編輯，本頁改左右兩欄。）
+ * v1.89.67：照示意圖重做——兩張公版卡並排（制定／修訂共用流程 8 關、
+ * 廢止流程 4 關，流程圖編號圓圈加箭頭、專業／行政審查徽章），編輯頁為
+ * 左右兩欄（左關卡順序列表＋右第 N 關設定，見 ApprovalStepsEditor
+ * layout="split"）；制定與修訂共用同一份關卡，儲存時同步寫回兩個模板
+ * （見 documents.applySharedFlowSteps），其餘邏輯（帶入複製語義、模板更新
+ * 不影響已帶入的、既有案件維持原流程）不變。
  */
 import { useEffect, useState } from "react";
 import { PageHeading } from "../components/ui";
@@ -25,11 +32,13 @@ import {
   V4_ABOLISH_TEMPLATE_STEPS,
   V4_CREATE_TEMPLATE_STEPS,
   V4_REVISION_TEMPLATE_STEPS,
+  applySharedFlowSteps,
   cloneReviewFlowTemplates,
   cloneTemplateSteps,
   formatTemplateStepName,
   loadApprovalSettings,
   normalizeReviewFlowTemplates,
+  resolveSharedFlowSteps,
   updateApprovalSettings,
   validateReviewFlowTemplateSteps,
   type DocumentApprovalSettings,
@@ -56,6 +65,9 @@ function newTemplateId(): string {
   return `flow-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** 共用流程卡的固定名稱（編輯時顯示，儲存時不覆寫兩模板各自的名稱）。 */
+const SHARED_FLOW_NAME = "制定／修訂共用流程";
+
 export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: string) => void }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
@@ -65,13 +77,25 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  // 編輯中的模板草稿（null＝未開啟編輯器；id 為空字串＝新增）。
+  // 編輯中的模板草稿（null＝未開啟編輯器；""＝新增；"shared"＝制定／修訂共用流程；
+  // 其餘為模板 id）。
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftShared, setDraftShared] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftKind, setDraftKind] = useState<ReviewFlowKind>("修訂");
   const [draftSteps, setDraftSteps] = useState<DocumentApprovalTemplateStep[]>([]);
 
   const templates = normalizeReviewFlowTemplates(settings?.reviewFlowTemplates);
+  /** 制定／修訂共用流程關卡（修訂模板優先，缺失時取制定模板，再缺取預設修訂鏈）。 */
+  const sharedSteps = resolveSharedFlowSteps(templates);
+  const abolishTemplate = templates.find((template) => template.id === "abolish");
+  const abolishSteps = abolishTemplate
+    ? abolishTemplate.steps
+    : cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS);
+  /** 三個公版以外的自訂模板（仍以舊清單方式編輯／刪除）。 */
+  const otherTemplates = templates.filter(
+    (template) => !["create", "revise", "abolish"].includes(template.id),
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -92,8 +116,31 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     };
   }, []);
 
+  const openSharedEdit = () => {
+    setEditingId("shared");
+    setDraftShared(true);
+    setDraftName(SHARED_FLOW_NAME);
+    setDraftKind("修訂");
+    setDraftSteps(cloneTemplateSteps(sharedSteps));
+    setError("");
+  };
+
+  const openAbolishEdit = () => {
+    if (abolishTemplate) {
+      openEdit(abolishTemplate);
+      return;
+    }
+    setEditingId("");
+    setDraftShared(false);
+    setDraftName("廢止流程");
+    setDraftKind("廢止");
+    setDraftSteps(cloneTemplateSteps(V4_ABOLISH_TEMPLATE_STEPS));
+    setError("");
+  };
+
   const openCreate = () => {
     setEditingId("");
+    setDraftShared(false);
     setDraftName("");
     setDraftKind("修訂");
     setDraftSteps(defaultStepsForKind("修訂"));
@@ -102,6 +149,7 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
 
   const openEdit = (template: ReviewFlowTemplate) => {
     setEditingId(template.id);
+    setDraftShared(false);
     setDraftName(template.name);
     setDraftKind(template.kind);
     setDraftSteps(cloneTemplateSteps(template.steps));
@@ -110,12 +158,39 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
 
   const closeEditor = () => {
     setEditingId(null);
+    setDraftShared(false);
     setDraftName("");
     setDraftSteps([]);
     setError("");
   };
 
   const saveTemplate = async () => {
+    // 共用流程：名稱固定、不覆寫兩模板各自名稱；關卡同步寫回制定與修訂模板。
+    if (draftShared) {
+      const check = validateReviewFlowTemplateSteps({ kind: "修訂", steps: draftSteps });
+      if (!check.ok) {
+        setError(`流程模板設定有誤：${check.reason}`);
+        return;
+      }
+      setSaving(true);
+      setError("");
+      try {
+        const next = await updateApprovalSettings(
+          { reviewFlowTemplates: applySharedFlowSteps(templates, draftSteps) },
+          { id: actorId, name: actorName },
+        );
+        setSettings(next);
+        closeEditor();
+        onAction(
+          "制定／修訂共用流程已儲存（已帶入各類的流程不受影響，須由管理者手動同步）",
+        );
+      } catch (cause) {
+        setError(toErrorMessage(cause, "設定儲存失敗，請確認系統管理權限與資料庫連線。"));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const name = draftName.trim();
     if (!name) {
       setError("請填寫流程模板名稱。");
@@ -129,11 +204,21 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     setSaving(true);
     setError("");
     try {
+      // 三個公版缺失時以固定 id 補建（帶入解析以 id 找模板，見 reviewFlowTemplateIdForKind），
+      // 其餘新增模板才用隨機 id。
+      const canonicalId =
+        editingId === "" && !templates.some((template) => template.id === "create") && draftKind === "制定"
+          ? "create"
+          : editingId === "" && !templates.some((template) => template.id === "revise") && draftKind === "修訂"
+            ? "revise"
+            : editingId === "" && !templates.some((template) => template.id === "abolish") && draftKind === "廢止"
+              ? "abolish"
+              : newTemplateId();
       const nextTemplates =
         editingId === ""
           ? [
               ...cloneReviewFlowTemplates(templates),
-              { id: newTemplateId(), name, kind: draftKind, steps: cloneTemplateSteps(draftSteps) },
+              { id: canonicalId, name, kind: draftKind, steps: cloneTemplateSteps(draftSteps) },
             ]
           : cloneReviewFlowTemplates(templates).map((template) =>
               template.id === editingId
@@ -187,6 +272,17 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
     }
   };
 
+  /** 流程圖一關（編號圓圈：專業審查綠色、行政審查灰色；名稱＋段別徽章）。 */
+  const flowStepNode = (step: DocumentApprovalTemplateStep, index: number) => (
+    <div key={`${step.phase}-${step.role}-${index}`} className="flow-step">
+      <span className={`flow-step-num${step.phase === "專業審查" ? " professional" : ""}`}>
+        {index + 1}
+      </span>
+      <span className="flow-step-name">{formatTemplateStepName(step, index)}</span>
+      <span className="flow-step-phase">{step.phase}</span>
+    </div>
+  );
+
   return (
     <div>
       <PageHeading page="review-flow-settings" />
@@ -203,144 +299,182 @@ export function ReviewFlowSettingsPage({ onAction }: { onAction: (message: strin
             </p>
           )}
           {loading && <p className="settings-note">載入中…</p>}
-          {!loading && settings && (
+          {!loading && settings && editingId === null && (
             <>
-              <p className="settings-note">
-                審核流程先在這裡設定共通的流程模板（關卡順序、關卡名稱、負責人員），再由各類在「審核設定／負責小組」內點「審核流程設定」，複製一份到該類自己改；模板改了不影響已帶入的流程，管理者須手動同步各類。舊的每類別流程設定已移除，請重新帶入模板設定；已送審案件照建案時流程走完，不受影響。
+              <p className="settings-note flow-settings-note">
+                制定與修訂共用一般流程；廢止另走獨立流程。各類帶入後可再調整。
+                舊的每類別流程設定已移除，請重新帶入模板設定；已送審案件照建案時流程走完，不受影響。
               </p>
-              <section className="panel">
-                <h2>流程模板（共 {templates.length} 個）</h2>
-                <div className="subcat-flow-grid">
-                  {templates.map((template) => (
-                    <article key={template.id} className="subcat-flow-card">
-                      <div className="subcat-flow-head">
-                        <b>{template.name}</b>
-                        <span className="subcat-flow-kind">{FLOW_KIND_LABELS[template.kind]}流程</span>
-                        {editingId === template.id && (
-                          <span className="subcat-flow-kind">編輯中</span>
-                        )}
-                      </div>
-                      <div className="subcat-flow-meta">共 {template.steps.length} 關</div>
-                      <div className="subcat-flow-meta">
-                        {template.steps
-                          .map((step, index) => formatTemplateStepName(step, index))
-                          .join(" → ")}
-                      </div>
-                      <div className="capa-action-bar">
-                        {editingId === template.id ? (
-                          <button
-                            type="button"
-                            className="button button-outline button-sm"
-                            onClick={closeEditor}
-                          >
-                            收合
-                          </button>
-                        ) : (
+              <div className="flow-cards">
+                <section className="panel flow-card">
+                  <div className="flow-card-head">
+                    <h2>制定／修訂共用流程</h2>
+                    <span className="flow-badge">共用公版</span>
+                    <span className="flow-card-count">{sharedSteps.length} 個關卡</span>
+                  </div>
+                  <div className="flow-diagram" aria-label={`制定／修訂共用流程，共 ${sharedSteps.length} 關`}>
+                    {sharedSteps.map((step, index) => flowStepNode(step, index))}
+                  </div>
+                  <div className="capa-action-bar">
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      onClick={openSharedEdit}
+                    >
+                      編輯共用流程
+                    </button>
+                  </div>
+                </section>
+                <section className="panel flow-card">
+                  <div className="flow-card-head">
+                    <h2>廢止流程</h2>
+                    <span className="flow-badge">獨立公版</span>
+                    <span className="flow-card-count">{abolishSteps.length} 個關卡</span>
+                  </div>
+                  <div className="flow-diagram flow-diagram-vertical" aria-label={`廢止流程，共 ${abolishSteps.length} 關`}>
+                    {abolishSteps.map((step, index) => flowStepNode(step, index))}
+                  </div>
+                  <div className="capa-action-bar">
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      onClick={openAbolishEdit}
+                    >
+                      編輯廢止流程
+                    </button>
+                  </div>
+                </section>
+              </div>
+              {otherTemplates.length > 0 && (
+                <section className="panel">
+                  <h2>其他流程模板（共 {otherTemplates.length} 個）</h2>
+                  <div className="subcat-flow-grid">
+                    {otherTemplates.map((template) => (
+                      <article key={template.id} className="subcat-flow-card">
+                        <div className="subcat-flow-head">
+                          <b>{template.name}</b>
+                          <span className="subcat-flow-kind">{FLOW_KIND_LABELS[template.kind]}流程</span>
+                        </div>
+                        <div className="subcat-flow-meta">共 {template.steps.length} 關</div>
+                        <div className="subcat-flow-meta">
+                          {template.steps
+                            .map((step, index) => formatTemplateStepName(step, index))
+                            .join(" → ")}
+                        </div>
+                        <div className="capa-action-bar">
                           <button
                             type="button"
                             className="button button-outline button-sm"
                             onClick={() => openEdit(template)}
-                            disabled={editingId !== null}
-                            title={editingId !== null ? "請先收合正在編輯的模板" : undefined}
                           >
                             編輯流程
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="button button-outline button-sm"
-                          onClick={() => void deleteTemplate(template)}
-                          disabled={saving}
-                        >
-                          刪除
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-                {templates.length === 0 && (
-                  <p className="settings-note">
-                    目前沒有流程模板；請新增一個（新增時依流程類別帶入預設關卡，再自行調整）。
-                  </p>
-                )}
-                <div className="capa-action-bar">
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    onClick={openCreate}
-                    disabled={editingId !== null}
-                  >
-                    新增流程模板
-                  </button>
-                </div>
-              </section>
-
-              {editingId !== null && (
-                <section className="panel">
-                  <h2>{editingId === "" ? "新增流程模板" : `編輯流程模板：${draftName || "（未命名）"}`}</h2>
-                  <div className="capa-action-bar">
-                    <button type="button" className="button button-outline button-sm" onClick={closeEditor}>
-                      收合（不儲存）
-                    </button>
-                  </div>
-                  <p className="settings-note">
-                    關卡順序即審核順序，可上下調整；負責人員為品管組內的角色（下拉選角色，不手填姓名）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
-                    {editingId !== "" &&
-                      "儲存後只改這個模板，已帶入各類的流程不受影響，須由管理者到各類手動同步。"}
-                  </p>
-                  <div className="capa-form-grid two">
-                    <label className="form-field">
-                      流程模板名稱
-                      <input
-                        className="text-input"
-                        value={draftName}
-                        onChange={(event) => setDraftName(event.target.value)}
-                        placeholder="例如 修訂流程"
-                        aria-label="流程模板名稱"
-                      />
-                    </label>
-                    <label className="form-field">
-                      流程類別（決定儲存檢核：制定至少 1 位專家、修訂至少 2 位專家、廢止走行政鏈）
-                      <select
-                        className="text-input"
-                        value={draftKind}
-                        onChange={(event) => {
-                          const kind = event.target.value as ReviewFlowKind;
-                          setDraftKind(kind);
-                          // 新增時切換類別即換預設關卡；編輯既有模板時只改類別標示，不動已編關卡。
-                          if (editingId === "") setDraftSteps(defaultStepsForKind(kind));
-                        }}
-                        aria-label="流程類別"
-                      >
-                        <option value="制定">制定（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
-                        <option value="修訂">修訂（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
-                        <option value="廢止">廢止（預設 4 關：行政鏈 only）</option>
-                      </select>
-                    </label>
-                  </div>
-                  <ApprovalStepsEditor
-                    label={draftName.trim() || "流程模板"}
-                    flowVersion="v4"
-                    defaultSteps={defaultStepsForKind(draftKind)}
-                    steps={draftSteps}
-                    onChange={setDraftSteps}
-                  />
-                  <div className="capa-action-bar">
-                    <button type="button" className="button button-secondary" onClick={closeEditor}>
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-primary"
-                      onClick={() => void saveTemplate()}
-                      disabled={saving}
-                    >
-                      {saving ? "儲存中…" : "儲存流程模板"}
-                    </button>
+                          <button
+                            type="button"
+                            className="button button-outline button-sm"
+                            onClick={() => void deleteTemplate(template)}
+                            disabled={saving}
+                          >
+                            刪除
+                          </button>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </section>
               )}
+              <div className="flow-settings-foot">
+                <p className="settings-note">
+                  模板更新不會自動改動已帶入各類的流程；既有送審案件維持原流程。
+                  已帶入各類的流程不受影響，須由管理者手動同步。
+                </p>
+                <button type="button" className="button button-primary" onClick={openCreate}>
+                  ＋ 新增流程模板
+                </button>
+              </div>
             </>
+          )}
+          {!loading && settings && editingId !== null && (
+            <section className="panel flow-editor">
+              <div className="flow-editor-head">
+                <h2>
+                  {draftShared
+                    ? "編輯共用流程"
+                    : editingId === ""
+                      ? "新增流程模板"
+                      : `編輯流程模板：${draftName || "（未命名）"}`}
+                </h2>
+                {draftShared && <span className="flow-badge">制定／修訂共用</span>}
+              </div>
+              <p className="settings-note">
+                關卡順序即審核順序，可上下調整；負責人員為品管組內的角色（下拉選角色，不手填姓名）；專家關的專家角色為醫療科主治醫師、教育部部定教職者、此領域照護護理師，可為系統內或系統外的人。
+                {draftShared
+                  ? "儲存後同時寫回制定與修訂兩個模板；已帶入各類的流程不受影響，須由管理者到各類手動同步。"
+                  : editingId !== "" &&
+                    "儲存後只改這個模板，已帶入各類的流程不受影響，須由管理者到各類手動同步。"}
+              </p>
+              <div className="capa-form-grid two">
+                <label className="form-field">
+                  流程名稱
+                  <input
+                    className="text-input"
+                    value={draftName}
+                    disabled={draftShared}
+                    onChange={(event) => setDraftName(event.target.value)}
+                    placeholder="例如 修訂流程"
+                    aria-label="流程名稱"
+                  />
+                </label>
+                {draftShared ? (
+                  <p className="form-field">
+                    適用於：制定、修訂
+                  </p>
+                ) : editingId === "" ? (
+                  <label className="form-field">
+                    流程類別（決定儲存檢核：制定至少 2 位專家、修訂至少 2 位專家、廢止走行政鏈）
+                    <select
+                      className="text-input"
+                      value={draftKind}
+                      onChange={(event) => {
+                        const kind = event.target.value as ReviewFlowKind;
+                        setDraftKind(kind);
+                        setDraftSteps(defaultStepsForKind(kind));
+                      }}
+                      aria-label="流程類別"
+                    >
+                      <option value="制定">制定（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
+                      <option value="修訂">修訂（預設 8 關：專家 2 位＋督導＋行政鏈）</option>
+                      <option value="廢止">廢止（預設 4 關：行政鏈 only）</option>
+                    </select>
+                  </label>
+                ) : (
+                  <p className="form-field">
+                    流程類別：{FLOW_KIND_LABELS[draftKind]}流程
+                  </p>
+                )}
+              </div>
+              <ApprovalStepsEditor
+                label={draftName.trim() || "流程模板"}
+                flowVersion="v4"
+                defaultSteps={defaultStepsForKind(draftKind)}
+                steps={draftSteps}
+                onChange={setDraftSteps}
+                layout="split"
+              />
+              <div className="capa-action-bar flow-editor-actions">
+                <button type="button" className="button button-secondary" onClick={closeEditor}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  onClick={() => void saveTemplate()}
+                  disabled={saving}
+                >
+                  {saving ? "儲存中…" : "儲存流程"}
+                </button>
+              </div>
+            </section>
           )}
         </>
       )}

@@ -528,3 +528,418 @@
 .matrix-filter .matrix-checks {
   margin-top: 8px;
 }
+
+/* ==========================================================================
+ * v1.89.67 提案視窗重做（示意圖 1／2）、審核流程設定頁兩卡＋左右欄
+ * （示意圖 3／4）、審核表設定頁 UI（追加示意圖）
+ * ========================================================================== */
+
+/* --- 提案視窗（DocumentsPage / IndicatorOverviewPage 共用） --- */
+.proposal-flow-note {
+  background: #e8f5e9;
+  border: 1px solid #b7dfc0;
+  color: #14532d;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: var(--font-small);
+}
+.proposal-doc-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: #fff;
+}
+.proposal-doc-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.proposal-doc-row {
+  display: flex;
+  gap: 12px;
+  margin: 6px 0;
+}
+.proposal-doc-row > span:first-child {
+  min-width: 76px;
+  color: var(--muted);
+  flex: none;
+}
+.proposal-doc-row input {
+  flex: 1;
+  min-width: 0;
+}
+.proposal-section {
+  margin-bottom: 16px;
+}
+.proposal-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.proposal-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.proposal-section-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--font-small);
+  white-space: nowrap;
+}
+.proposal-section-note-right {
+  float: right;
+  color: var(--muted);
+}
+.proposal-required {
+  color: #b91c1c;
+  font-weight: 700;
+  margin-left: 6px;
+  font-size: var(--font-small);
+}
+.proposal-dropzone {
+  border: 1.5px dashed #9db8c0;
+  border-radius: 10px;
+  padding: 18px 12px;
+  text-align: center;
+  background: #f8fbfc;
+}
+.proposal-dropzone:focus-within {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+.proposal-dropzone-label {
+  cursor: pointer;
+  display: block;
+  position: relative;
+}
+.proposal-dropzone-label input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.proposal-file-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.proposal-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.proposal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+.proposal-footer .settings-note {
+  margin: 0;
+}
+
+/* --- 審核流程設定頁：兩張流程卡（示意圖 3） --- */
+.flow-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+@media (max-width: 900px) {
+  .flow-cards {
+    grid-template-columns: 1fr;
+  }
+}
+.flow-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.flow-card-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.flow-badge {
+  background: #e0f2f1;
+  color: #0f766e;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.flow-card-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--font-small);
+  white-space: nowrap;
+}
+.flow-diagram {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin-bottom: 14px;
+}
+.flow-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  padding: 4px 2px;
+}
+.flow-step::after {
+  content: "\2192";
+  position: absolute;
+  right: -15px;
+  top: 12px;
+  color: #94a3b8;
+}
+.flow-step:nth-child(4n)::after,
+.flow-step:last-child::after {
+  content: "";
+}
+.flow-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex: none;
+}
+.flow-step-num.professional {
+  background: #15803d;
+  color: #fff;
+}
+.flow-step-name {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.flow-step-phase {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.flow-diagram-vertical {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.flow-diagram-vertical .flow-step {
+  flex-direction: row;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 8px 0;
+  gap: 10px;
+}
+.flow-diagram-vertical .flow-step::after {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 38px;
+  width: 2px;
+  height: 12px;
+  background: #cbd5e1;
+}
+.flow-diagram-vertical .flow-step:last-child::after {
+  display: none;
+}
+.flow-diagram-vertical .flow-step-name {
+  flex: 1;
+  min-width: 0;
+}
+.flow-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+.flow-settings-foot .settings-note {
+  margin: 0;
+}
+.flow-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.flow-editor-head h2 {
+  margin: 0;
+}
+.flow-editor-actions {
+  justify-content: flex-end;
+}
+
+/* --- 審核流程編輯頁：左關卡列表＋右設定（示意圖 4） --- */
+.approval-split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .approval-split {
+    grid-template-columns: 1fr;
+  }
+}
+.approval-split-list h4,
+.approval-split-detail h4 {
+  margin: 0 0 10px;
+}
+.approval-split-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+}
+.approval-split-item.is-selected {
+  border-color: #0f766e;
+  box-shadow: 0 0 0 1px #0f766e;
+}
+.approval-split-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+}
+.approval-split-num {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: #cbd5e1;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+.approval-split-num.enabled {
+  background: #15803d;
+  color: #fff;
+}
+.approval-split-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.approval-split-name small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.approval-split-badge {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.approval-split-item.is-selected .approval-split-badge {
+  color: #0f766e;
+  border-color: #0f766e;
+}
+.approval-split-move {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* --- 審核表設定頁 UI（v1.89.67，追加示意圖） --- */
+.review-form-help p {
+  font-weight: 400;
+  margin: 0;
+}
+.review-form-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.review-form-panel-head h2 {
+  margin: 0;
+}
+.matrix-search-input {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+.matrix-na-toggle {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.15s;
+  vertical-align: middle;
+}
+.matrix-na-toggle:checked {
+  background: #15803d;
+}
+.matrix-na-toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s;
+}
+.matrix-na-toggle:checked::after {
+  left: 21px;
+}
+.matrix-na-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.review-form-dirty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 14px;
+}
+.review-form-dirty-bar .settings-note {
+  margin: 0;
+}

@@ -436,7 +436,8 @@ const lacks = (text, sub, msg) => assert(!text.includes(sub), msg ?? `不應出�
 
 check("UI：文件頁提出 Modal 修訂選填＋修訂時負責組別唯讀＋無影響範圍欄位", () => {
   const page = read("src/features/DocumentsPage.tsx");
-  has(page, "修訂內容與理由（選填）", "文件頁修訂欄應標示選填");
+  // v1.89.67：01 區標題依示意圖 1 改為「修訂說明（選填）」（原「修訂內容與理由（選填）」）。
+  has(page, "修訂說明（選填）", "文件頁修訂欄應標示選填");
   has(page, "flowVersion: \"v4\"", "文件頁建案應明確傳 v4");
   has(page, "reviewFormGroupId", "文件頁應有負責品管組欄位");
   lacks(page, "setReviewFormImpact", "文件頁不應再有影響範圍 state 寫入");
@@ -447,7 +448,8 @@ check("UI：指標頁建案走各類帶入流程解析＋修訂選填＋v4", () 
   const page = read("src/features/IndicatorOverviewPage.tsx");
   has(page, "resolveCategoryFlowSteps", "指標頁建案應走各類帶入流程解析（v1.89.63，未帶入退回獨立流程模板）");
   has(page, "flowVersion: \"v4\"", "指標頁建案應明確傳 v4");
-  has(page, "修訂內容與理由（選填）", "指標頁修訂欄應標示選填");
+  // v1.89.67：同文件頁，01 區標題改為「修訂說明（選填）」。
+  has(page, "修訂說明（選填）", "指標頁修訂欄應標示選填");
   lacks(page, "setReviewFormImpact", "指標頁不應再有影響範圍 state 寫入");
 });
 
@@ -477,9 +479,9 @@ check("UI：關卡編輯器 v4 白名單含副召集人；獨立流程設定頁�
 
 check("版號：v1.89.58", () => {
   const version = read("src/version.ts");
-  has(version, '"1.89.66"', "src/version.ts 應為 1.89.66");
+  has(version, '"1.89.67"', "src/version.ts 應為 1.89.67");
   const pkg = JSON.parse(read("package.json"));
-  assert(pkg.version === "1.89.66", "package.json 應為 1.89.66");
+  assert(pkg.version === "1.89.67", "package.json 應為 1.89.67");
 });
 
 console.log(`\nPASS ${pass} checks`);
