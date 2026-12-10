@@ -21,6 +21,7 @@ import {
 const emptyCatalog = (): PermissionCatalog => ({
   templates: {},
   unitGroups: {},
+  titleNamesById: {},
 });
 
 export function usePermissions() {
@@ -41,8 +42,9 @@ export function usePermissions() {
     Promise.all([
       loadRefCollection("permissionTemplates"),
       loadRefCollection("units"),
+      loadRefCollection("titles"),
     ])
-      .then(([templateSnapshot, unitSnapshot]) => {
+      .then(([templateSnapshot, unitSnapshot, titleSnapshot]) => {
         if (cancelled) return;
         const next = emptyCatalog();
         templateSnapshot.docs.forEach((document) => {
@@ -61,6 +63,11 @@ export function usePermissions() {
           const data = document.data() as Record<string, unknown>;
           const groupId = typeof data.groupId === "string" ? data.groupId : "";
           if (groupId) next.unitGroups[document.id] = groupId;
+        });
+        titleSnapshot.docs.forEach((document) => {
+          const data = document.data() as Record<string, unknown>;
+          const name = typeof data.name === "string" ? data.name : "";
+          if (name) next.titleNamesById![document.id] = name;
         });
         setCatalog(next);
       })

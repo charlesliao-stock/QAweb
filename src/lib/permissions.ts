@@ -239,6 +239,8 @@ export interface PermissionCatalog {
   templates: Record<string, PermissionTemplate>;
   /** 單位→所屬群組對照（unitCode → groupId；供單位角色不跨單位時比對）。 */
   unitGroups: Record<string, string>;
+  /** 職稱主檔 id → 名稱；優先用於對齊 user.titleId 與職稱權限範本。 */
+  titleNamesById?: Record<string, string>;
 }
 
 /** 權限判斷所需的登入者身分；roles 是舊相容聯集，判斷時會扣除 membership 角色。 */
@@ -355,7 +357,12 @@ function titleSideAllows(
   key: PermKey,
   catalog: PermissionCatalog,
 ): boolean {
-  const template = templateFor(catalog, "unit", user.title);
+  // 使用 titleId 指向的職稱主檔名稱，避免歷史顯示字串（例如「護理師/護士」）
+  // 與實際職稱範本名稱（「護理師」）不同時，錯誤地失去設定頁已授予的權限。
+  const canonicalTitle = user.titleId
+    ? catalog.titleNamesById?.[user.titleId]
+    : undefined;
+  const template = templateFor(catalog, "unit", canonicalTitle || user.title);
   if (!template || template.permissions[key] !== true) return false;
   return true;
 }

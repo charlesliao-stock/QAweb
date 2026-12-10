@@ -49,6 +49,21 @@ const supervisor = { roles: [], memberships: [], title: "督導", unitCode: "uni
 check("督導職稱範本授權可顯示審核作業", lib.can(supervisor, "page.review", titleCatalog));
 check("審核作業授權不會連帶授予文件管理", !lib.can(supervisor, "page.documents", titleCatalog));
 
+const nurseCatalog = {
+  templates: { "unit:護理師": template("unit", "護理師", true) },
+  unitGroups: {},
+  titleNamesById: { "title-nurse": "護理師" },
+};
+const nurseWithLegacyLabel = {
+  roles: ["一般人員"],
+  memberships: [],
+  title: "護理師/護士",
+  titleId: "title-nurse",
+  unitCode: "unit-103",
+};
+check("titleId 以職稱主檔對齊別名，使用管理頁範本授權護理師", lib.can(nurseWithLegacyLabel, "page.review", nurseCatalog));
+check("titleId 對齊後仍以權限範本勾選控制授權", !lib.can(nurseWithLegacyLabel, "page.review", { ...nurseCatalog, templates: { "unit:護理師": template("unit", "護理師", false) } }));
+
 const groupRoleCatalog = {
   templates: { "group:委員會召集人": template("group", "委員會召集人", true) },
   unitGroups: {},
