@@ -178,8 +178,8 @@ async function uploadToDriveSession(
   }
   const driveFileId = typeof last.id === "string" ? last.id : "";
   const webViewLink = typeof last.webViewLink === "string" ? last.webViewLink : "";
-  if (!driveFileId || !webViewLink) {
-    throw new Error("附件上傳失敗：Google Drive 未回傳檔案連結，請重新上傳一次。");
+  if (!driveFileId) {
+    throw new Error("附件上傳失敗：Google Drive 未回傳檔案編號，請重新上傳一次。");
   }
   return { driveFileId, webViewLink };
 }
@@ -220,6 +220,9 @@ export async function uploadReviewAttachment(
       typeof done.webViewLink === "string" && done.webViewLink
         ? done.webViewLink
         : uploaded.webViewLink;
+    if (!fileUrl) {
+      throw new Error("附件上傳失敗：Google Drive 未回傳檔案連結，請重新上傳一次。");
+    }
     return {
       fileName,
       fileUrl,

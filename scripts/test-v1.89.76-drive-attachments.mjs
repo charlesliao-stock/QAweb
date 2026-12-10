@@ -98,10 +98,10 @@ function makeMockFetch(calls) {
     if (u.startsWith("https://upload.example/session-1")) {
       const range = String((init.headers ?? {})["Content-Range"] ?? "");
       const m = /bytes (\d+)-(\d+)\/(\d+)/.exec(range);
-      // 最後一塊（end+1==total）回 200＋檔案資訊，其餘回 308 繼續
+      // 最後一塊回傳的 metadata 可不含 webViewLink；後續 complete 會查詢連結。
       if (m && Number(m[2]) + 1 === Number(m[3])) {
         return new Response(
-          JSON.stringify({ id: "FILE1", webViewLink: "https://drive.google.com/file/d/FILE1/view" }),
+          JSON.stringify({ id: "FILE1", name: "測試教材.pdf", mimeType: "application/pdf" }),
           { status: 200 },
         );
       }
@@ -284,11 +284,11 @@ const checks = [
     assert(!fnSrc.includes("firebase/storage") && !fnSrc.includes("uploadBytes"), "前端不應再 import Firebase Storage");
     assert(fnSrc.includes("drive-attachments"), "前端應呼叫 drive-attachments");
   }),
-  check("18. 版號為 1.89.76（package.json 與 src/version.ts 一致）", () => {
+  check("18. 版號為 1.89.77（package.json 與 src/version.ts 一致）", () => {
     const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf-8"));
     const versionSrc = readFileSync(resolve(ROOT, "src/version.ts"), "utf-8");
-    assert(pkg.version === "1.89.76", `package.json 應為 1.89.76，實際 ${pkg.version}`);
-    assert(versionSrc.includes('"1.89.76"'), "src/version.ts 應為 1.89.76");
+    assert(pkg.version === "1.89.77", `package.json 應為 1.89.77，實際 ${pkg.version}`);
+    assert(versionSrc.includes('"1.89.77"'), "src/version.ts 應為 1.89.77");
   }),
 ];
 
