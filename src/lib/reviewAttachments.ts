@@ -1,89 +1,278 @@
 /**
-* 審查表案附件上傳＋公告內文（v1.89.45 包 C）：
-* - 附件走 Firebase Storage，路徑 reviewCases/{caseId}/{timestamp}-{檔名}
-* （見 storage.rules；規則未部署前上傳會被擋，呼叫端須顯示錯誤）。
-* 單檔上限 10MB（與 storage.rules 一致）。
-* - KM 為院外系統、無 API 可寫：系統內「同步公告 KM」以文件主檔 workNotes
-* 上傳 KM 勾選＋日期記錄（見 MyReviewPage 公告流程），非真的寫入 KM。
-* - 站內公告內文由 buildCaseAnnouncement 組裝，實際寫入 announcements
-* 集合由呼叫端執行（firestore.rules：建立限管理員與品管組召集人，
-* v1.89.47 Q1 A；寫入失敗時呼叫端須提示管理員補發，見 MyReviewPage.publishAnnouncement）。
-*/
-import { getDownloadURL, getStorage, ref, uploadBytes} from "firebase/storage";
-import { getFirebaseApp} from "./firebase";
-import type { ReviewCase} from "./reviewCases";
+ * 審查表案附件上傳（v1.89.76：改走「Supabase 做資料庫、Google Drive 做檔案儲存」）：
+ * - Firebase Storage 自 2026-02-03 起要 Blaze 才能用，Spark 專案建不了 bucket，
+ *   附件送出時必然報 storage/unknown；本版起不再用 Firebase Storage。
+ * - 上傳路徑：前端 → Supabase Edge Function `drive-attachments`
+ *  （發起 resumable upload session）→ 前端直接用 session URI 分塊上傳到 Google
+ *   → Edge Function 完成回報（設「知道連結者可檢視」＋回傳 webViewLink）。
+ *   Edge Function payload 上限 6MB，檔案本身絕不經過 Edge Function 轉發。
+ * - 檔案歸屬：擁有者（系統管理員）的個人 Google Drive（Gemini Pro 5TB），
+ *   資料庫只存 driveFileId＋webViewLink；分享實務上為「知道連結者可檢視」，
+ *   連結只放在案件頁面裡、靠案件權限間接保護（見
+ *   supabase/functions/drive-attachments/README.md）。
+ * - 單檔上限 10MB 維持不變。簽名圖不走這裡（canvas data URL 直接存案件）。
+ * - 金鑰（OAuth refresh token 等）只放在 Edge Function Secrets，絕不進前端、絕不進 repo。
+ * - 站內公告內文（buildCaseAnnouncement）與 v1.89.45 相同，見檔尾。
+ */
+import { getFirebaseAuth } from "./firebase";
+import type { ReviewCase } from "./reviewCases";
 
-/** 單檔上限 10MB（與 storage.rules 一致）。 */
+/** 單檔上限 10MB。 */
 export const MAX_REVIEW_ATTACHMENT_SIZE = 10 * 1024 * 1024;
 
-export const REVIEW_ATTACHMENT_BUCKET_PATH = "reviewCases";
+/** Resumable upload 分塊大小：Google 要求 chunk 為 256KB 的倍數。 */
+export const DRIVE_UPLOAD_CHUNK_SIZE = 256 * 1024;
 
-export function reviewAttachmentStoragePath(caseId: string, fileName: string): string {
-const safe = fileName.replace(/[\\/:*?"<>|#%]/g, "_").slice(0, 120) || "未命名檔案";
-return `${REVIEW_ATTACHMENT_BUCKET_PATH}/${caseId}/${Date.now()}-${safe}`;
+/** Edge Function 名稱（Supabase Dashboard 部署，見 README）。 */
+export const DRIVE_ATTACHMENTS_FUNCTION = "drive-attachments";
+
+const env = import.meta.env as Record<string, string | undefined>;
+const SUPABASE_URL = (env.VITE_SUPABASE_URL ?? "").replace(/\/+$/, "");
+
+export interface DriveAttachmentDeps {
+  fetchImpl?: typeof fetch;
+  /** 回傳登入者的 Firebase ID token；未登入回 null。測試時可注入。 */
+  getIdToken?: () => Promise<string | null>;
+  supabaseUrl?: string;
+}
+
+export interface DriveAttachmentUploadResult {
+  fileName: string;
+  fileUrl: string;
+  driveFileId: string;
+  size: number;
+  mimeType: string;
+}
+
+async function defaultIdToken(): Promise<string | null> {
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) return null;
+    return await user.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+/** Drive 檔名：案件編號＋時間戳＋清洗後原檔名（Drive 是扁平結構，檔名帶案件編號以便辨識）。 */
+export function reviewAttachmentDriveFileName(caseId: string, fileName: string): string {
+  const safe = fileName.replace(/[\\/:*?"<>|#%]/g, "_").slice(0, 120) || "未命名檔案";
+  return `${caseId.trim()}-${Date.now()}-${safe}`;
+}
+
+/** 依檔案大小切分 resumable 上傳區段（[start, end)，end 為不含）。 */
+export function driveUploadChunkRanges(
+  fileSize: number,
+  chunkSize: number = DRIVE_UPLOAD_CHUNK_SIZE,
+): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (fileSize <= 0) return ranges;
+  for (let start = 0; start < fileSize; start += chunkSize) {
+    ranges.push({ start, end: Math.min(start + chunkSize, fileSize) });
+  }
+  return ranges;
+}
+
+function driveFunctionUrl(deps: DriveAttachmentDeps): string {
+  const base = (deps.supabaseUrl ?? SUPABASE_URL).replace(/\/+$/, "");
+  if (!base) {
+    throw new Error(
+      "附件上傳功能尚未設定：Google Drive 附件服務（Supabase Edge Function）未設定完成，請管理員依 supabase/functions/drive-attachments/README.md 完成設定後再重新送出。",
+    );
+  }
+  return `${base}/functions/v1/${DRIVE_ATTACHMENTS_FUNCTION}`;
+}
+
+async function callDriveFunction(
+  action: string,
+  body: Record<string, unknown>,
+  deps: DriveAttachmentDeps,
+): Promise<Record<string, unknown>> {
+  const token = await (deps.getIdToken ?? defaultIdToken)();
+  if (!token) throw new Error("請先登入再上傳附件。");
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const url = driveFunctionUrl(deps);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action, ...body }),
+    });
+  } catch {
+    throw new Error("附件上傳失敗：無法連到 Google Drive 附件服務，請確認網路連線正常後再試。");
+  }
+  let data: Record<string, unknown> = {};
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    data = {};
+  }
+  if (!res.ok) {
+    const code = typeof data.error === "string" ? data.error : "";
+    if (res.status === 401) {
+      throw new Error("附件上傳失敗：登入已過期，請重新登入後再試。");
+    }
+    if (res.status === 404 || code === "drive_function_not_deployed") {
+      throw new Error(
+        "附件上傳失敗：Google Drive 附件服務尚未部署，請管理員依 supabase/functions/drive-attachments/README.md 在 Supabase Dashboard 部署 Edge Function 後再重新送出。",
+      );
+    }
+    if (res.status === 403 || code === "drive_not_configured") {
+      throw new Error(
+        "附件上傳失敗：Google Drive 附件服務尚未設定完成（缺少授權或資料夾設定），請管理員依 supabase/functions/drive-attachments/README.md 完成設定後再重新送出。",
+      );
+    }
+    throw new Error(reviewAttachmentUploadErrorMessage(data.message ?? data.error ?? ""));
+  }
+  return data;
+}
+
+/** 依 session URI 分塊上傳；最後一塊回傳 Drive 檔案資訊（含 id、webViewLink）。 */
+async function uploadToDriveSession(
+  uploadUrl: string,
+  file: File,
+  deps: DriveAttachmentDeps,
+): Promise<{ driveFileId: string; webViewLink: string }> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const ranges = driveUploadChunkRanges(file.size);
+  let last: Record<string, unknown> = {};
+  for (const { start, end } of ranges) {
+    let res: Response;
+    try {
+      res = await fetchImpl(uploadUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Length": String(end - start),
+          "Content-Range": `bytes ${start}-${end - 1}/${file.size}`,
+        },
+        body: file.slice(start, end),
+      });
+    } catch {
+      throw new Error("附件上傳失敗：上傳到 Google Drive 時網路中斷，請確認網路連線正常後再試。");
+    }
+    if (res.status === 308) continue; // 區段已收、未完成，繼續下一塊
+    if (!res.ok) {
+      throw new Error(
+        `附件上傳失敗：上傳到 Google Drive 時被拒絕（HTTP ${res.status}），請確認檔案未超過 10MB、Google Drive 仍有空間後再試。`,
+      );
+    }
+    try {
+      last = (await res.json()) as Record<string, unknown>;
+    } catch {
+      last = {};
+    }
+  }
+  const driveFileId = typeof last.id === "string" ? last.id : "";
+  const webViewLink = typeof last.webViewLink === "string" ? last.webViewLink : "";
+  if (!driveFileId || !webViewLink) {
+    throw new Error("附件上傳失敗：Google Drive 未回傳檔案連結，請重新上傳一次。");
+  }
+  return { driveFileId, webViewLink };
 }
 
 export async function uploadReviewAttachment(
-file: File,
-caseId: string,
-): Promise<{ fileName: string; fileUrl: string; size: number; mimeType: string}> {
-if (!file.name.trim()) throw new Error("請選擇要上傳的檔案。");
-if (file.size <= 0) throw new Error(`「${file.name}」是空檔案，無法上傳。`);
-if (file.size > MAX_REVIEW_ATTACHMENT_SIZE) {
-throw new Error(`「${file.name}」超過 10MB 上限，無法上傳。`);
+  file: File,
+  caseId: string,
+  deps: DriveAttachmentDeps = {},
+): Promise<DriveAttachmentUploadResult> {
+  if (!file.name.trim()) throw new Error("請選擇要上傳的檔案。");
+  if (file.size <= 0) throw new Error(`「${file.name}」是空檔案，無法上傳。`);
+  if (file.size > MAX_REVIEW_ATTACHMENT_SIZE) {
+    throw new Error(`「${file.name}」超過 10MB 上限，無法上傳。`);
+  }
+  if (!caseId.trim()) throw new Error("案件編號缺失，無法上傳附件。");
+  const fileName = file.name.trim();
+  try {
+    // 1. Edge Function 發起 resumable upload session（只傳 metadata，不傳檔案本體）。
+    const session = await callDriveFunction(
+      "create-session",
+      {
+        fileName: reviewAttachmentDriveFileName(caseId, fileName),
+        mimeType: file.type || "application/octet-stream",
+        size: file.size,
+        caseId: caseId.trim(),
+      },
+      deps,
+    );
+    const uploadUrl = typeof session.uploadUrl === "string" ? session.uploadUrl : "";
+    if (!uploadUrl) {
+      throw new Error("附件上傳失敗：Google Drive 附件服務未回傳上傳位置，請重新上傳一次。");
+    }
+    // 2. 前端直接用 session URI 分塊上傳到 Google（不經過 Edge Function，避開 6MB 上限）。
+    const uploaded = await uploadToDriveSession(uploadUrl, file, deps);
+    // 3. Edge Function 完成回報：確認檔案存在、設為「知道連結者可檢視」。
+    const done = await callDriveFunction("complete", { driveFileId: uploaded.driveFileId }, deps);
+    const fileUrl =
+      typeof done.webViewLink === "string" && done.webViewLink
+        ? done.webViewLink
+        : uploaded.webViewLink;
+    return {
+      fileName,
+      fileUrl,
+      driveFileId: uploaded.driveFileId,
+      size: file.size,
+      mimeType: file.type || "",
+    };
+  } catch (cause) {
+    if (cause instanceof Error) throw cause;
+    throw new Error(reviewAttachmentUploadErrorMessage(cause));
+  }
 }
-if (!caseId.trim()) throw new Error("案件編號缺失，無法上傳附件。");
-const storage = getStorage(getFirebaseApp());
-const path = reviewAttachmentStoragePath(caseId, file.name.trim());
-try {
-const snapshot = await uploadBytes(ref(storage, path), file, {
-contentType: file.type || undefined,
-});
-const fileUrl = await getDownloadURL(snapshot.ref);
-return { fileName: file.name.trim(), fileUrl, size: file.size, mimeType: file.type || ""};
-} catch (cause) {
-throw new Error(reviewAttachmentUploadErrorMessage(cause));
+
+/** 取得附件下載連結（Edge Function 簽發；目前 fileUrl 即 Drive 連結，直接開啟即可）。 */
+export async function getDriveAttachmentDownloadLink(
+  driveFileId: string,
+  deps: DriveAttachmentDeps = {},
+): Promise<string> {
+  if (!driveFileId.trim()) throw new Error("附件連結缺失，無法下載。");
+  const data = await callDriveFunction("download-link", { driveFileId: driveFileId.trim() }, deps);
+  const link = typeof data.webViewLink === "string" ? data.webViewLink : "";
+  if (!link) throw new Error("附件下載連結取得失敗，請重新整理頁面後再試。");
+  return link;
 }
+
+/** 刪除 Drive 上的附件檔案（案件內的中繼資料由呼叫端另行移除）。 */
+export async function deleteDriveAttachment(
+  driveFileId: string,
+  deps: DriveAttachmentDeps = {},
+): Promise<boolean> {
+  if (!driveFileId.trim()) return false;
+  const data = await callDriveFunction("delete", { driveFileId: driveFileId.trim() }, deps);
+  return data.deleted === true;
 }
 
 /**
- * 上傳失敗訊息對照（v1.89.75）：Firebase 原文 storage/unknown 不說明原因，
- * 使用者無從下手。實查：本專案 bucket nurseboard-492316.firebasestorage.app
- * 在 GCS 不存在（NoSuchBucket），即 Storage 從未在 Console 啟用／建立 bucket，
- * 送出時上傳必然失敗；另 push 到 main 的 workflow 只部署 hosting＋firestore，
- * Storage 規則只在手動 workflow_dispatch 勾 deploy_storage 時才部署。
- * 此處只改錯誤文字、不改設定：bucket 與規則仍須管理員在 Console／手動部署處理。
+ * 上傳失敗訊息對照（v1.89.76）：不再走 Firebase Storage，舊的 storage/* 代碼
+ * 不應再出現；Edge Function／Google 回傳的原文一律轉成人話。
  */
 export function reviewAttachmentUploadErrorMessage(error: unknown): string {
-const code = (error as { code?: unknown } | null)?.code;
-if (code === "storage/unknown") {
-return "送審檔案上傳失敗（storage/unknown）：Firebase Storage bucket 尚未建立，檔案無處可存。請管理員到 Firebase Console → Storage → 開始使用，建立 bucket 後再重新送出；建立後另需部署 Storage 規則（Actions 手動執行 Deploy to Firebase Hosting 並勾選 deploy_storage，或 firebase deploy --only storage）。";
-}
-if (code === "storage/unauthorized") {
-return "送審檔案上傳失敗（storage/unauthorized）：Storage 規則未部署或目前帳號無上傳權限。請管理員部署 Storage 規則（Actions 手動執行 Deploy to Firebase Hosting 並勾選 deploy_storage，或 firebase deploy --only storage）後再重新送出。";
-}
-if (error instanceof Error && error.message) return error.message;
-return "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。";
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === "string" && error.trim()) return error;
+  return "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Google Drive 附件服務已依 supabase/functions/drive-attachments/README.md 設定完成。";
 }
 
 /** 站內公告內文（純函式；實際寫入 announcements 集合由呼叫端執行）。 */
 export function buildCaseAnnouncement(
-item: ReviewCase,
-announceDate: string,
+  item: ReviewCase,
+  announceDate: string,
 ): {
-title: string;
-body: string;
-audience: "all";
-startDate: string;
-endDate: string;
-active: boolean;
+  title: string;
+  body: string;
+  audience: "all";
+  startDate: string;
+  endDate: string;
+  active: boolean;
 } {
-return {
-title: `${item.targetCode} ${item.targetName}（${item.kind}）已公告`,
-body: `${item.targetCode} ${item.targetName}（${item.targetVersion}）${item.kind}審查表案已於 ${announceDate} 核准公告，公告管道：KM 與站內公告。`,
-audience: "all",
-startDate: announceDate,
-endDate: "",
-active: true,
-};
+  return {
+    title: `${item.targetCode} ${item.targetName}（${item.kind}）已公告`,
+    body: `${item.targetCode} ${item.targetName}（${item.targetVersion}）${item.kind}審查表案已於 ${announceDate} 核准公告，公告管道：KM 與站內公告。`,
+    audience: "all",
+    startDate: announceDate,
+    endDate: "",
+    active: true,
+  };
 }

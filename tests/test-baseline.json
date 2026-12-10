@@ -560,6 +560,10 @@
     "scripts/test-v1.89.75-parent-na-cascade.mjs": {
       "suite": "static",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.76-drive-attachments.mjs": {
+      "suite": "static",
+      "expect": "pass"
     }
   }
 }

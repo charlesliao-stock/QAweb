@@ -228,6 +228,8 @@ export interface ReviewCaseAttachment {
   id: string;
   fileName: string;
   fileUrl: string;
+  /** Google Drive 檔案 id（v1.89.76；附件改存 Drive，刪除／下載靠它）。 */
+  driveFileId?: string;
   uploadedBy: string;
   uploadedByName: string;
   uploadedAt: string;
@@ -1556,6 +1558,7 @@ export function addCaseAttachment(
   input: {
     fileName: string;
     fileUrl: string;
+    driveFileId?: string;
     stepIndex?: number;
     stepRole?: string;
     action: string;
@@ -1585,6 +1588,7 @@ export function addCaseAttachment(
     id: newReviewCaseAttachmentId(),
     fileName: input.fileName.trim(),
     fileUrl: input.fileUrl.trim(),
+    ...(input.driveFileId?.trim() ? { driveFileId: input.driveFileId.trim() } : {}),
     uploadedBy: actor.id,
     uploadedByName: actor.name,
     uploadedAt: now,
@@ -2451,6 +2455,7 @@ function normalizeAttachments(raw: unknown): ReviewCaseAttachment[] {
       id: asString(row.id) || newReviewCaseAttachmentId(),
       fileName,
       fileUrl,
+      ...(asString(row.driveFileId) ? { driveFileId: asString(row.driveFileId) } : {}),
       uploadedBy: asString(row.uploadedBy),
       uploadedByName: asString(row.uploadedByName),
       uploadedAt: asString(row.uploadedAt),

@@ -270,16 +270,17 @@ check("11. 列級簽名全簽＋案級簽名完成→放行", () => {
 });
 
 // ---- 附件上傳錯誤訊息 ----
-check("12. storage/unknown 應指明 bucket 尚未建立與 Console 步驟", () => {
+check("12. v1.89.76 起不再走 Firebase Storage：舊 storage/unknown 不再指 bucket", () => {
   const msg = reviewAttachmentUploadErrorMessage({ code: "storage/unknown" });
-  assert(msg.includes("bucket 尚未建立"), "應指出 bucket 尚未建立");
-  assert(msg.includes("Firebase Console"), "應指出到 Firebase Console 處理");
-  assert(!msg.includes("An unknown error occurred"), "不應只剩 Firebase 原文");
+  assert(!msg.includes("bucket 尚未建立"), "不應再指 bucket 尚未建立");
+  assert(!msg.includes("Firebase Console"), "不應再指 Firebase Console");
+  assert(msg.includes("Google Drive"), "應指明改走 Google Drive 附件服務");
 });
 
-check("13. storage/unauthorized 應指明規則未部署", () => {
+check("13. storage/unauthorized 亦不再指 Storage 規則", () => {
   const msg = reviewAttachmentUploadErrorMessage({ code: "storage/unauthorized" });
-  assert(msg.includes("Storage 規則"), "應指出 Storage 規則");
+  assert(!msg.includes("Storage 規則"), "不應再指 Storage 規則");
+  assert(msg.includes("Google Drive"), "應指明改走 Google Drive 附件服務");
 });
 
 check("14. 其他錯誤保留原訊息", () => {

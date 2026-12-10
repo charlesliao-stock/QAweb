@@ -841,6 +841,7 @@ export function MyReviewPage({
         {
           fileName: uploaded.fileName,
           fileUrl: uploaded.fileUrl,
+          driveFileId: uploaded.driveFileId,
           stepIndex: index,
           action,
           size: uploaded.size,
@@ -865,7 +866,7 @@ export function MyReviewPage({
       setError(
         toErrorMessage(
           cause,
-          "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。",
+          "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Google Drive 附件服務已設定完成。",
         ),
       );
     } finally {
@@ -940,6 +941,7 @@ export function MyReviewPage({
           {
             fileName: uploaded.fileName,
             fileUrl: uploaded.fileUrl,
+            driveFileId: uploaded.driveFileId,
             stepIndex: pending.returnStepIndex,
             action: replyAttachActionFor(pending.targetKind),
             size: uploaded.size,
@@ -956,7 +958,7 @@ export function MyReviewPage({
         setError(
           toErrorMessage(
             cause,
-            "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。",
+            "附件上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Google Drive 附件服務已設定完成。",
           ),
         );
         return;

@@ -907,6 +907,7 @@ export function IndicatorOverviewPage({
           {
             fileName: uploaded.fileName,
             fileUrl: uploaded.fileUrl,
+            driveFileId: uploaded.driveFileId,
             stepIndex: -1,
             action: "提出",
             size: uploaded.size,
@@ -919,7 +920,7 @@ export function IndicatorOverviewPage({
       }
     } catch (cause) {
       setReviewFormSubmitError(
-        toErrorMessage(cause, "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Storage 規則已部署。"),
+        toErrorMessage(cause, "送審檔案上傳失敗：請確認檔案未超過 10MB、網路連線正常，且 Google Drive 附件服務已設定完成。"),
       );
       setReviewFormSaving(false);
       return;
