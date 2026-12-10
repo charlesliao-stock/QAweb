@@ -113,8 +113,18 @@ async function callDriveFunction(
   }
   if (!res.ok) {
     const code = typeof data.error === "string" ? data.error : "";
+    // v1.89.77：Edge Function 驗 token 失敗各有代碼，不再把所有 401 都當成過期。
+    // jwks_unavailable 是服務連線問題（抓不到 Google 驗證金鑰），不是登入問題。
+    if (code === "jwks_unavailable") {
+      throw new Error(
+        "附件上傳失敗：附件服務暫時無法確認登入狀態（連不到 Google 驗證金鑰），請稍後再試；不是登入已過期，重新登入沒有用。",
+      );
+    }
     if (res.status === 401) {
-      throw new Error("附件上傳失敗：登入已過期，請重新登入後再試。");
+      if (code === "token_expired") {
+        throw new Error("附件上傳失敗：登入已過期，請重新登入後再試。");
+      }
+      throw new Error("附件上傳失敗：登入狀態無效，請重新登入後再試。");
     }
     if (res.status === 404 || code === "drive_function_not_deployed") {
       throw new Error(
@@ -248,6 +258,9 @@ export async function deleteDriveAttachment(
 /**
  * 上傳失敗訊息對照（v1.89.76）：不再走 Firebase Storage，舊的 storage/* 代碼
  * 不應再出現；Edge Function／Google 回傳的原文一律轉成人話。
+ * v1.89.77：Edge Function 驗 token 失敗各有代碼（見 callDriveFunction），
+ * 401 只在 token_expired 時顯示「登入已過期」，其餘顯示「登入狀態無效」；
+ * jwks_unavailable（502）顯示服務連線問題、不叫使用者重新登入。
  */
 export function reviewAttachmentUploadErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;

@@ -1,4 +1,4 @@
-# Google Drive 附件設定（v1.89.76）
+# Google Drive 附件設定（v1.89.77）
 
 附件改走「Supabase 做資料庫、Google Drive 做檔案儲存」：資料庫（案件、附件中繼
 資料）仍在 Supabase／Firestore 雙寫，檔案本體存在系統管理員的個人 Google
@@ -15,7 +15,14 @@ Drive（Gemini Pro 5TB），資料庫只存 `driveFileId`＋`webViewLink`。
   6MB，檔案絕不經過 Edge Function 轉發）→ 呼叫 `complete` 確認檔案、設分享。
 - 下載：案件頁直接開 `webViewLink`；刪除：Edge Function `delete` 刪 Drive 上的檔。
 - 驗證：每個動作都要帶登入者的 Firebase ID token，Edge Function 以 Google
-  tokeninfo 驗簽（aud 須等於 Firebase 專案 id、未過期），未登入直接擋下。
+  公開金鑰 JWKS 在本地驗 RS256 簽章，再檢查 aud（須等於 Firebase 專案 id）、
+  iss（須等於 `https://securetoken.google.com/<專案 id>`）、exp；未登入直接擋下。
+  失敗原因各有錯誤代碼：`missing_token`（沒帶 token）、`malformed_token`（格式
+  不對）、`invalid_signature`（簽章不符）、`wrong_audience`（aud 不符）、
+  `wrong_issuer`（iss 不符）、`token_expired`（已過期，唯一真正要重新登入的）、
+  `jwks_unavailable`（抓不到 Google 驗證金鑰，502 服務連線問題、不是登入已過期）。
+  v1.89.77 起不再用 Google tokeninfo 驗簽（舊版 tokeninfo 一出錯就靜默回 false、
+  一律誤報 401「登入已過期」，有效 token 也會被擋）。
 
 ## 管理員要做的設定（程式這邊做不了，須手動做）
 
@@ -50,7 +57,8 @@ Drive（Gemini Pro 5TB），資料庫只存 `driveFileId`＋`webViewLink`。
 
 1. Supabase Dashboard → 左邊 **Edge Functions** → 新增 function，名稱填
    `drive-attachments`，把 `supabase/functions/drive-attachments/index.ts`
-   整份貼上部署（不用 CLI）。
+   整份貼上部署（不用 CLI）。**改版後務必用新版 index.ts 重新部署一次才生效，
+   只推前端不會修好驗證問題**（v1.89.77 的驗 token 改動在 Edge Function 這邊）。
 2. 同頁 **Secrets**（或專案 Settings → Edge Functions → Secrets）填入 5 個：
    - `GOOGLE_OAUTH_CLIENT_ID`
    - `GOOGLE_OAUTH_CLIENT_SECRET`
@@ -61,7 +69,7 @@ Drive（Gemini Pro 5TB），資料庫只存 `driveFileId`＋`webViewLink`。
 
 ### 5. 實測
 
-1. 開站（頁尾應為 v1.89.76），提一筆測試案、夾一個附件送出。
+1. 開站（頁尾應為 v1.89.77），提一筆測試案、夾一個附件送出。
 2. 確認：送出成功、Drive 資料夾出現該檔案、案件頁點附件連結能開啟、
    刪除附件後 Drive 上的檔案消失。
 3. 換另一個帳號開同一案件頁，確認能開連結下載（連結為「知道連結者可檢視」）。
@@ -82,4 +90,9 @@ Drive（Gemini Pro 5TB），資料庫只存 `driveFileId`＋`webViewLink`。
 - 「附件服務尚未設定完成」：Secrets 缺了其中一個，回去做步驟 4。
 - 「Google Drive 授權已失效」：refresh token 失效（例如帳號改密碼／撤銷授權），
   重做步驟 2，更新 `GOOGLE_OAUTH_REFRESH_TOKEN`。
-- 「登入已過期」：重新登入再試。
+- 「登入已過期」：只有 token 真的過期才會出現，重新登入再試。
+- 「登入狀態無效」：token 格式不對、簽章不符、或不是本站帳號的 token，重新登入
+  再試；若反覆出現，請看 Edge Function Logs 的 `verify Firebase ID token failed`
+  後面那個代碼（`wrong_audience`／`wrong_issuer`／`invalid_signature`）。
+- 「暫時無法確認登入狀態」：Edge Function 抓不到 Google 驗證金鑰（JWKS），是服務
+  連線問題、不是登入問題，重新登入沒有用，稍後再試或看 Logs 的 `fetch JWKS failed`。

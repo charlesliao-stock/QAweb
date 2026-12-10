@@ -273,7 +273,8 @@ const checks = [
   check("17. Edge Function 來源檢查：resumable、驗證 token、讀 Secrets、無寫死金鑰", () => {
     const src = readFileSync(resolve(ROOT, "supabase/functions/drive-attachments/index.ts"), "utf-8");
     assert(src.includes("uploadType=resumable"), "應使用 resumable upload");
-    assert(src.includes("tokeninfo"), "應驗證 Firebase ID token");
+    assert(src.includes("securetoken@system.gserviceaccount.com"), "應以 Google JWKS 驗證 Firebase ID token（v1.89.77 起不再用 tokeninfo）");
+    assert(!src.includes("tokeninfo?id_token"), "不應再打 tokeninfo 驗證（失敗原因無法區分，會把有效 token 誤判為過期）");
     assert(src.includes("GOOGLE_OAUTH_REFRESH_TOKEN"), "應讀 refresh token Secret");
     assert(src.includes("DRIVE_FOLDER_ID"), "應讀資料夾 ID Secret");
     assert(src.includes("create-session") && src.includes("complete") && src.includes("delete"), "應有四個動作");
