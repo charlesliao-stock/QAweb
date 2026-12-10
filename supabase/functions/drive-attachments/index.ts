@@ -359,16 +359,20 @@ Deno.serve(async (req: Request) => {
       if (!fileName || !Number.isFinite(size) || size <= 0 || size > 10 * 1024 * 1024) {
         return errorResponse(400, "bad_request", "檔案名稱或大小不正確（單檔上限 10MB）。", origin);
       }
+      const requestHeaders: Record<string, string> = {
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": mimeType,
+        "X-Upload-Content-Length": String(size),
+      };
+      // Google binds resumable-session CORS to the Origin used at session creation.
+      // Forward only origins already allowed by this function's CORS allowlist.
+      if (origin && ALLOWED_ORIGINS.has(origin)) requestHeaders.Origin = origin;
       const res = await driveFetch(
         accessToken,
         "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable",
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json; charset=UTF-8",
-            "X-Upload-Content-Type": mimeType,
-            "X-Upload-Content-Length": String(size),
-          },
+          headers: requestHeaders,
           body: JSON.stringify({
             name: fileName,
             mimeType,
