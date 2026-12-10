@@ -84,9 +84,9 @@ item.key,
 );
 
 /** 目標列出的權限鍵（v1.57.0 B 第 4 項）：按層級對應的範本桶決定。
- * group 桶＝11 鍵（7 共用＋4 群組專屬），unit／unitRole 桶＝7 鍵；
- * 管理員專屬 4 鍵永不列出。新增角色層級預設 group 桶（11 鍵），
- * 新增職稱層級預設 unit 桶（7 鍵）。 */
+ * group 桶＝13 鍵（8 共用＋5 群組專屬），unit／unitRole 桶＝8 鍵；
+ * 管理員專屬 4 鍵永不列出。新增角色層級預設 group 桶（13 鍵），
+ * 新增職稱層級預設 unit 桶（8 鍵）。 */
 function itemsForCategory(category: TemplateCategory): MatrixItem[] {
 return category === "group" ? GROUP_ITEMS : SHARED_ITEMS;
 }

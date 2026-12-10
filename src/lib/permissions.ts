@@ -5,8 +5,8 @@ import { UNGROUPED_GROUP_ID, type Membership } from "./roleIdentity";
 export const PAGE_PERMISSION_KEYS = {
   dashboard: "page.dashboard",
   documents: "page.documents",
-  // v1.89.27：待我審核沿用「文件管理」權限（不新增權限鍵，權限模型不變）
-  "my-review": "page.documents",
+  // 審核作業獨立授權，不應與文件管理權限綁定。
+  "my-review": "page.review",
   // v1.89.46：送審設定獨立頁沿用「系統管理」權限（不新增權限鍵）：送審設定
   // 原本只在文件／指標管理「設定」按鈕後，兩處按鈕皆只對管理員顯示
   // （isAdmin 條件），獨立成頁後可見範圍維持管理員不變。
@@ -48,6 +48,7 @@ export const PAGE_PERMISSION_KEYS = {
 export const PAGE_PERMISSION_ITEMS = [
   { key: "page.dashboard", label: "總覽儀表板" },
   { key: "page.documents", label: "文件管理" },
+  { key: "page.review", label: "審核作業" },
   { key: "page.indicators", label: "指標管理" },
   { key: "page.schedule", label: "品管審查排程" },
   { key: "page.audit", label: "品管審查" },
@@ -83,12 +84,13 @@ export const PERM_LABELS: Record<PermKey, string> = Object.fromEntries(
 
 /**
  * 權限鍵分組（v1.37.0 權限管理重建）：
- * - 共用 7 鍵：單位職稱、單位角色、群組角色三類都列；
+ * - 共用 8 鍵：單位職稱、單位角色、群組角色三類都列；
  * - 群組專屬 5 鍵：只有群組角色列；
  * - 管理員專屬 4 鍵：永不列出（系統管理員另有 bypass）。
  */
 export const SHARED_PERM_KEYS = [
   "page.dashboard",
+  "page.review",
   "page.schedule",
   "page.audit",
   "page.results",

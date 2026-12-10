@@ -402,7 +402,7 @@ check("審核作業頁＋導覽接線：新頁、PageId、權限鍵、頁首文�
   const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
   assert(types.includes('"my-review"'), "PageId 應含 my-review");
   const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
-  assert(perms.includes('"my-review": "page.documents"'), "審核作業應沿用文件管理權限鍵（不新增權限鍵）");
+  assert(perms.includes('"my-review": "page.review"'), "審核作業應使用獨立權限鍵");
   const ui = readFileSync(resolve(ROOT, "src/components/ui.tsx"), "utf8");
   assert(ui.includes('"my-review"'), "PAGE_COPY 應含 my-review 頁首文案");
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");

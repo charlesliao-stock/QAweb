@@ -568,6 +568,10 @@
     "scripts/test-v1.89.77-drive-token-verify.mjs": {
       "suite": "bundle",
       "expect": "pass"
+    },
+    "scripts/test-v1.89.78-review-permissions.mjs": {
+      "suite": "bundle",
+      "expect": "pass"
     }
   }
 }

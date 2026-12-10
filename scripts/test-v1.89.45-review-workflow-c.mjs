@@ -3,7 +3,7 @@
  * 需求檔 goals/goal/hidden_files/doc_indicator_list_columns_20261207.md、
  * review_flow_mockup_feedback_20261207.md（Q1–Q10 定案）。
  *
- * 1. 入口改名：左側＋手機更多選單「審核作業」（page id 仍為 my-review，權限鍵不變），
+ * 1. 入口改名：左側＋手機更多選單「審核作業」（page id 為 my-review，使用獨立 page.review 權限），
  *    頁首文案同步改名；舊名「待我審核」不應殘留於導覽／頁首。
  * 2. 四子頁分類（reviewWorkbench.classifyReviewCaseForTabs）：待派工／待審核／
  *    待回覆／進度查詢只顯示與自己相關的項目；角標＝該子頁待處理件數。
@@ -51,7 +51,7 @@ check("入口：左側＋手機更多選單為「審核作業」，page id 與�
   const types = readFileSync(resolve(ROOT, "src/types.ts"), "utf8");
   assert(types.includes('"my-review"'), "PageId 仍含 my-review");
   const perms = readFileSync(resolve(ROOT, "src/lib/permissions.ts"), "utf8");
-  assert(perms.includes('"my-review": "page.documents"'), "審核作業仍沿用文件管理權限鍵");
+  assert(perms.includes('"my-review": "page.review"'), "審核作業使用獨立權限鍵");
 });
 
 check("四子頁：待派工／待審核／待回覆角標＋進度查詢（清單＋modal）", () => {

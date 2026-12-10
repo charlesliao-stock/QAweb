@@ -1079,6 +1079,7 @@ function Shell() {
           ["page.indicators", "page.schedule", "page.audit", "page.results", "page.capa"] as const
         ).some((key) => can(key));
       }
+      // 桌面導覽、手機更多選單與直接路由共用中央映射；my-review 對應獨立 page.review。
       const key = pagePermissionKey(target);
       return Boolean(key && can(key));
     },
