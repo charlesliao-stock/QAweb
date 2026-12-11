@@ -231,11 +231,13 @@ export function MyReviewPage({
   // 頁內切換經 onTabChange 回寫 App，只同步側邊欄高亮、不重新掛載。
   initialTab,
   onTabChange,
+  onPendingCountsChange,
 }: {
   onAction: (message: string) => void;
   initialOpenCaseId?: string;
   initialTab?: ReviewWorkbenchTab;
   onTabChange?: (tab: ReviewWorkbenchTab) => void;
+  onPendingCountsChange?: (counts: { assign: number; review: number; reply: number }) => void;
 }) {
   const { user } = useAuth();
   const { isAdmin } = usePermissions();
@@ -517,6 +519,15 @@ export function MyReviewPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cases, users, actorId, isAdmin],
   );
+
+  useEffect(() => {
+    if (!hasLoaded) return;
+    onPendingCountsChange?.({
+      assign: assignCases.length,
+      review: todoCases.length,
+      reply: replyCases.length,
+    });
+  }, [assignCases.length, hasLoaded, onPendingCountsChange, replyCases.length, todoCases.length]);
 
   const updateCaseLocal = (next: ReviewCase) => {
     setCases((current) => current.map((row) => (row.id === next.id ? next : row)));

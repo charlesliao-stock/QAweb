@@ -171,8 +171,8 @@ const NAV_GROUPS = [
     label: "審核作業",
     items: [
       // 待派工／待審核／待回覆／進度查詢是同一頁 my-review 的四子頁，
-      // Sidebar 以 reviewTab 直達，不拆頁；件數仍顯示在頁內頁籤上，
-      // 側邊欄不新增角標。審核設定（原送審設定）為獨立頁 review-settings，
+      // Sidebar 以 reviewTab 直達，不拆頁；前三項待辦件數取自該頁既有分類，
+      // 非零時側邊欄粗體顯示件數，進度查詢不顯示待辦數。審核設定（原送審設定）為獨立頁 review-settings，
       // 僅管理員可見；審核表設定為獨立頁 review-form-settings（v1.89.57，
       // 由審核設定頁第 6 區移出），同樣僅管理員可見；審核流程設定為獨立頁
       // review-flow-settings（v1.89.63，共通流程模板），同樣僅管理員可見。
@@ -555,6 +555,7 @@ function Sidebar({
   // 側邊欄高亮才跟得上）與直達回呼；其餘頁維持 onPage。
   reviewTab,
   onReviewTab,
+  reviewCounts,
   // v1.89.61，Q6 B：點按對應指標提醒通知導向該審查表案（有 reviewCaseId 時）。
   onGoToReview,
   onExit,
@@ -567,6 +568,7 @@ function Sidebar({
   onPage: (page: PageId) => void;
   reviewTab: ReviewWorkbenchTab;
   onReviewTab: (tab: ReviewWorkbenchTab) => void;
+  reviewCounts: { assign: number; review: number; reply: number } | null;
   onGoToReview?: (caseId?: string) => void;
   onExit: () => void;
   onAction: (message: string) => void;
@@ -720,6 +722,14 @@ function Sidebar({
                   // v1.89.46：審核作業子頁（同一頁 my-review 的四子頁）：
                   // 直達對應子頁，高亮看當前子頁；key 帶子頁，避免四項同 id 撞 key。
                   if ("reviewTab" in item) {
+                    const pendingCount =
+                      item.reviewTab === "assign"
+                        ? reviewCounts?.assign
+                        : item.reviewTab === "review"
+                          ? reviewCounts?.review
+                          : item.reviewTab === "reply"
+                            ? reviewCounts?.reply
+                            : undefined;
                     return (
                       <button
                         key={`my-review-${item.reviewTab}`}
@@ -730,7 +740,7 @@ function Sidebar({
                         }}
                       >
                         <BottomNavIcon kind={item.kind} size={20} active={page === "my-review" && reviewTab === item.reviewTab} />
-                        <span>{item.label}</span>
+                        <span>{pendingCount !== undefined && pendingCount > 0 ? <strong>{item.label}({pendingCount})</strong> : item.label}</span>
                       </button>
                     );
                   }
@@ -916,6 +926,14 @@ function Shell() {
   }, []);
   // v1.89.46：審核作業子頁直達（側邊欄五子項之四子頁；nonce 只在側邊欄直達
   // 時換，強制重新掛載套用 initialTab；頁內切換只改 tab，不換 nonce）。
+  const [reviewCounts, setReviewCounts] = useState<{
+    assign: number;
+    review: number;
+    reply: number;
+  } | null>(null);
+  useEffect(() => {
+    setReviewCounts(null);
+  }, [user?.staffId]);
   const [reviewTab, setReviewTab] = useState<{ tab: ReviewWorkbenchTab; nonce: number } | null>(null);
   const [auditLaunch, setAuditLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
   const [resultsLaunch, setResultsLaunch] = useState<{ indicatorId: string; nonce: number } | null>(null);
@@ -1166,6 +1184,7 @@ function Shell() {
         onPage={goPage}
         reviewTab={reviewTab?.tab ?? "review"}
         onReviewTab={goToReviewTab}
+        reviewCounts={reviewCounts}
         onGoToReview={goToReview}
         onExit={() => void logout()}
         onAction={notify}
@@ -1314,6 +1333,7 @@ function Shell() {
                     initialOpenCaseId={reviewLaunch?.caseId}
                     initialTab={reviewTab?.tab}
                     onTabChange={handleReviewTabChange}
+                    onPendingCountsChange={setReviewCounts}
                   />
                 )}
                 {page === "review-settings" && <ReviewSettingsPage onAction={notify} />}

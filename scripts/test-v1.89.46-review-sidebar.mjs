@@ -11,7 +11,7 @@
  *    test-v1.89.52-sidebar-nav.mjs，本支只驗審核作業區本身。
  * 2. 四子頁直達：同一頁 my-review 的四子頁，側邊欄以 reviewTab 直達；
  *    MyReviewPage 以 initialTab 掛載、頁內切換經 onTabChange 回寫 App 同步高亮；
- *    角標與計數行為不變（件數仍在頁內頁籤上，側邊欄不新增角標）。
+ *    三種待辦件數由頁面既有分類回傳，側邊欄非零時粗體顯示件數，進度查詢不計入提醒。
  * 3. 送審設定獨立頁：新 PageId review-settings，內容與文件／指標管理
  *    「設定」Modal 內的 SubCategoryFlowSettings 相同；權限鍵 page.admin
  *    （原本兩處「設定」按鈕皆只對管理員顯示，不新增權限鍵）。
@@ -67,6 +67,16 @@ check("四子頁直達：reviewTab 導覽＋高亮同步", () => {
   const app = readFileSync(resolve(ROOT, "src/app/App.tsx"), "utf8");
   assert(app.includes("reviewTab={reviewTab?.tab ?? \"review\"}"), "Sidebar 應傳入當前子頁");
   assert(app.includes("onReviewTab={goToReviewTab}"), "Sidebar 應傳入子頁直達回呼");
+  assert(app.includes("reviewCounts={reviewCounts}"), "Sidebar 應接收審核頁回傳的待辦件數");
+  assert(app.includes("onPendingCountsChange={setReviewCounts}"), "MyReviewPage 應將分類件數回傳給 App");
+  assert(
+    app.includes("pendingCount !== undefined && pendingCount > 0 ? <strong>{item.label}({pendingCount})</strong> : item.label"),
+    "Sidebar 子項應只在待辦大於零時以粗體附上 (n)",
+  );
+  assert(
+    /item\.reviewTab === "reply"\s*\?\s*reviewCounts\?\.reply\s*:\s*undefined/.test(app),
+    "進度查詢不得顯示待辦件數",
+  );
   assert(app.includes("goToReviewTab"), "App 應有子頁直達函式");
   assert(app.includes('key={`my-review-${reviewLaunch?.nonce ?? 0}-${reviewTab?.nonce ?? 0}`}'), "直達子頁應以 nonce key 強制重新掛載");
   assert(app.includes("initialTab={reviewTab?.tab}"), "審核作業頁應以 initialTab 掛載");
@@ -76,6 +86,11 @@ check("四子頁直達：reviewTab 導覽＋高亮同步", () => {
   const page = readFileSync(resolve(ROOT, "src/features/MyReviewPage.tsx"), "utf8");
   assert(page.includes("initialTab?: ReviewWorkbenchTab"), "MyReviewPage 應接受 initialTab");
   assert(page.includes("onTabChange?: (tab: ReviewWorkbenchTab) => void"), "MyReviewPage 應接受 onTabChange");
+  assert(page.includes("onPendingCountsChange?: (counts: { assign: number; review: number; reply: number }) => void"), "MyReviewPage 應提供待辦件數回呼");
+  assert(page.includes("if (!hasLoaded) return;"), "待辦件數應在清單載入完成後回報，避免載入期間短暫歸零");
+  for (const count of ["assign: assignCases.length", "review: todoCases.length", "reply: replyCases.length"]) {
+    assert(page.includes(count), `Sidebar 件數應使用頁面既有分類 ${count}`);
+  }
   assert(page.includes('useState<ReviewWorkbenchTab>(initialTab ?? "review")'), "初始子頁應由 initialTab 決定、預設待審核");
   // 件數僅在有待辦時以粗體顯示；零件數不附數字，進度查詢不作待辦提醒。
   for (const [count, label] of [
