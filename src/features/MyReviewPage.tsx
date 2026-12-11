@@ -2878,7 +2878,7 @@ export function MyReviewPage({
               className={`tab${subTab === "assign" ? " active" : ""}`}
               onClick={() => setSubTab("assign")}
             >
-              待派工({assignCases.length})
+              {assignCases.length > 0 ? <strong>待派工({assignCases.length})</strong> : "待派工"}
             </button>
             <button
               type="button"
@@ -2887,7 +2887,7 @@ export function MyReviewPage({
               className={`tab${subTab === "review" ? " active" : ""}`}
               onClick={() => setSubTab("review")}
             >
-              待審核({todoCases.length})
+              {todoCases.length > 0 ? <strong>待審核({todoCases.length})</strong> : "待審核"}
             </button>
             <button
               type="button"
@@ -2896,7 +2896,7 @@ export function MyReviewPage({
               className={`tab${subTab === "reply" ? " active" : ""}`}
               onClick={() => setSubTab("reply")}
             >
-              待回覆({replyCases.length})
+              {replyCases.length > 0 ? <strong>待回覆({replyCases.length})</strong> : "待回覆"}
             </button>
             <button
               type="button"

@@ -77,10 +77,18 @@ check("四子頁直達：reviewTab 導覽＋高亮同步", () => {
   assert(page.includes("initialTab?: ReviewWorkbenchTab"), "MyReviewPage 應接受 initialTab");
   assert(page.includes("onTabChange?: (tab: ReviewWorkbenchTab) => void"), "MyReviewPage 應接受 onTabChange");
   assert(page.includes('useState<ReviewWorkbenchTab>(initialTab ?? "review")'), "初始子頁應由 initialTab 決定、預設待審核");
-  // 角標與計數行為不變：件數仍顯示在頁內頁籤上。
-  for (const needle of ["待派工(", "待審核(", "待回覆("]) {
-    assert(page.includes(needle), `頁內頁籤應仍顯示計數「${needle}」`);
+  // 件數僅在有待辦時以粗體顯示；零件數不附數字，進度查詢不作待辦提醒。
+  for (const [count, label] of [
+    ["assignCases.length", "待派工"],
+    ["todoCases.length", "待審核"],
+    ["replyCases.length", "待回覆"],
+  ]) {
+    assert(
+      page.includes(`${count} > 0 ? <strong>${label}({${count}})</strong> : "${label}"`),
+      `頁內「${label}」應只在件數大於零時粗體顯示件數，零件數不顯示數字`,
+    );
   }
+  assert(page.includes("進度查詢"), "進度查詢應保留無待辦件數的標題");
 });
 
 check("審核設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal 相同", () => {
@@ -107,11 +115,12 @@ check("審核設定獨立頁：新 PageId＋管理員權限＋內容與原 Modal
   assert(!flow.includes("hideSubmissionTargets"), "設定器不應再支援隱藏六類方塊（v1.89.47 Q4 B：指標區已移除）");
 });
 
-check("版號 v1.89.58", () => {
+check("版號一致", () => {
   const version = readFileSync(resolve(ROOT, "src/version.ts"), "utf8");
-  assert(version.includes('VERSION = "1.89.73"'), "src/version.ts 應為 1.89.73");
+  const sourceVersion = version.match(/VERSION\s*=\s*"([^"]+)"/)?.[1];
+  assert(sourceVersion, "src/version.ts 應定義 VERSION");
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  assert(pkg.version === "1.89.73", "package.json 應為 1.89.73");
+  assert(pkg.version === sourceVersion, "package.json version 應與 src/version.ts 一致");
 });
 
 console.log(`\n${pass} checks passed`);
