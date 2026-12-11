@@ -38,7 +38,9 @@ import {
 } from "../lib/reviewAttachments";
 import {
   classifyReviewCaseForTabs,
+  countMemberDispatches,
   lastCaseProgress,
+  type DispatchStatsPeriod,
   type ReviewWorkbenchTab,
 } from "../lib/reviewWorkbench";
 import {
@@ -69,12 +71,14 @@ import {
   assignCaseReviewer,
   assignCaseStepAssignee,
   canDecideCaseStep,
+  cancelReviewCase,
   currentCaseStepIndex,
   decideCaseStep,
   docStatusAfterCaseReturn,
   indicatorStatusAfterCaseEffect,
   isReplyTarget,
   loadReviewCases,
+  OPEN_REVIEW_CASE_STATUSES,
   requestCaseRevision,
   returnCaseStepToPrevious,
   REPLY_TARGETS_BY_ROLE,
@@ -254,6 +258,8 @@ export function MyReviewPage({
   };
 
   const [cases, setCases] = useState<ReviewCase[]>([]);
+  const [dispatchStatsPeriod, setDispatchStatsPeriod] = useState<DispatchStatsPeriod>("calendarYear");
+  const [dispatchStatsYear, setDispatchStatsYear] = useState(new Date().getFullYear());
   const [docs, setDocs] = useState<GuidelineDoc[]>([]);
   const [groups, setGroups] = useState<OrgGroupInput[]>([]);
   const [indicators, setIndicators] = useState<
@@ -511,6 +517,28 @@ export function MyReviewPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cases, users, actorId, isAdmin],
   );
+  const dispatchStatsCases = useMemo(
+    () => cases.filter((item) => isAdmin || item.leaderIds.includes(actorId)),
+    [cases, actorId, isAdmin],
+  );
+  const dispatchStatsYears = useMemo(() => {
+    const years = new Set<number>([new Date().getFullYear(), dispatchStatsYear]);
+    for (const item of dispatchStatsCases) {
+      if (!item.assignedAt) continue;
+      const date = item.assignedAt.slice(0, 10);
+      const year = Number(date.slice(0, 4));
+      const month = Number(date.slice(5, 7));
+      if (!Number.isFinite(year) || !Number.isFinite(month)) continue;
+      years.add(dispatchStatsPeriod === "academicYear" && month < 8 ? year - 1 : year);
+    }
+    return [...years].sort((a, b) => b - a);
+  }, [dispatchStatsCases, dispatchStatsPeriod, dispatchStatsYear]);
+  const dispatchStats = useMemo(
+    () => countMemberDispatches(dispatchStatsCases, dispatchStatsPeriod, dispatchStatsYear),
+    [dispatchStatsCases, dispatchStatsPeriod, dispatchStatsYear],
+  );
+  const canViewDispatchStats =
+    isAdmin || cases.some((item) => item.leaderIds.includes(actorId));
   const progressCases = useMemo(
     () =>
       cases
@@ -701,6 +729,72 @@ export function MyReviewPage({
     };
     await saveGuidelineDoc(next, { id: actorId, name: actorName }, "審查表案退回", `${target.code}｜文件狀態恢復為 ${next.status}`);
     updateDocLocal(next);
+  };
+
+  /** 申請人取消進行中的案件；案件結案並將文件／指標狀態還原至提出前快照。 */
+  const cancelApplication = async (item: ReviewCase) => {
+    const result = cancelReviewCase(item, { id: actorId, name: actorName });
+    if (!result.ok || !result.reviewCase) { setError(result.reason); return; }
+    const confirmed = window.confirm(
+      `確定取消「${item.targetCode} ${item.targetName}」的${item.kind}申請嗎？取消後案件將結束，目標狀態會還原為提出前狀態。`,
+    );
+    if (!confirmed) return;
+    setSaving(true);
+    setError("");
+    try {
+      const originalStatus = item.docStatusBefore;
+      let restoredDoc: GuidelineDoc | null = null;
+      let restoredIndicator: { id: string; status: string } | null = null;
+      if (item.targetKind === "指標") {
+        const target = indicators.find((row) => row.id === item.targetId);
+        if (target) {
+          const status = originalStatus || target.status || "啟用";
+          await updateDoc(doc(getFirebaseDb(), "indicators", target.id), { status });
+          logAudit(getFirebaseDb(), {
+            actor: actorId,
+            actorName,
+            action: "申請人取消審查表案",
+            targetType: "indicator",
+            targetId: target.id,
+            detail: `${target.code}｜指標狀態恢復為 ${status}`,
+          });
+          restoredIndicator = { id: target.id, status };
+        }
+      } else {
+        const target = docs.find((row) => row.id === item.targetId);
+        if (target) {
+          const next: GuidelineDoc = {
+            ...target,
+            status: (originalStatus || target.status) as GuidelineDoc["status"],
+            history: [
+              ...target.history,
+              { at: new Date().toISOString(), actorId, actorName, action: "申請人取消審查表案", note: `${item.kind}申請取消，文件狀態恢復為 ${originalStatus || target.status}` },
+            ],
+          };
+          await saveGuidelineDoc(next, { id: actorId, name: actorName }, "申請人取消申請", `${target.code}｜文件狀態恢復為 ${next.status}`);
+          restoredDoc = next;
+        }
+      }
+      // 先完成目標主檔狀態還原，再將案件標為終態；若主檔寫入失敗，案件仍保留進行中，
+      // 申請人可重試，不會出現「已取消但主檔狀態未還原」的假完成狀態。
+      await saveReviewCase(
+        result.reviewCase,
+        { id: actorId, name: actorName },
+        "申請人取消申請",
+        `${item.targetCode}｜${item.kind}申請已取消`,
+      );
+      if (restoredIndicator) {
+        setIndicators((current) => current.map((row) => row.id === restoredIndicator!.id ? { ...row, status: restoredIndicator!.status } : row));
+      }
+      if (restoredDoc) updateDocLocal(restoredDoc);
+      updateCaseLocal(result.reviewCase);
+      setExpandedId("");
+      onAction(`已取消申請：${item.targetCode}｜${item.kind}`);
+    } catch (cause) {
+      setError(toErrorMessage(cause, "取消申請未完整完成；請重新載入確認案件與文件／指標狀態。"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const decide = async (item: ReviewCase, decision: "核准" | "退回") => {
@@ -1716,7 +1810,7 @@ export function MyReviewPage({
                       onClick={() => void decide(item, "退回")}
                       disabled={saving}
                     >
-                      退回修改
+                      退回並結案
                     </button>
                     {(approveChecked || isAnnounceStep(currentStep)) && (
                       <button
@@ -1763,7 +1857,7 @@ export function MyReviewPage({
                             disabled={saving || !decisionNote.trim()}
                             title="未勾選「審核通過」時走要求修改／回覆流程：上方審核意見即為要求修改原因"
                           >
-                            送出要求修改
+                            {revisionTarget === "申請人" ? "退回申請人（待回覆）" : `要求${revisionTarget}回覆`}
                           </button>
                         </div>
                         <p className="settings-note">
@@ -2751,6 +2845,17 @@ export function MyReviewPage({
             )}
           </div>
           <div className="approval-actions">
+            {item.submittedBy === actorId && (OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(item.status) && (
+              <button
+                type="button"
+                className="button button-danger button-sm"
+                onClick={() => void cancelApplication(item)}
+                disabled={saving}
+                title="僅申請人本人可取消尚未結案的申請"
+              >
+                取消申請
+              </button>
+            )}
             {options?.onShowProgress && (
               <button type="button" className="button button-outline button-sm" onClick={() => options.onShowProgress?.(item)}>
                 看進度
@@ -2935,6 +3040,42 @@ export function MyReviewPage({
           )}
           {subTab === "assign" && (
             <ListPanel title="待派工" count={assignCases.length}>
+              {canViewDispatchStats && (
+                <section className="review-dispatch-stats" aria-label="組員派工件數統計">
+                  <div className="capa-action-bar">
+                    <strong>組員派工件數</strong>
+                    <label>
+                      統計方式
+                      <select
+                        value={dispatchStatsPeriod}
+                        onChange={(event) => setDispatchStatsPeriod(event.target.value as DispatchStatsPeriod)}
+                      >
+                        <option value="calendarYear">年度（1/1–12/31）</option>
+                        <option value="academicYear">學年度（8/1–次年7/31）</option>
+                      </select>
+                    </label>
+                    <label>
+                      年度
+                      <select
+                        value={dispatchStatsYear}
+                        onChange={(event) => setDispatchStatsYear(Number(event.target.value))}
+                      >
+                        {dispatchStatsYears.map((year) => (
+                          <option key={year} value={year}>{dispatchStatsPeriod === "academicYear" ? `${year}–${year + 1} 學年度` : `${year} 年`}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="muted-text">統計區間：{dispatchStats.startDate} 至 {dispatchStats.endDate}（含）</span>
+                  </div>
+                  {dispatchStats.counts.length > 0 ? (
+                    <div className="review-dispatch-stats-list">
+                      {dispatchStats.counts.map((row) => (
+                        <span key={row.memberId}>{row.memberName}：<strong>{row.count}</strong> 件</span>
+                      ))}
+                    </div>
+                  ) : <p className="muted-text">此期間尚無組員派工紀錄。</p>}
+                </section>
+              )}
               {assignCases.length === 0 ? (
                 <p className="muted-text">目前沒有待你派工的案件（待指派／待組長分派，或專業審查通過後待指派組員）。</p>
               ) : (

@@ -107,7 +107,8 @@ export type ReviewCaseStatus =
   | "審核中"
   | "待回覆"
   | "核准生效"
-  | "退回";
+  | "退回"
+  | "取消申請";
 export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
   "待指派",
   "待完成內容",
@@ -116,6 +117,7 @@ export const REVIEW_CASE_STATUSES: ReviewCaseStatus[] = [
   "待回覆",
   "核准生效",
   "退回",
+  "取消申請",
 ];
 
 /** 進行中狀態（重複提案檢查與進行中案件查詢共用；v1＋v2＋v3 皆含）。 */
@@ -2128,6 +2130,30 @@ export function docStatusAfterCaseReturn(item: ReviewCase): string {
   return item.kind === "修訂" || item.kind === "制定" ? "草稿" : item.docStatusBefore || "正式";
 }
 
+/** 申請人取消申請（純函式）：僅案件提出人可取消尚未結案的進行中案件。 */
+export function cancelReviewCase(
+  item: ReviewCase,
+  actor: { id: string; name: string },
+): { ok: boolean; reason: string; reviewCase?: ReviewCase } {
+  if (actor.id !== item.submittedBy) {
+    return { ok: false, reason: "只有申請人本人可以取消申請。" };
+  }
+  if (!(OPEN_REVIEW_CASE_STATUSES as readonly string[]).includes(item.status)) {
+    return { ok: false, reason: `案件目前狀態為「${item.status}」，不可取消申請。` };
+  }
+  const now = new Date().toISOString();
+  return {
+    ok: true,
+    reason: "",
+    reviewCase: {
+      ...item,
+      status: "取消申請",
+      updatedAt: now,
+      history: [...item.history, historyEntry(actor, "申請人取消申請", `原案件狀態：${item.status}`)],
+    },
+  };
+}
+
 /**
  * 是否輪到登入者處理（待我審核清單用）：
  * - 待指派（v1）／待組長分派（v2／v3 廢止）：登入者為該案負責小組組長（多位皆可）或管理員；
@@ -2528,7 +2554,7 @@ export function normalizeReviewCase(id: string, raw: unknown): ReviewCase {
   return {
     id,
     kind: kind === "修訂" || kind === "廢止" || kind === "制定" ? (kind as ReviewCaseKind) : "審閱",
-    status: (["待指派", "待完成內容", "待組長分派", "審核中", "待回覆", "核准生效", "退回"] as readonly string[]).includes(status)
+    status: (["待指派", "待完成內容", "待組長分派", "審核中", "待回覆", "核准生效", "退回", "取消申請"] as readonly string[]).includes(status)
       ? (status as ReviewCaseStatus)
       : "待指派",
     // 缺欄位視為 "v1"（fallback 不可動，見檔頭）；"v2"／"v3" 原樣保留，未知值退回 "v1"。

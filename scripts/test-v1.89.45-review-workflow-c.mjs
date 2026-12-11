@@ -72,11 +72,10 @@ check("回覆循環 UI：要求修改／提交回覆／歷次回覆", () => {
   for (const needle of [
     "requestCaseRevision",
     "submitCaseReply",
-    // v1.89.47（Q5 A）：舊「要求修改…」展開按鈕已移除，改為未勾選「審核通過」
-    // 時顯示要求修改區（指定回覆對象＋送出要求修改）。
+    // 未勾選「審核通過」時顯示要求修改區，按鈕名稱明確標示待回覆語意。
     "審核通過",
-    "指定回覆對象",
-    "送出要求修改",
+    "退回申請人（待回覆）",
+    "要求${revisionTarget}回覆",
     "送出回覆",
     "回覆說明",
     "待回覆（第",
@@ -158,10 +157,10 @@ const { build } = await import(
 writeFileSync(
   "/tmp/review-workflow-c-test.ts",
   `export { DEFAULT_APPROVAL_TEMPLATE_STEPS, V3_APPROVAL_TEMPLATE_STEPS, LEGACY_APPROVAL_TEMPLATE_STEPS, cloneTemplateSteps, buildApprovalSteps, emptyGuidelineDoc } from "${ROOT}/src/lib/documents";\n` +
-    `export { buildReviewCaseForDoc, assignCaseReviewer, submitCaseToLeader, startAbolishAdminReview, canDecideCaseStep, decideCaseStep, requestCaseRevision, submitCaseReply, addCaseAttachment, isCaseAwaitingAssignment, isCasePendingFor, currentCaseStepIndex, normalizeReviewCase } from "${ROOT}/src/lib/reviewCases";\n` +
+    `export { buildReviewCaseForDoc, assignCaseReviewer, submitCaseToLeader, startAbolishAdminReview, canDecideCaseStep, decideCaseStep, requestCaseRevision, submitCaseReply, addCaseAttachment, cancelReviewCase, isCaseAwaitingAssignment, isCasePendingFor, currentCaseStepIndex, normalizeReviewCase } from "${ROOT}/src/lib/reviewCases";\n` +
     `export { buildApprovalScope, resolveStepAssigneeDefaults, findExpertCandidates } from "${ROOT}/src/lib/orgStructure";\n` +
-    `export { classifyReviewCaseForTabs, isCaseRelatedTo, lastCaseProgress } from "${ROOT}/src/lib/reviewWorkbench";\n` +
-    `export { buildCaseAnnouncement, reviewAttachmentStoragePath, MAX_REVIEW_ATTACHMENT_SIZE } from "${ROOT}/src/lib/reviewAttachments";\n`,
+    `export { classifyReviewCaseForTabs, countMemberDispatches, isCaseRelatedTo, lastCaseProgress } from "${ROOT}/src/lib/reviewWorkbench";\n` +
+    `export { buildCaseAnnouncement, MAX_REVIEW_ATTACHMENT_SIZE } from "${ROOT}/src/lib/reviewAttachments";\n`,
 );
 await build({
   entryPoints: ["/tmp/review-workflow-c-test.ts"],
@@ -343,6 +342,33 @@ check("分類：待回覆只給被指定者（申請人），回覆後回到原�
   assert(!classify(item, "9999").reply, "回覆後申請人退出待回覆");
 });
 
+check("取消申請：僅申請人可取消進行中案件，終態不可取消且可正規化", () => {
+  const item = toMemberReview();
+  assert(!lib.cancelReviewCase(item, actorOf("1006")).ok, "非申請人不得取消");
+  const cancelled = lib.cancelReviewCase(item, actor);
+  assert(cancelled.ok && cancelled.reviewCase.status === "取消申請", "申請人可取消進行中案件");
+  assert(!lib.cancelReviewCase(cancelled.reviewCase, actor).ok, "已取消案件不可再次取消");
+  assert(lib.normalizeReviewCase(item.id, cancelled.reviewCase).status === "取消申請", "取消狀態應可正規化");
+});
+
+check("組員派工統計：依目前承辦人每案計一次，年度與學年度日期邊界正確", () => {
+  const base = toMemberReview();
+  const rows = [
+    { ...base, id: "d1", assignedReviewerId: "1006", assignedReviewerName: "趙組員", assignedAt: "2025-01-01T00:00:00.000Z" },
+    { ...base, id: "d2", assignedReviewerId: "1006", assignedReviewerName: "趙組員", assignedAt: "2025-12-31T23:59:59.000Z" },
+    { ...base, id: "d3", assignedReviewerId: "1007", assignedReviewerName: "錢組員", assignedAt: "2026-01-01T00:00:00.000Z" },
+    { ...base, id: "d4", assignedReviewerId: "1007", assignedReviewerName: "錢組員", assignedAt: "2025-08-01T00:00:00.000Z" },
+    { ...base, id: "d5", assignedReviewerId: "1007", assignedReviewerName: "錢組員", assignedAt: "2026-07-31T23:59:59.000Z" },
+  ];
+  const calendar = lib.countMemberDispatches(rows, "calendarYear", 2025);
+  assert(calendar.startDate === "2025-01-01" && calendar.endDate === "2025-12-31", "年度顯示區間應含 12/31");
+  assert(calendar.counts.find((row) => row.memberId === "1006")?.count === 2, "年度應計入 1006 的兩案");
+  assert(calendar.counts.find((row) => row.memberId === "1007")?.count === 1, "年度應計入 1007 的年內案件並排除隔年");
+  const academic = lib.countMemberDispatches(rows, "academicYear", 2025);
+  assert(academic.startDate === "2025-08-01" && academic.endDate === "2026-07-31", "學年度應為 8/1 至次年 7/31");
+  assert(academic.counts.find((row) => row.memberId === "1007")?.count === 3, "學年度含次年 1 月、8/1 與 7/31");
+});
+
 check("分類＋進度：公告關輪到召集人；公告後只剩進度查詢，最後進度為公告核准", () => {
   let item = toMemberReview();
   item = decide(item, 3, "1006");
@@ -379,15 +405,13 @@ check("舊案：v1 待指派歸組長待派工；v2 待完成內容只進進度�
   assert(eq(classify(v2, "9999"), { assign: false, review: false, reply: false, progress: true }), "v2 待完成內容案提出人只在進度查詢");
 });
 
-check("公告組裝＋附件路徑：站內公告內文與 Storage 路徑", () => {
+check("公告組裝＋附件限制：站內公告內文與附件上限", () => {
   const item = makeCase("修訂");
   const content = lib.buildCaseAnnouncement(item, "2026-12-07");
   assert(content.title.includes("TEST-001") && content.title.includes("測試文件"), "公告標題應含編號與名稱");
   assert(content.body.includes("2026-12-07"), "公告內文應含公告日期");
   assert(content.audience === "all" && content.active === true, "公告對象應為全員且啟用");
   assert(lib.MAX_REVIEW_ATTACHMENT_SIZE === 10 * 1024 * 1024, "附件單檔上限應為 10MB");
-  const path = lib.reviewAttachmentStoragePath("rc-abc", "送審文件.pdf");
-  assert(path.startsWith("reviewCases/rc-abc/") && path.endsWith("送審文件.pdf"), `附件路徑應為 reviewCases/{caseId}/檔名，實際：${path}`);
 });
 
 console.log(`\n${pass} checks passed`);

@@ -84,6 +84,51 @@ export function classifyReviewCaseForTabs(
   return { assign, review, reply, progress };
 }
 
+export type DispatchStatsPeriod = "calendarYear" | "academicYear";
+
+export interface MemberDispatchCount {
+  memberId: string;
+  memberName: string;
+  count: number;
+}
+
+/**
+ * 組員派工件數統計：每件申請案按目前承辦人計一次，依目前派工日期歸期；
+ * 年度為 1/1–12/31，學年度為 8/1–次年 7/31。輸入可先由呼叫端篩選工作小組。
+ */
+export function countMemberDispatches(
+  cases: ReviewCase[],
+  period: DispatchStatsPeriod,
+  startYear: number,
+): { startDate: string; endDate: string; counts: MemberDispatchCount[] } {
+  const startDate = period === "academicYear"
+    ? `${startYear}-08-01`
+    : `${startYear}-01-01`;
+  const endDate = period === "academicYear"
+    ? `${startYear + 1}-08-01`
+    : `${startYear + 1}-01-01`;
+  const counts = new Map<string, MemberDispatchCount>();
+  for (const item of cases) {
+    if (!item.assignedReviewerId || !item.assignedAt) continue;
+    const assignedDate = item.assignedAt.slice(0, 10);
+    if (assignedDate < startDate || assignedDate >= endDate) continue;
+    const row = counts.get(item.assignedReviewerId) ?? {
+      memberId: item.assignedReviewerId,
+      memberName: item.assignedReviewerName || item.assignedReviewerId,
+      count: 0,
+    };
+    row.count += 1;
+    counts.set(item.assignedReviewerId, row);
+  }
+  return {
+    startDate,
+    endDate: period === "academicYear"
+      ? `${startYear + 1}-07-31`
+      : `${startYear}-12-31`,
+    counts: [...counts.values()].sort((a, b) => b.count - a.count || a.memberName.localeCompare(b.memberName, "zh-Hant")),
+  };
+}
+
 /**
  * 最後審核進度（進度查詢清單用，加日期）：
  * 有已決定關卡時取最後一關已決定的關卡＋決定日期；無已決定關卡時，
