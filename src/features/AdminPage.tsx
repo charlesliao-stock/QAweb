@@ -92,6 +92,8 @@ import {
 } from "../lib/maintenance";
 import { AdminCleanupSection } from "./AdminCleanupSection";
 import { DbStatusSection } from "./DbStatusSection";
+import { FeatureGroupsSection } from "./FeatureGroupsSection";
+import type { FeatureGroupSettings } from "../lib/featureGroups";
 import { MailLogSection } from "./MailLogSection";
 import { getReadMeter, resetReadMeter, subscribeReadMeter } from "../lib/readMeter";
 import { fmtDateTime, fmtIsoDateTime, pad2 } from "../lib/ym";
@@ -2104,12 +2106,14 @@ function QuotaUsageBars({
   );
 }
 
-type AdminTab = "parameters" | "cleanup" | "quota" | "themes" | "audit" | "personal-query-log" | "capa" | "audit-policy" | "announcements" | "mail-log";
+type AdminTab = "parameters" | "feature-groups" | "cleanup" | "quota" | "themes" | "audit" | "personal-query-log" | "capa" | "audit-policy" | "announcements" | "mail-log";
 
 export function AdminPage({
   onAction,
+  onFeatureGroupsChange,
 }: {
   onAction: (message: string) => void;
+  onFeatureGroupsChange?: (settings: FeatureGroupSettings) => void;
 }) {
   const { can, isAdmin } = usePermissions();
   const canManageRoles = can("manageRoles");
@@ -2118,6 +2122,7 @@ export function AdminPage({
   const [activeTab, setActiveTab] = useState<AdminTab>("parameters");
   const tabs: { id: AdminTab; label: string; icon: LucideIcon }[] = [
     { id: "parameters", label: "系統參數", icon: SlidersHorizontal },
+    ...(isAdmin ? [{ id: "feature-groups" as const, label: "功能大項", icon: SlidersHorizontal }] : []),
     ...(isAdmin ? [{ id: "announcements" as const, label: "公告管理", icon: Megaphone }] : []),
     ...(canManageRoles ? [{ id: "quota" as const, label: "流量控管", icon: Gauge }, { id: "themes" as const, label: "主題模板", icon: Eye }] : []),
     { id: "audit", label: "稽核軌跡", icon: ShieldCheck },
@@ -2166,6 +2171,7 @@ export function AdminPage({
       </div>
       <div className="admin-tab-content" id={`admin-panel-${activeTab}`} role="tabpanel">
         {activeTab === "parameters" && <SystemInitSection onAction={onAction} canManageRoles={canManageRoles} themeTick={themeTick} />}
+        {activeTab === "feature-groups" && (isAdmin ? <FeatureGroupsSection onAction={onAction} onChanged={onFeatureGroupsChange} /> : <p className="settings-note">此設定僅供系統管理員使用。</p>)}
         {activeTab === "announcements" && (isAdmin ? <AnnouncementAdminSection onAction={onAction} /> : <p className="settings-note">此設定僅供系統管理員使用。</p>)}
         {activeTab === "quota" && canManageRoles && <QuotaControlSection onAction={onAction} />}
         {activeTab === "themes" && canManageRoles && <TemplateManagementSection onAction={onAction} onThemeChanged={() => setThemeTick((t) => t + 1)} />}

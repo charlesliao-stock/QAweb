@@ -31,6 +31,13 @@ import { BottomNavIcon, type BottomNavIconKind } from "../components/BottomNavIc
 import { maskName } from "../lib/mask";
 import { VERSION_LABEL } from "../version";
 import { pagePermissionKey } from "../lib/permissions";
+import {
+  DEFAULT_FEATURE_GROUP_SETTINGS,
+  featureGroupOfPage,
+  isPageGroupEnabled,
+  normalizeFeatureGroupSettings,
+  type FeatureGroupSettings,
+} from "../lib/featureGroups";
 import { usePermissions } from "../lib/usePermissions";
 import { MAINTENANCE_EVENT } from "../lib/maintenance";
 import { dualHealth, watchDualHealth } from "../lib/dual/bootstrap";
@@ -154,10 +161,12 @@ const NAV_GROUPS = [
   // 只改分區、順序與標籤，入口、路由、權限過濾、角標行為一律不動。
   {
     label: "工作臺",
+    groupKey: "dashboard",
     items: [{ id: "dashboard", label: "總覽儀表板", kind: "dashboard" as BottomNavIconKind }],
   },
   {
     label: "文件指標管理",
+    groupKey: "documentsIndicators",
     items: [
       // 文件管理：文件是基礎，指標依文件制定，審查用指標，故列於指標管理之前。
       { id: "documents", label: "文件管理", kind: "documents" as BottomNavIconKind },
@@ -169,6 +178,7 @@ const NAV_GROUPS = [
   },
   {
     label: "審核作業",
+    groupKey: "review",
     items: [
       // 待派工／待審核／待回覆／進度查詢是同一頁 my-review 的四子頁，
       // Sidebar 以 reviewTab 直達，不拆頁；前三項待辦件數取自該頁既有分類，
@@ -187,6 +197,7 @@ const NAV_GROUPS = [
   },
   {
     label: "品管審查",
+    groupKey: "qualityAudit",
     items: [
       { id: "schedule", label: "審查排程", kind: "schedule" as BottomNavIconKind },
       { id: "audit", label: "審查作業", kind: "audit" as BottomNavIconKind },
@@ -196,6 +207,7 @@ const NAV_GROUPS = [
   },
   {
     label: "改善分析",
+    groupKey: "improvement",
     items: [{ id: "capa", label: "CAPA 改善追蹤", kind: "capa" as BottomNavIconKind }],
   },
   {
@@ -203,6 +215,7 @@ const NAV_GROUPS = [
     // 側邊欄只留單一入口（PageId groups），進入頁面後以頁內五個頁籤
     // 切換品管組／單位／人員／角色／職稱。
     label: "系統管理",
+    groupKey: "systemAdmin",
     items: [
       { id: "groups", label: "組織人員管理", kind: "groups" as BottomNavIconKind },
       { id: "admin", label: "系統設定", kind: "admin" as BottomNavIconKind },
@@ -562,6 +575,7 @@ function Sidebar({
   onAction,
   mobileOpen,
   onClose,
+  featureGroups,
 }: {
   page: PageId;
   canViewPage: (page: PageId) => boolean;
@@ -574,6 +588,7 @@ function Sidebar({
   onAction: (message: string) => void;
   mobileOpen: boolean;
   onClose: () => void;
+  featureGroups: FeatureGroupSettings;
 }) {
   const { user } = useAuth();
   const displayName = user?.name ?? "";
@@ -691,7 +706,7 @@ function Sidebar({
                       標記已讀
                     </button>
                   )}
-                  {item.type === "linked-indicator-reminder" && item.reviewCaseId && (
+                  {item.type === "linked-indicator-reminder" && item.reviewCaseId && featureGroups.review && (
                     <button
                       type="button"
                       className="notification-mark-read"
@@ -711,6 +726,8 @@ function Sidebar({
         </div>
         <nav className="main-nav" aria-label="主要導覽">
           {NAV_GROUPS.map((group) => {
+            // v1.89.79：大項停用時整個大項（含子項）不顯示。
+            if (!featureGroups[group.groupKey]) return null;
             // v1.89.52：六大區各自獨立，不再有區內分隔段落標題（{ section } 已移除）；
             // 頁面入口依權限過濾。
             const visibleItems = group.items.filter((item) => canViewPage(item.id as PageId));
@@ -827,6 +844,11 @@ function Shell() {
   } = useAuth();
   const { can, ready: permissionsReady } = usePermissions();
   const [page, setPage] = useState<PageId>("dashboard");
+  // v1.89.79：功能大項啟用／停用（systemParams/config.featureGroups，
+  // 全體共用）。初始值用預設（文件指標管理、審核作業停用），設定載入後更新。
+  const [featureGroups, setFeatureGroups] = useState<FeatureGroupSettings>(
+    DEFAULT_FEATURE_GROUP_SETTINGS,
+  );
   // v1.89.43（2026-12-07 返回規則）：成員／單位管理子頁返回一律回上一層
   // （呼叫它的那一頁），取代舊 Q4 B「一律回人員頁」。
   // 角色成員←角色頁、職稱成員←職稱頁、單位成員←單位頁、
@@ -1090,6 +1112,9 @@ function Shell() {
   }, []);
   const canViewPage = useCallback(
     (target: PageId) => {
+      // v1.89.79：所屬大項停用時一律不可見／不可進入（側邊欄、手機選單、
+      // 頁面守衛共用此判斷）。
+      if (!isPageGroupEnabled(target, featureGroups)) return false;
       // 指標管理無獨立權限鍵：五項功能任一有權限即可見入口；
       // 列內各操作按鈕再依各自 page 權限顯示／停用。
       if (target === "overview") {
@@ -1101,18 +1126,20 @@ function Shell() {
       const key = pagePermissionKey(target);
       return Boolean(key && can(key));
     },
-    [can],
+    [can, featureGroups],
   );
 
   useEffect(() => {
     if (!permissionsReady || canViewPage(page)) return;
+    // 大項停用時不自動跳轉，留在原頁顯示「此功能暫時停用」（見下方渲染）。
+    if (!isPageGroupEnabled(page, featureGroups)) return;
     const pageIds: PageId[] = [];
     NAV_GROUPS.forEach((group) => group.items.forEach((item) => {
       if ("id" in item) pageIds.push(item.id as PageId);
     }));
     const firstAccessible = pageIds.find((target) => canViewPage(target));
     if (firstAccessible) setPage(firstAccessible);
-  }, [canViewPage, page, permissionsReady]);
+  }, [canViewPage, page, permissionsReady, featureGroups]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 760px)");
@@ -1145,9 +1172,11 @@ function Shell() {
       loadThemes(),
     ])
       .then(([snap]) => {
-        const t = snap.exists()
-          ? (snap.data() as { uiTheme?: unknown }).uiTheme
-          : undefined;
+        const data = snap.exists()
+          ? (snap.data() as { uiTheme?: unknown; featureGroups?: unknown })
+          : null;
+        setFeatureGroups(normalizeFeatureGroupSettings(data?.featureGroups));
+        const t = data?.uiTheme;
         applyTheme(typeof t === "string" ? t : "green-2");
       })
       .catch(() => applyTheme("green-2"));
@@ -1190,6 +1219,7 @@ function Shell() {
         onAction={notify}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
+        featureGroups={featureGroups}
       />
       <button
         className={`sidebar-handle icon-button${
@@ -1284,7 +1314,26 @@ function Shell() {
           <Suspense
             fallback={<p className="settings-note">頁面載入中…</p>}
           >
-            {!canViewPage(page) ? (
+            {!isPageGroupEnabled(page, featureGroups) ? (
+              <section className="panel">
+                <p className="settings-note">
+                  「{featureGroupOfPage(page)?.label ?? "此功能"}」此功能暫時停用。
+                  資料未刪除，重新啟用後即可繼續使用；如需開啟，請聯絡系統管理員至「系統設定 → 功能大項」調整。
+                </p>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  onClick={() => {
+                    const first = NAV_GROUPS.flatMap((g) =>
+                      g.items.map((item) => item.id as PageId),
+                    ).find((target) => canViewPage(target));
+                    if (first) goPage(first);
+                  }}
+                >
+                  回到可用功能
+                </button>
+              </section>
+            ) : !canViewPage(page) ? (
               <section className="panel"><p className="settings-note">此帳號尚未取得此頁面權限，請聯絡系統管理員。</p></section>
             ) : (
               <>
@@ -1393,7 +1442,7 @@ function Shell() {
                 )}
                 {page === "handoff" && <TaskHandoffPage onAction={notify} />}
                 {page === "capa" && <CapaPage key={capaFilterLaunch ? `capa-${capaFilterLaunch.nonce}` : "capa"} onAction={notify} launchContext={capaLaunch} onLaunchConsumed={clearCapaLaunch} initialIndicatorId={capaFilterLaunch?.indicatorId} />}
-                {page === "admin" && <AdminPage onAction={notify} />}
+                {page === "admin" && <AdminPage onAction={notify} onFeatureGroupsChange={setFeatureGroups} />}
                 {page === "permissions" && <PermissionManagementPage onAction={notify} />}
               </>
             )}
